@@ -5,6 +5,10 @@ use std::time::Duration;
 pub struct Config {
     /// Largest linear memory an instance may have, in bytes.
     pub max_memory: usize,
+    /// Largest message in either direction, in bytes: a host reply, a request
+    /// or the guest's output. Bounds what one call retains outside linear
+    /// memory.
+    pub max_message_bytes: usize,
     /// Most tables a module may define.
     pub max_tables: u32,
     /// Most elements any one table may hold.
@@ -25,6 +29,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             max_memory: 64 << 20,
+            max_message_bytes: 16 << 20,
             max_tables: 4,
             max_table_elements: 65_536,
             max_wasm_stack: 512 << 10,

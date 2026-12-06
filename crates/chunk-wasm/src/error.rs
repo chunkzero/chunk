@@ -18,6 +18,8 @@ pub enum CallError {
     OutOfMemory,
     #[error("guest trapped: {0}")]
     Trap(String),
+    #[error("a message exceeded the call's byte limit")]
+    MessageTooLarge,
     #[error("guest broke the chunk ABI: {0}")]
     Abi(String),
     #[error("host failed: {0}")]
@@ -36,6 +38,8 @@ pub(crate) enum Fault {
     Deadline,
     #[error("resource limit exceeded")]
     OutOfMemory,
+    #[error("message too large")]
+    MessageTooLarge,
     #[error("{0}")]
     Abi(String),
     #[error("{0}")]
@@ -57,6 +61,7 @@ pub(crate) fn classify(error: &wasmtime::Error, other: fn(String) -> CallError) 
         return match fault {
             Fault::Deadline => CallError::Deadline,
             Fault::OutOfMemory => CallError::OutOfMemory,
+            Fault::MessageTooLarge => CallError::MessageTooLarge,
             Fault::Abi(message) => CallError::Abi(message.clone()),
             Fault::Host(message) => CallError::Host(message.clone()),
             Fault::Exit(_) => CallError::Trap(fault.to_string()),

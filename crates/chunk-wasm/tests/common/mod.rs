@@ -69,7 +69,7 @@ impl Default for TestHost {
 }
 
 impl Host for TestHost {
-    async fn call(&mut self, op: &str, request: &[u8]) -> Result<Vec<u8>, HostError> {
+    async fn call(&mut self, op: &str, request: &[u8], _max_reply: usize) -> Result<Vec<u8>, HostError> {
         match op {
             "echo" => {
                 tokio::time::sleep(Duration::from_millis(1)).await;
@@ -85,6 +85,10 @@ impl Host for TestHost {
                 Ok(b"open".to_vec())
             }
             "big" => Ok(vec![b'x'; 100_000]),
+            "stall" => {
+                std::thread::sleep(Duration::from_millis(100));
+                Ok(request.to_vec())
+            }
             "hang" => std::future::pending().await,
             "reject" => Err(HostError::Reject(b"nope".to_vec())),
             _ => Err(HostError::Fatal(format!("unknown op {op}"))),

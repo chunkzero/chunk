@@ -1,4 +1,4 @@
-use std::ops::Range;
+use std::{ops::Range, time::Instant};
 
 use wasmtime::{Caller, Extern, Linker, Memory};
 
@@ -15,21 +15,32 @@ pub(crate) fn add_to_linker<H: Host>(linker: &mut Linker<State<H>>) -> wasmtime:
          (op, op_len, request, request_len, out, out_cap): (i32, i32, i32, i32, i32, i32)| {
             Box::new(async move {
                 let memory = memory(&mut caller)?;
+                check_size(&caller, capacity(op_len))?;
+                check_size(&caller, capacity(request_len))?;
                 let op = String::from_utf8(read(&caller, memory, op, op_len)?)
                     .map_err(|_| Fault::abi("chunk.call op is not UTF-8"))?;
                 let request = read(&caller, memory, request, request_len)?;
                 if !caller.data().pending.is_empty() {
                     return Err(Fault::abi("chunk.call while a message is unread"));
                 }
-                let deadline = caller.data().deadline.into();
-                let reply = tokio::time::timeout_at(deadline, caller.data_mut().host.call(&op, &request))
-                    .await
-                    .map_err(|_| Fault::Deadline)?;
+                let deadline = caller.data().deadline;
+                if Instant::now() >= deadline {
+                    return Err(Fault::Deadline.into());
+                }
+                let max_reply = caller.data().limits.message;
+                let reply =
+                    tokio::time::timeout_at(deadline.into(), caller.data_mut().host.call(&op, &request, max_reply))
+                        .await
+                        .map_err(|_| Fault::Deadline)?;
+                if Instant::now() >= deadline {
+                    return Err(Fault::Deadline.into());
+                }
                 let (bytes, ok) = match reply {
                     Ok(bytes) => (bytes, true),
                     Err(HostError::Reject(bytes)) => (bytes, false),
                     Err(HostError::Fatal(message)) => return Err(Fault::Host(message).into()),
                 };
+                check_size(&caller, bytes.len())?;
                 let len = length(&bytes)?;
                 deliver(&mut caller, memory, out, out_cap, bytes)?;
                 Ok(if ok { len } else { -len - 1.0 })
@@ -60,6 +71,7 @@ pub(crate) fn add_to_linker<H: Host>(linker: &mut Linker<State<H>>) -> wasmtime:
         "output",
         |mut caller: Caller<'_, State<H>>, ptr: i32, len: i32| -> wasmtime::Result<f64> {
             let memory = memory(&mut caller)?;
+            check_size(&caller, capacity(len))?;
             let bytes = read(&caller, memory, ptr, len)?;
             let written = length(&bytes)?;
             caller.data_mut().output = Some(bytes);
@@ -67,6 +79,11 @@ pub(crate) fn add_to_linker<H: Host>(linker: &mut Linker<State<H>>) -> wasmtime:
         },
     )?;
     Ok(())
+}
+
+/// Fails when a message of `len` bytes exceeds the call's message limit.
+fn check_size<H>(caller: &Caller<'_, State<H>>, len: usize) -> wasmtime::Result<()> {
+    if len > caller.data().limits.message { Err(Fault::MessageTooLarge.into()) } else { Ok(()) }
 }
 
 /// Writes `bytes` to the guest's buffer when it fits, and otherwise queues

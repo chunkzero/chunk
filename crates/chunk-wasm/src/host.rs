@@ -3,7 +3,26 @@
 pub trait Host: Send + 'static {
     /// Handles the guest's `chunk.call`. The guest stays parked until the
     /// future resolves or the call's deadline passes, whichever comes first.
-    fn call(&mut self, op: &str, request: &[u8]) -> impl Future<Output = Result<Vec<u8>, HostError>> + Send;
+    ///
+    /// `max_reply` is the largest reply, in bytes, the call accepts; it is
+    /// [`Config::max_message_bytes`](crate::Config::max_message_bytes). The
+    /// reply is held outside the guest's memory limit, so refuse to build
+    /// anything larger, for example with [`HostError::Fatal`] or a short
+    /// [`HostError::Reject`]. A longer reply, in either variant, fails the
+    /// call with [`CallError::MessageTooLarge`](crate::CallError::MessageTooLarge).
+    ///
+    /// The future is polled on the call's fiber stack, which is
+    /// [`Config::async_stack_size`](crate::Config::async_stack_size) bytes
+    /// (2 MiB by default) shared with the guest's frames. It must not block
+    /// a thread, and a deep or CPU-heavy future can overflow the stack and
+    /// abort the process. Offload such work, for example with `tokio::spawn`,
+    /// and await its handle here.
+    fn call(
+        &mut self,
+        op: &str,
+        request: &[u8],
+        max_reply: usize,
+    ) -> impl Future<Output = Result<Vec<u8>, HostError>> + Send;
 
     /// Receives bytes the guest wrote to stdout or stderr.
     fn log(&mut self, stream: LogStream, bytes: &[u8]);

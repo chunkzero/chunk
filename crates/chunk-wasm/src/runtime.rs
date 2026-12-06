@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, PoisonError, Weak, mpsc},
     thread,
 };
@@ -65,6 +65,7 @@ impl<H: Host> Runtime<H> {
         wasi::add_to_linker(&mut linker).map_err(|error| Error::Config(error.to_string()))?;
         let limits = Limits {
             memory: config.max_memory,
+            message: config.max_message_bytes,
             tables: config.max_tables as usize,
             table_elements: config.max_table_elements,
         };
@@ -107,14 +108,20 @@ impl<H: Host> Runtime<H> {
     /// leaves out.
     fn link(&self, module: &wasmtime::Module) -> Result<Linker<State<H>>, Error> {
         let mut linker = self.linker.clone();
+        let mut denied = HashSet::new();
         for import in module.imports() {
             let (namespace, name) = (import.module(), import.name());
             let known = match namespace {
                 abi::MODULE => abi::IMPORTS.contains(&name),
                 wasi::MODULE if wasi::IMPORTS.contains(&name) => true,
                 wasi::MODULE => match import.ty() {
+                    ExternType::Func(_) if denied.contains(name) => true,
                     ExternType::Func(ty) => {
-                        wasi::deny(&mut linker, name, ty).map_err(|error| Error::Abi(error.to_string()))?
+                        let errno = wasi::deny(&mut linker, name, ty).map_err(|error| Error::Abi(error.to_string()))?;
+                        if errno {
+                            denied.insert(name);
+                        }
+                        errno
                     }
                     _ => false,
                 },

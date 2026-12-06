@@ -14,19 +14,25 @@ alive. Compiling a 1 MB module takes hundreds of milliseconds, so load off the a
 `Module::call(host, function, args, deadline)` instantiates the module and runs its `_initialize` export, if any. It
 then dispatches `function` with JSON `args` and returns the guest's JSON result. Calls need a Tokio runtime with time
 enabled. A call fails with a `CallError` that says why: `Deadline`, `OutOfMemory`, `Trap`, `Abi` (the guest broke the
-protocol), `Host` (the embedder returned `HostError::Fatal`), `Instantiate` (for example, the pool is full) or `Failed`
+protocol), `MessageTooLarge`, `Host` (the embedder returned `HostError::Fatal`), `Instantiate` (for example, the pool is full) or `Failed`
 (the guest reported an error body). The instance is always dropped after the call, so a failure never affects later
 calls. Dropping the call future cancels it.
 
 The embedder implements `Host` for each call: `call(op, request)` serves `chunk.call`; `log` receives stdout and stderr;
-`time` and `random` answer the WASI clock and random functions, so mutations can be deterministic.
+`time` and `random` answer the WASI clock and random functions, so mutations can be deterministic. `call` receives the
+largest reply the call accepts and must refuse to build a bigger one. Its future is polled on the call's fiber stack, so
+it must not block, and deep or heavy work belongs on a spawned task that it awaits.
 
 ## Limits
 
 - **Deadline.** Each call has a deadline. An engine-wide ticker advances the epoch every `epoch_tick` (10 ms by
   default). At each tick a running guest checks the deadline: it traps if the deadline has passed and otherwise yields
   to the executor, so busy guests share a thread fairly. An epoch never wakes a parked fiber, so every `chunk.call`
-  future is also raced against the deadline.
+  future is also raced against the deadline. The deadline is checked before the host is invoked, after its future
+  resolves and before a result is accepted, so a call that finishes late still fails with `Deadline`.
+- **Messages.** `max_message_bytes` (16 MiB by default) bounds each host reply, request and guest output. Host replies
+  live outside linear memory, so the limit is passed to `Host::call`, and a longer reply or request fails the call with
+  `MessageTooLarge` before it is retained.
 - **Memory and tables.** A `ResourceLimiter` traps any growth beyond `max_memory` (64 MiB by default) or
   `max_table_elements`. It also caps each instance at one memory and `max_tables` tables. Instantiating a module whose
   initial memory is over the limit fails the same way.
@@ -87,7 +93,7 @@ Only imports under `chunk` and `wasi_snapshot_preview1` link. Within preview 1:
 
 | Function                          | Behavior                                                                  |
 | --------------------------------- | ------------------------------------------------------------------------- |
-| `fd_write`                        | fds 1 and 2 go to `Host::log`, up to 1 MiB per call (a short write).      |
+| `fd_write`                        | fds 1–2 go to `Host::log`: 1 MiB (short write), 1024 iovecs.              |
 | `fd_fdstat_get`                   | fds 0–2 are character devices; other fds are `EBADF`.                     |
 | `fd_prestat_get`                  | `EBADF`: there are no preopened directories.                              |
 | `clock_time_get`, `clock_res_get` | Realtime and monotonic come from `Host::time`; other clocks are `EINVAL`. |

@@ -48,6 +48,40 @@ async fn wasi_is_denied_except_for_host_controlled_sources() {
     assert_eq!(*host.logs.lock().unwrap(), [(LogStream::Stdout, b"hello".to_vec())]);
 }
 
+/// Calls `fd_write(1, 0, 1025, 0)` and outputs the 4-byte errno.
+const TOO_MANY_IOVECS: &str = r#"
+(module
+  (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
+  (import "chunk" "output" (func $output (param i32 i32) (result f64)))
+  (memory (export "memory") 1)
+  (func (export "chunk_invoke") (result f64)
+    (i32.store (i32.const 16) (call $write (i32.const 1) (i32.const 0) (i32.const 1025) (i32.const 8)))
+    (drop (call $output (i32.const 16) (i32.const 4)))
+    (f64.const 0)))
+"#;
+
+#[tokio::test]
+async fn fd_write_rejects_more_iovecs_than_iov_max() {
+    let (_runtime, module) = load(&Config::default(), TOO_MANY_IOVECS);
+    let host = TestHost::default();
+    let out = module.call(host.clone(), "write", b"{}", in_ms(1_000)).await.unwrap();
+    assert_eq!(out, 28u32.to_le_bytes(), "EINVAL");
+    assert!(host.logs.lock().unwrap().is_empty());
+}
+
+#[test]
+fn an_unsupported_function_imported_twice_links() {
+    let runtime = Runtime::<TestHost>::new(&Config::default()).unwrap();
+    let wasm = wat::parse_str(
+        r#"(module (import "wasi_snapshot_preview1" "fd_close" (func (param i32) (result i32)))
+             (import "wasi_snapshot_preview1" "fd_close" (func (param i32) (result i32)))
+             (memory (export "memory") 1)
+             (func (export "chunk_invoke") (result f64) (f64.const 0)))"#,
+    )
+    .unwrap();
+    runtime.load(&wasm).unwrap();
+}
+
 #[test]
 fn imports_outside_the_abi_are_rejected() {
     let runtime = Runtime::<TestHost>::new(&Config::default()).unwrap();

@@ -14,12 +14,13 @@ pub(crate) struct State<H> {
     /// Messages waiting for `chunk.read`, oldest first.
     pub(crate) pending: VecDeque<Vec<u8>>,
     pub(crate) output: Option<Vec<u8>>,
-    limits: Limits,
+    pub(crate) limits: Limits,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Limits {
     pub(crate) memory: usize,
+    pub(crate) message: usize,
     pub(crate) tables: usize,
     pub(crate) table_elements: usize,
 }
@@ -94,6 +95,9 @@ impl<H: Host> Module<H> {
             .get_typed_func::<(), f64>(&mut store, "chunk_invoke")
             .map_err(|error| CallError::Abi(error.to_string()))?;
         let status = invoke.call_async(&mut store, ()).await.map_err(|error| classify(&error, CallError::Trap))?;
+        if Instant::now() >= deadline {
+            return Err(CallError::Deadline);
+        }
         finish(status, store.into_data().output)
     }
 }

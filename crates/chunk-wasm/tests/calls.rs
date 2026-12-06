@@ -31,6 +31,21 @@ async fn replies_larger_than_the_buffer_are_read_in_a_second_step() {
 }
 
 #[tokio::test]
+async fn a_reply_over_the_message_limit_fails_the_call() {
+    let config = Config { max_message_bytes: 4096, ..Config::default() };
+    let (_runtime, module) = load(&config, PROXY);
+    let result = module.call(TestHost::default(), "big", b"{}", in_ms(1_000)).await;
+    assert!(matches!(result, Err(CallError::MessageTooLarge)), "{result:?}");
+}
+
+#[tokio::test]
+async fn a_reply_that_arrives_after_the_deadline_fails_the_call() {
+    let (_runtime, module) = load(&Config::default(), PROXY);
+    let result = module.call(TestHost::default(), "stall", b"{}", in_ms(30)).await;
+    assert!(matches!(result, Err(CallError::Deadline)), "{result:?}");
+}
+
+#[tokio::test]
 async fn a_busy_guest_fails_at_its_deadline() {
     let busy = r#"(module (memory (export "memory") 1)
       (func (export "chunk_invoke") (result f64) (loop $spin (br $spin)) (f64.const 0)))"#;

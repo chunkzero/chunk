@@ -37,6 +37,9 @@ const NOSYS: i32 = 52;
 /// short write.
 const MAX_WRITE: usize = 1 << 20;
 
+/// Most iovecs one `fd_write` takes, as in POSIX `IOV_MAX`.
+const IOV_MAX: u32 = 1024;
+
 const FILETYPE_CHARACTER_DEVICE: u8 = 2;
 const RIGHT_FD_READ: u64 = 1 << 1;
 const RIGHT_FD_WRITE: u64 = 1 << 6;
@@ -98,9 +101,15 @@ fn add_fds<H: Host>(linker: &mut Linker<State<H>>) -> wasmtime::Result<()> {
                 _ => return Ok(BADF),
             };
             let memory = memory(&mut caller)?;
-            let iovs = read(&caller, memory, iovs, iovs_len.saturating_mul(8))?;
+            let count = iovs_len.cast_unsigned();
+            if count > IOV_MAX {
+                return Ok(INVAL);
+            }
             let mut bytes = Vec::new();
-            for iov in iovs.as_chunks::<8>().0 {
+            for index in 0..count {
+                let at =
+                    iovs.cast_unsigned().checked_add(index * 8).ok_or_else(|| Fault::abi("iovec is out of bounds"))?;
+                let iov = read(&caller, memory, at.cast_signed(), 8)?;
                 let ptr = u32::from_le_bytes([iov[0], iov[1], iov[2], iov[3]]);
                 let len = u32::from_le_bytes([iov[4], iov[5], iov[6], iov[7]]);
                 let room = u32::try_from(MAX_WRITE - bytes.len()).expect("MAX_WRITE fits u32");
