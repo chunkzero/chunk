@@ -14,9 +14,9 @@ alive. Compiling a 1 MB module takes hundreds of milliseconds, so load off the a
 `Module::call(host, function, args, deadline)` instantiates the module and runs its `_initialize` export, if any. It
 then dispatches `function` with JSON `args` and returns the guest's JSON result. Calls need a Tokio runtime with time
 enabled. A call fails with a `CallError` that says why: `Deadline`, `OutOfMemory`, `Trap`, `Abi` (the guest broke the
-protocol), `MessageTooLarge`, `Host` (the embedder returned `HostError::Fatal`), `Instantiate` (for example, the pool is full) or `Failed`
-(the guest reported an error body). The instance is always dropped after the call, so a failure never affects later
-calls. Dropping the call future cancels it.
+protocol), `MessageTooLarge`, `Host` (the embedder returned `HostError::Fatal`), `Instantiate` (for example, the pool is
+full) or `Failed` (the guest reported an error body). The instance is always dropped after the call, so a failure never
+affects later calls. Dropping the call future cancels it.
 
 The embedder implements `Host` for each call: `call(op, request)` serves `chunk.call`; `log` receives stdout and stderr;
 `time` and `random` answer the WASI clock and random functions, so mutations can be deterministic. `call` receives the
@@ -31,9 +31,8 @@ it must not block, and deep or heavy work belongs on a spawned task that it awai
   future is also raced against the deadline. The deadline is checked before the host is invoked, after its future
   resolves and before a result is accepted, so a call that finishes late still fails with `Deadline`.
 - **Messages.** `max_message_bytes` (16 MiB by default) bounds the call's function name and arguments, and each host
-  reply, request and guest output. Host replies
-  live outside linear memory, so the limit is passed to `Host::call`, and a longer reply or request fails the call with
-  `MessageTooLarge` before it is retained.
+  reply, request and guest output. Host replies live outside linear memory, so the limit is passed to `Host::call`, and
+  a longer reply or request fails the call with `MessageTooLarge` before it is retained.
 - **Memory and tables.** A `ResourceLimiter` traps any growth beyond `max_memory` (64 MiB by default) or
   `max_table_elements`. It also caps each instance at one memory and `max_tables` tables. Instantiating a module whose
   initial memory is over the limit fails the same way.
