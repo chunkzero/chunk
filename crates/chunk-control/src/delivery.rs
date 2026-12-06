@@ -13,13 +13,15 @@ use crate::{
 impl Control {
     /// Records admission intent for the claim `identity` names; native Minecraft login attaches the prepared delivery.
     /// # Errors
-    /// Rejects stale identity and retains authority after ambiguous runtime replies. Rejects with
-    /// [`crate::DESTINATION_RETIRED`] a claim whose session retired before admitting it, unless control canceled it
-    /// first or a newer claim owns its player. Reports `Busy` until recovery has fenced surviving JVMs.
+    /// Rejects stale identity, and a claim past its admission deadline, which reconciliation withdraws, and retains
+    /// authority after ambiguous runtime replies. Rejects with [`crate::DESTINATION_RETIRED`] a claim whose session
+    /// retired before admitting it, unless control canceled it first or a newer claim owns its player. Reports `Busy`
+    /// until recovery has fenced surviving JVMs.
     pub async fn activate(&self, identity: ClaimIdentity) -> Result<Assignment> {
         self.admit()?;
         let operation = self.operation(&identity.operation_id)?;
         let _guard = operation.lock().await;
+        let now = crate::now_ms();
         let admitted = self.update(|state| {
             // Checked before the move's source: once that is fenced and this claim released, nothing owns the player.
             if lost_to_retirement(state, &identity) {
@@ -27,15 +29,19 @@ impl Control {
             }
             crate::moves::authorize_destination(state, &identity)?;
             let claim = state.claims.get(&identity.operation_id).ok_or(Error::Invalid("unknown claim"))?;
+            if claim.seating.is_some() {
+                return Err(Error::Invalid("a seat is admitted by its player's arrival"));
+            }
             if claim.identity(&identity.operation_id) != identity
                 || claim.assignment.is_none()
                 || state.players.get(&claim.player).and_then(|p| p.current.as_ref()) != Some(&identity.operation_id)
                 || matches!(claim.phase, Phase::Withdrawing | Phase::Released)
+                || claim.expired(now)
             {
                 return Err(Error::Invalid("stale activation"));
             }
             let members = match claim.roster.clone() {
-                Some(roster) => crate::roster::ready(state, &roster, &identity.operation_id)?,
+                Some(roster) => crate::roster::ready(state, &roster, &identity.operation_id, now)?,
                 None => vec![identity.operation_id.clone()],
             };
             for member in &members {
@@ -226,6 +232,11 @@ pub(crate) fn apply(state: &mut State, host: &str, status: &JvmDeliveryStatus) -
     };
     // A delivery only moves forward; an older report of the same generation cannot undo a newer phase.
     if phase <= claim.phase {
+        return Ok(());
+    }
+    // A seat is admitted by its player's arrival, so one arriving past its deadline stays unadmitted for reconciliation
+    // to withdraw.
+    if phase == Phase::Arrived && claim.seating.is_some() && claim.expired(crate::now_ms()) {
         return Ok(());
     }
     if phase == Phase::Released {

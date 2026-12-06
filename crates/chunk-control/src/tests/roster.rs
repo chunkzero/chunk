@@ -158,6 +158,35 @@ async fn a_roster_is_reserved_and_admitted_whole_or_fails_whole() {
 }
 
 #[tokio::test]
+async fn a_roster_member_past_its_deadline_keeps_the_roster_from_being_admitted() {
+    let fixture = fixture();
+    let control = fixture.control().await;
+    let (first, second) = (arrive(&fixture, &control, "a").await, arrive(&fixture, &control, "b").await);
+    let destinations = control.move_roster(&roster("pair", 1, &[first.clone(), second.clone()])).unwrap();
+    let mut activations = Vec::new();
+    for (destination, (player, source)) in destinations.iter().zip([&first, &second]) {
+        let prepared = control.claim(destination.clone()).await.unwrap();
+        control.cancel(request(&source.operation_id, player)).await.unwrap();
+        activations.push(prepared.claim.unwrap());
+    }
+    let waiting = control.activate(activations[0].clone()).await.unwrap_err();
+    assert!(matches!(waiting, Error::Unresolved(crate::ROSTER_WAITING)), "{waiting}");
+    control
+        .update(|state| {
+            state.claims.get_mut(&activations[0].operation_id).unwrap().assigned_at_ms = Some(0);
+            Ok(())
+        })
+        .unwrap();
+
+    let refused = control.activate(activations[1].clone()).await.unwrap_err();
+    assert!(matches!(refused, Error::Invalid("roster incomplete")), "{refused}");
+    let state = control.state().unwrap();
+    assert!(!state.rosters["pair"].admitted);
+    assert!(state.claims.values().filter(|claim| claim.roster.is_some()).all(|claim| !claim.activated));
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn new_rosters_reject_terminal_member_operations_without_changing_state() {
     let mut outcomes = Vec::new();
     for (case, prepare, fail) in

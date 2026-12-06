@@ -143,5 +143,6 @@ fn player(state: &State, uuid: &str) -> Result<Option<sync::OperatorPlayer>> {
         moving: owner.pending.is_some() || queued,
         since_ms: claim.created_at_ms,
         last_move_failure,
+        seating: claim.seating.clone().unwrap_or_default(),
     }))
 }

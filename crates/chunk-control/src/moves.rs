@@ -163,6 +163,9 @@ pub(crate) fn queue(state: &mut State, request: MoveRequest) -> Result<ClaimRequ
     let owner = state.players.get(&request.player_id).ok_or(Error::Refused(MoveRefusal::Offline))?;
     let source = owner.current.as_ref().ok_or_else(|| refused(MoveRefusal::Stale))?;
     let claim = &state.claims[source];
+    if claim.seating.is_some() {
+        return Err(Error::Invalid(crate::SEATED));
+    }
     if claim.phase != Phase::Arrived || owner.pending.is_some() {
         return Err(Error::Refused(MoveRefusal::Stale));
     }

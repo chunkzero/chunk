@@ -13,9 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     Config, Contracts, Control, Error, Generation, Host, MachineProfile, MoveRequest, MoveSource, Release, Result,
-    SessionType,
-    gateway::{Delta, View},
-    state::Phase,
+    SessionType, gateway::View, held::Delta, state::Phase,
 };
 use jvm::{CREDENTIAL, FakeHost, FakeRuntime, follow};
 
@@ -164,6 +162,8 @@ fn request(operation: &str, player: &str) -> ClaimRequest {
         source: None,
         deployment: String::new(),
         reconnect_session: String::new(),
+        seating: String::new(),
+        seats: 0,
     }
 }
 
@@ -180,7 +180,7 @@ async fn changed(
     control: &Control,
     view: &mut View,
     positions: &mut tokio::sync::watch::Receiver<Generation>,
-) -> Delta {
+) -> Delta<crate::gateway::Watched> {
     let changed = async {
         loop {
             positions.changed().await.unwrap();
@@ -723,5 +723,6 @@ mod recovery;
 mod releases;
 mod retention;
 mod roster;
+mod seats;
 mod sync;
 mod watch;

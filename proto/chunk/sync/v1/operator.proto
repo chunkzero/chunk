@@ -14,7 +14,8 @@
 // or other arguments fails with OPERATION_MISMATCH. A result's position is control's state after the call, which the
 // topics reach.
 // - `chunk:move_player` takes MovePlayerArguments and returns MovePlayerResult. It queues a move for the gateway
-//   holding the player's claim, which carries it out by claiming the destination under the move's operation ID.
+//   holding the player's claim, which carries it out by claiming the destination under the move's operation ID. A
+//   seated player can't move, and the call fails with INVALID.
 // - `chunk:drain` takes DrainArguments and returns DrainResult. It retires a host: the host takes no new players,
 //   core moves its players away, and stops it once it is empty or its deadline passed. Follow its progress on `nodes`.
 syntax = "proto3";
@@ -95,6 +96,8 @@ message OperatorPlayer {
   uint64 since_ms = 7;
   // Why the player's latest move failed, unless it hasn't.
   MoveFailure last_move_failure = 8;
+  // The seating, as in seats.proto, whose seat is the player's current claim; empty when a gateway holds it.
+  string seating = 9;
 }
 
 // A move that didn't happen.

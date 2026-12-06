@@ -5,6 +5,7 @@ mod gateway;
 mod jvm;
 mod operator;
 mod queries;
+mod seating;
 
 use super::{SyncService, auth::Principal, caller::Grant, errors, minecraft, streams::Sender};
 use chunk_proto::sync::v1::{Error, SubscribeRequest, Update};
@@ -19,6 +20,7 @@ pub(super) enum Topic {
     Deployment(deployment::Deployment),
     Jvm(jvm::Jvm),
     Operator(operator::Operator),
+    Seating(seating::Seating),
 }
 
 /// What every stream carries besides its topic's state.
@@ -60,6 +62,9 @@ impl Topic {
             "deployment" => deployment::open(service, principal, request).map(Self::Deployment),
             topic if topic.starts_with("jvm/") => jvm::open(service, principal, request).map(Self::Jvm),
             "nodes" | "players" => operator::open(service, &principal, request).map(Self::Operator),
+            topic if topic.starts_with(seating::PREFIX) => {
+                seating::open(service, &principal, request).map(Self::Seating)
+            }
             _ => Err(errors::invalid("unknown topic")),
         }
     }
@@ -72,6 +77,7 @@ impl Topic {
             Self::Deployment(deployment) => deployment.run(sender, stop).await,
             Self::Jvm(jvm) => jvm.run(sender, stop).await,
             Self::Operator(operator) => operator.run(sender, stop).await,
+            Self::Seating(seating) => seating.run(sender, stop).await,
         }
     }
 }

@@ -6,9 +6,9 @@ use super::{
     *,
 };
 use chunk_proto::sync::v1::{
-    ActivateResult, ClaimArguments, ClaimPhase, ClaimResult, DrainArguments, DrainResult, GatewayClaim, JvmHealth,
-    JvmSessionPhase, MovePlayerArguments, MovePlayerResult, Node, NodePhase, OperatorPlayer, SessionDemand,
-    WithdrawResult, claim_result, drain_arguments::Target,
+    ActivateResult, ClaimArguments, ClaimPhase, ClaimRefusal, ClaimResult, DrainArguments, DrainResult, GatewayClaim,
+    JvmHealth, JvmSessionPhase, MovePlayerArguments, MovePlayerResult, Node, NodePhase, OperatorPlayer, PlayerIdentity,
+    Seat, SeatArguments, SeatResult, SessionDemand, WithdrawResult, claim_result, drain_arguments::Target, seat_result,
 };
 
 impl Fixture {
@@ -303,4 +303,51 @@ async fn only_the_operator_follows_its_topics_and_calls_its_methods_under_its_id
     let cli = fixture.cli.clone();
     assert_eq!(code(&fixture.call(&cli, "operator:add", "add", "2").await), Code::Invalid);
     fixture.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_operator_seats_players_whose_seats_follow_their_host_without_a_gateway() {
+    let (mut fixture, jvm) = with_jvm().await;
+    let (gateway, cli) = (fixture.gateway.clone(), fixture.cli.clone());
+    let other = "00000000-0000-0000-0000-000000000002";
+    let player =
+        |id: &str| PlayerIdentity { player_id: id.into(), display_name: "player".into(), ..Default::default() };
+    let arguments = SeatArguments {
+        deployment: String::new(),
+        destination: Some(runtime::gateway_demand("match")),
+        players: vec![player(runtime::PLAYER), player(other)],
+    };
+    assert_eq!(code(&fixture.operate(&gateway, "operator:match", "chunk:seat", &arguments).await), Code::Denied);
+    assert_eq!(code(&fixture.operate(&cli, "match", "chunk:seat", &arguments).await), Code::Invalid);
+
+    let seated = fixture.operate(&cli, "operator:match", "chunk:seat", &arguments).await;
+    let Some(seat_result::Outcome::Assignment(assignment)) = result::<SeatResult>(&seated).outcome else {
+        panic!("expected an assignment");
+    };
+    let ticket = &assignment.tickets[runtime::PLAYER];
+    assert_eq!((ticket.operation_id.as_str(), ticket.capability.len()), ("operator:match/0", 32));
+    assert_eq!(assignment.tickets[other].operation_id, "operator:match/1");
+    assert_eq!(fixture.operate(&cli, "operator:match", "chunk:seat", &arguments).await.outcome, seated.outcome);
+    let changed = SeatArguments { players: vec![player(other)], ..arguments.clone() };
+    let changed = fixture.operate(&cli, "operator:match", "chunk:seat", &changed).await;
+    assert_eq!(code(&changed), Code::OperationMismatch);
+    let again = fixture.operate(&cli, "operator:again", "chunk:seat", &arguments).await;
+    let refusal = Some(seat_result::Outcome::Refusal(ClaimRefusal::AlreadyConnected.into()));
+    assert_eq!(result::<SeatResult>(&again).outcome, refusal);
+
+    let mut seats = fixture.watch(&cli, "seating/operator:match", None).await;
+    let snapshot = next(&mut seats).await;
+    let seat: Seat = value(&snapshot, "operator:match/0").expect("the first seat");
+    assert!(seat.prepared && seat.phase() == ClaimPhase::Reserved && seat.player_id == runtime::PLAYER);
+    jvm.close("operator:match/0").await;
+    while !next(&mut seats).await.removed.iter().any(|key| key == "operator:match/0") {}
+
+    let unseated = fixture.operate(&cli, "operator:match/1", "chunk:unseat", &()).await;
+    assert!(!result::<WithdrawResult>(&unseated).unknown);
+    while !next(&mut seats).await.removed.iter().any(|key| key == "operator:match/1") {}
+    let unknown = fixture.operate(&cli, "operator:match/1", "chunk:unseat", &()).await;
+    assert!(!result::<WithdrawResult>(&unknown).unknown, "a released seat is still known until retention ends");
+    drop(seats);
+    fixture.stop().await;
+    jvm.abort();
 }

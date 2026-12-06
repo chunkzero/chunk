@@ -31,9 +31,9 @@ message JvmSession {
 message JvmStop {}
 
 // A player core wants the JVM to admit. A delivery moves through the phases of JvmDeliveryPhase, and only forward. The
-// JVM prepares it once its session is ready and reports it PREPARED with a capability it mints. The gateway then
-// connects the player, presenting that capability in PlayerSetup, and the JVM reports the delivery ATTACHED, then
-// ARRIVED. A delivery the JVM can't prepare, whose player leaves, or that is withdrawn ends CLOSED. Only `withdraw`
+// JVM prepares it once its session is ready and reports it PREPARED with a capability it mints. The player's gateway,
+// or for a seat its client, then connects the player, presenting that capability in PlayerSetup, and the JVM reports
+// the delivery ATTACHED, then ARRIVED. A delivery the JVM can't prepare, whose player leaves, or that is withdrawn ends CLOSED. Only `withdraw`
 // ever changes.
 message JvmDelivery {
   // The session the player joins, as in its `session/<id>` key.
@@ -47,7 +47,8 @@ message JvmDelivery {
   bool withdraw = 4;
 }
 
-// The payload of the `chunk:delivery` login plugin response, with which a gateway presents a player to the JVM.
+// The payload of the `chunk:delivery` login plugin response, with which a gateway presents a player to the JVM. A
+// seated player's client presents the same, from its Ticket.
 message PlayerSetup {
   // The claim's operation ID, as in its `delivery/<op>` key.
   string operation_id = 1;
@@ -86,7 +87,7 @@ message JvmMethodCall {
 //   each method and then removes its key. A repeat, or a result for a key core no longer sends, changes nothing.
 // - `chunk:move` takes JvmMove and returns JvmMoveResult. It asks core to move a player the JVM holds to another
 //   session, which the gateway holding the player's claim carries out like the operator's `chunk:move_player`, through
-//   the destination's admission policy. It names no stream. Its operation ID, which the JVM chooses in at most 128
+//   the destination's admission policy. A seated player can't move, and the call fails with INVALID. It names no stream. Its operation ID, which the JVM chooses in at most 128
 //   bytes, becomes the destination claim's. A retry finds the move queued while it's pending, and is refused as STALE
 //   once the player left the claim it named. The result's position is control's state after the call.
 

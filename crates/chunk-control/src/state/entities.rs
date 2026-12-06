@@ -327,12 +327,26 @@ impl From<Phase> for ClaimPhase {
     }
 }
 
+/// Who holds a claim: the gateway that admitted its player, or the seating core reserved it in.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Holder {
+    Gateway(String),
+    Seating(String),
+}
+
+/// How long after its JVM prepared it, or after its creation until then, a claim that wasn't admitted is kept.
+pub(crate) const UNADMITTED_MS: u64 = 60_000;
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Claim {
     #[serde(with = "bytes")]
     pub request: Vec<u8>,
     pub player: String,
+    /// The gateway holding the claim; empty for a seat.
     pub proxy: String,
+    /// The seating holding a seat; `None` for a gateway's claim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seating: Option<String>,
     /// The commit that began this player's membership; a move keeps its source's.
     pub membership: Generation,
     /// The commit that created this claim.
@@ -341,9 +355,10 @@ pub(crate) struct Claim {
     pub phase: Phase,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "optional_bytes")]
     pub assignment: Option<Vec<u8>>,
+    /// Whether its gateway asked to activate it. A seat is never activated.
     pub activated: bool,
     pub created_at_ms: u64,
-    /// When its JVM prepared it. An unactivated claim expires 60 seconds after this, or after its creation until then.
+    /// When its JVM prepared it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assigned_at_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -352,9 +367,45 @@ pub(crate) struct Claim {
     pub roster: Option<String>,
     /// Whether control began withdrawing the claim while its session still ran.
     pub canceled: bool,
+    /// Whether its seating's preparation finished, so that each seat has its assignment or ended without one. Always
+    /// false for a gateway's claim.
+    pub settled: bool,
 }
 
 impl Claim {
+    pub fn holder(&self) -> Holder {
+        match &self.seating {
+            Some(seating) => Holder::Seating(seating.clone()),
+            None => Holder::Gateway(self.proxy.clone()),
+        }
+    }
+
+    /// Whether `gateway` holds the claim.
+    pub fn held_by(&self, gateway: &str) -> bool {
+        self.seating.is_none() && self.proxy == gateway
+    }
+
+    /// When the claim must be admitted by: [`UNADMITTED_MS`] after its JVM prepared it, or after its creation until
+    /// then.
+    pub fn deadline_ms(&self) -> u64 {
+        self.assigned_at_ms.unwrap_or(self.created_at_ms) + UNADMITTED_MS
+    }
+
+    /// The deadline of a claim still waiting to be admitted, after which control withdraws it: a gateway's claim until
+    /// its gateway activates it, a seat until its player arrives.
+    pub fn expires_at_ms(&self) -> Option<u64> {
+        let waiting = match self.seating {
+            Some(_) => matches!(self.phase, Phase::Reserved | Phase::Attached),
+            None => !self.activated && self.phase != Phase::Released,
+        };
+        waiting.then(|| self.deadline_ms())
+    }
+
+    /// Whether the claim is still waiting to be admitted past its deadline at `now_ms`.
+    pub fn expired(&self, now_ms: u64) -> bool {
+        self.expires_at_ms().is_some_and(|at| now_ms > at)
+    }
+
     pub fn identity(&self, operation: &str) -> ClaimIdentity {
         ClaimIdentity {
             operation_id: operation.into(),

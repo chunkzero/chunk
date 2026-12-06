@@ -8,7 +8,7 @@ use crate::{
     Control, Error, Result,
     drain::retire_host,
     releases::Launches,
-    state::{self, Capacity, HostState, OperatorMethod, Phase, State},
+    state::{self, Capacity, Claim, HostState, OperatorMethod, Phase, State},
 };
 
 /// Long enough for callers to retry an operation after its release, short enough to bound history.
@@ -67,9 +67,19 @@ impl Control {
                 .filter(|(_, intent)| source(&intent.request).is_some_and(|source| open(&source.operation_id)))
                 .map(|(destination, _)| destination.clone()),
         );
-        let claims = select(&state.claims, |operation, claim| {
+        let aged = |operation: &str, claim: &Claim| {
             claim.released_at_ms.is_some_and(|at| now.saturating_sub(at) >= RELEASED_RETENTION_MS)
                 && !referenced.contains(operation)
+        };
+        // A seating's seats are forgotten together, so a retry of the seating always meets every seat's request.
+        let kept: BTreeSet<_> = state
+            .claims
+            .iter()
+            .filter(|(operation, claim)| !aged(operation, claim))
+            .filter_map(|(_, claim)| claim.seating.clone())
+            .collect();
+        let claims = select(&state.claims, |operation, claim| {
+            aged(operation, claim) && claim.seating.as_ref().is_none_or(|seating| !kept.contains(seating))
         });
         remove(&mut state.claims, claims);
         let moves = select(&state.moves, |operation, intent| {

@@ -1,15 +1,15 @@
 mod select;
 
 use chunk_proto::control::v1::{
-    Assignment, ClaimPhase, ClaimRequest, ConfigurationResponse, DeploymentRef, PlayerDelivery, PlayerRef,
-    SessionDemand, SessionRef,
+    Assignment, ClaimPhase, ClaimRequest, ConfigurationResponse, DeploymentRef, PlayerDelivery, PlayerPreparation,
+    PlayerRef, SessionDemand, SessionRef,
 };
 use prost::Message;
 use std::time::Duration;
 
 use crate::{
     Control, Error, Result, RuntimeConnection,
-    state::{Capacity, Claim, Generation, HostState, Phase, State},
+    state::{Capacity, Claim, Generation, HostState, Phase, State, UNADMITTED_MS},
 };
 use select::select_session;
 pub(crate) use select::{admit_move, select_room};
@@ -30,6 +30,9 @@ impl Control {
     /// # Errors
     /// As [`Self::claim`], and a release that is no longer current.
     pub async fn claim_approved(&self, request: ClaimRequest, approved: &str) -> Result<Assignment> {
+        if !request.seating.is_empty() {
+            return Err(Error::Invalid("a seat is reserved through its seating"));
+        }
         validate(&request)?;
         let operation = self.operation(&request.operation_id)?;
         // Checked before recovery's JVM calls, and again where the reservation commits.
@@ -67,8 +70,7 @@ impl Control {
             let mut assignment = Assignment::decode(bytes.as_slice())?;
             assignment.configuration = Some(config);
             assignment.destination = Some(destination);
-            assignment.expires_at_ms =
-                claim.assigned_at_ms.unwrap_or(claim.created_at_ms) + crate::reconcile::UNACTIVATED_MS;
+            assignment.expires_at_ms = claim.deadline_ms();
             return Ok(assignment);
         }
         // Control's desired state already asks the JVM for this session, and its topic for this delivery.
@@ -90,17 +92,12 @@ impl Control {
                 return Err(if retired { Error::Invalid(crate::DESTINATION_RETIRED) } else { error });
             }
         };
-        let mut delivery = delivery(deployment, &runtime, &config, claim, &request);
-        delivery.identity = None;
         let assigned_at_ms = crate::now_ms();
         let assignment = Assignment {
-            claim: Some(claim.identity(&request.operation_id)),
-            phase: ClaimPhase::Reserved as i32,
-            delivery: Some(delivery),
-            configuration: Some(config),
-            preparation: Some(preparation),
+            configuration: Some(config.clone()),
             destination: Some(destination),
-            expires_at_ms: assigned_at_ms + crate::reconcile::UNACTIVATED_MS,
+            expires_at_ms: assigned_at_ms + UNADMITTED_MS,
+            ..assignment(deployment, &runtime, &config, claim, &request, preparation)
         };
         self.update(|state| {
             // A host released while preparing never gets a new prepared claim, which only its release would end.
@@ -170,6 +167,29 @@ pub(crate) fn runs_host(state: &State, runtime: &RuntimeConnection, host: &HostS
     release.release.apps.get(&host.app).is_some_and(|app| app.sha256 == identity.artifact_digest)
 }
 
+/// The assignment control records once `runtime` prepared `claim`'s delivery as `preparation`, which leaves out what it
+/// fills in when it answers.
+pub(crate) fn assignment(
+    deployment: &DeploymentRef,
+    runtime: &RuntimeConnection,
+    config: &ConfigurationResponse,
+    claim: &Claim,
+    request: &ClaimRequest,
+    preparation: PlayerPreparation,
+) -> Assignment {
+    let mut delivery = delivery(deployment, runtime, config, claim, request);
+    delivery.identity = None;
+    Assignment {
+        claim: Some(claim.identity(&request.operation_id)),
+        phase: ClaimPhase::Reserved as i32,
+        delivery: Some(delivery),
+        configuration: None,
+        preparation: Some(preparation),
+        destination: None,
+        expires_at_ms: 0,
+    }
+}
+
 /// The delivery `runtime` prepares for `claim`.
 fn delivery(
     deployment: &DeploymentRef,
@@ -206,21 +226,27 @@ pub(crate) fn destination(state: &State, session: &str, host: &str) -> SessionDe
     }
 }
 
-fn validate(request: &ClaimRequest) -> Result<()> {
+/// Checks a claim's operation, identity and demand, and that one holder holds it: a gateway, through one of its
+/// connections, or a seating.
+pub(crate) fn validate(request: &ClaimRequest) -> Result<()> {
     let identity = request.identity.as_ref().ok_or(Error::Invalid("missing authenticated identity"))?;
     let demand = request.demand.as_ref().ok_or(Error::Invalid("missing demand"))?;
+    let name = |name: &str| !name.is_empty() && name.len() <= 128;
+    let held = if request.seating.is_empty() {
+        name(&request.proxy_id) && name(&request.connection_id) && request.seats == 0
+    } else {
+        request.proxy_id.is_empty()
+            && request.connection_id.is_empty()
+            && request.source.is_none()
+            && request.reconnect_session.is_empty()
+            && request.seats > 0
+    };
     if request.encoded_len() > 65_536
-        || request.operation_id.is_empty()
-        || request.operation_id.len() > 128
-        || request.proxy_id.is_empty()
-        || request.proxy_id.len() > 128
-        || request.connection_id.is_empty()
-        || request.connection_id.len() > 128
-        || identity.player_id.is_empty()
-        || identity.player_id.len() > 128
+        || !name(&request.operation_id)
+        || !held
+        || !name(&identity.player_id)
         || identity.display_name.len() > 64
-        || demand.key.is_empty()
-        || demand.key.len() > 128
+        || !name(&demand.key)
     {
         return Err(Error::Invalid("invalid claim identity or demand"));
     }
@@ -319,6 +345,7 @@ pub(crate) fn insert_claim(
             request: request.encode_to_vec(),
             player: owner.player,
             proxy: request.proxy_id.clone(),
+            seating: (!request.seating.is_empty()).then(|| request.seating.clone()),
             membership: owner.membership.unwrap_or(generation),
             generation,
             session,
@@ -330,6 +357,7 @@ pub(crate) fn insert_claim(
             released_at_ms: None,
             roster,
             canceled: false,
+            settled: false,
         },
     );
     Ok(())

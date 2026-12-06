@@ -188,7 +188,7 @@ fn reservation_result(reserved: Option<chunk_control::Reservation>) -> Reservati
 /// The claim or queued move stored under `operation`, which must be `gateway`'s.
 fn held(service: &SyncService, gateway: &str, operation: &str) -> Result<Option<StoredClaim>, Error> {
     let stored = service.control.stored_claim(operation).map_err(|failure| errors::operation(&failure))?;
-    if stored.as_ref().is_some_and(|stored| stored.request.proxy_id != gateway) {
+    if stored.as_ref().is_some_and(|stored| stored.request.proxy_id != gateway || !stored.request.seating.is_empty()) {
         return Err(errors::denied("the claim belongs to another gateway"));
     }
     Ok(stored)
@@ -214,6 +214,8 @@ fn login_request(gateway: &str, operation: &str, login: GatewayLogin) -> control
         source: None,
         deployment: login.deployment,
         reconnect_session: login.reconnect_session,
+        seating: String::new(),
+        seats: 0,
     }
 }
 

@@ -234,6 +234,31 @@ impl Control {
         Ok(PlayerPreparation { operation_id: operation.into(), endpoint: runtime.player_endpoint.clone(), capability })
     }
 
+    /// Waits for `runtime`'s JVM to report the delivery of seat `operation`, created at `generation`, prepared, or for
+    /// the seat to end first, as `None`: its delivery closed or its claim released.
+    /// # Errors
+    /// Reports a delivery the JVM did not prepare or close within 10 seconds.
+    pub(crate) async fn seat_prepared(
+        &self,
+        runtime: &RuntimeConnection,
+        operation: &str,
+        generation: Generation,
+    ) -> Result<Option<PlayerPreparation>> {
+        let capability = self
+            .reported(&runtime.identity.host, operation, generation, |reported, released| match reported {
+                _ if released => Some(Ok(None)),
+                Some((JvmDeliveryPhase::Prepared, capability)) => Some(Ok(Some(capability))),
+                Some((JvmDeliveryPhase::Closed, _)) => Some(Ok(None)),
+                _ => None,
+            })
+            .await?;
+        Ok(capability.map(|capability| PlayerPreparation {
+            operation_id: operation.into(),
+            endpoint: runtime.player_endpoint.clone(),
+            capability,
+        }))
+    }
+
     /// Waits for the JVM running `host` to close the delivery of withdrawing claim `operation`, created at
     /// `generation`, or for its claim to be released.
     /// # Errors

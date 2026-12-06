@@ -7,6 +7,7 @@ mod delivery;
 mod drain;
 mod draining;
 pub mod gateway;
+mod held;
 mod host;
 mod idle;
 pub mod jvm;
@@ -22,6 +23,7 @@ mod reconcile;
 mod recovery;
 mod releases;
 mod roster;
+pub mod seats;
 pub mod server;
 mod session_methods;
 mod sessions;
@@ -49,6 +51,7 @@ pub use moves::{MoveRequest, MoveSource};
 pub use operations::Operations;
 pub use process::ProcessHost;
 pub use roster::{RosterMember, RosterMove};
+pub use seats::{SeatRequest, Seating, Ticket};
 pub use state::Generation;
 use state::{Authority, State};
 
@@ -97,6 +100,9 @@ pub const OPERATOR_CALL_CHANGED: &str = "operator operation first used for anoth
 
 /// Control's reply to a JVM's move of a player whose claim another host serves.
 pub const NOT_HOSTED: &str = "the player's claim is not on this host";
+
+/// Control's reply to a move of a seated player, whom no gateway holds to carry the move out.
+pub const SEATED: &str = "a seated player can't move";
 
 /// The environment one control authority serves.
 #[derive(Clone, Serialize, Deserialize)]

@@ -72,6 +72,8 @@ fn login(player: u8) -> ClaimRequest {
         source: None,
         deployment: String::new(),
         reconnect_session: String::new(),
+        seating: String::new(),
+        seats: 0,
     }
 }
 

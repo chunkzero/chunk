@@ -309,6 +309,7 @@ fn tombstone(status: &JvmDeliveryStatus) -> Claim {
         request: Vec::new(),
         player: String::new(),
         proxy: String::new(),
+        seating: None,
         membership: Generation::default(),
         generation: crate::jvm::generation(status).unwrap_or_default(),
         session: String::new(),
@@ -320,5 +321,6 @@ fn tombstone(status: &JvmDeliveryStatus) -> Claim {
         released_at_ms: Some(now),
         roster: None,
         canceled: false,
+        settled: false,
     }
 }

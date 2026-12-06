@@ -12,6 +12,7 @@ fn add(control: &Control, gateway: &str, operations: impl IntoIterator<Item = St
                     request: request(&operation, &operation).encode_to_vec(),
                     player: operation.clone(),
                     proxy: gateway.into(),
+                    seating: None,
                     membership: Generation::PENDING,
                     generation: Generation::PENDING,
                     session: String::new(),
@@ -23,6 +24,7 @@ fn add(control: &Control, gateway: &str, operations: impl IntoIterator<Item = St
                     released_at_ms: None,
                     roster: None,
                     canceled: false,
+                    settled: false,
                 };
                 state.claims.insert(operation, claim);
             }
