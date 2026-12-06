@@ -25,6 +25,10 @@ pub struct NodeStatus {
     pub observed_at_ms: u64,
     /// Health checks failed in a row.
     pub consecutive_failures: u32,
+    /// The session type whose warm pool holds the host, until placement takes it.
+    pub warm_pool: Option<String>,
+    /// Whether the host runs one session and stops once it ends.
+    pub one_session: bool,
 }
 
 pub(crate) struct Observation {
@@ -72,6 +76,8 @@ impl Control {
                     health: observation.and_then(|o| o.health),
                     observed_at_ms: observation.map_or(0, |o| o.at),
                     consecutive_failures: observation.map_or(0, |o| o.failures),
+                    warm_pool: host.warm.clone(),
+                    one_session: host.one_session,
                 }
             })
             .collect())
@@ -109,8 +115,8 @@ impl Control {
             .collect())
     }
     /// Records each running JVM's health from what it last pushed in its reports, and retires a host after three
-    /// unhealthy passes in a row, or once its JVM reports it is draining. Announces the pass even when a retirement
-    /// fails, since its observations changed.
+    /// unhealthy passes in a row, or once its JVM reports it is draining. A warm host retired so holds its pool back.
+    /// Announces the pass even when a retirement fails, since its observations changed.
     pub(crate) fn poll_health(&self) -> Result<()> {
         let polled = self.observe_health();
         self.observed.send_modify(|passes| *passes += 1);
@@ -144,10 +150,18 @@ impl Control {
                 failures >= 3 || phase == NodePhase::Draining
             };
             if terminate {
-                self.shutdown_node(&ShutdownNodeRequest {
+                if let Some(host) = state.hosts.get(id).filter(|host| !host.retired) {
+                    self.backoff.failed(host, crate::now_ms());
+                }
+                // Control started this drain itself, so it is forgotten once the host stops.
+                let operation = format!("node/health/{id}");
+                let request = ShutdownNodeRequest {
                     operation_id: format!("health/{id}"),
                     host_id: id.clone(),
                     timeout_seconds: 0,
+                };
+                self.update(|state| {
+                    retire_host(state, operation, request.encode_to_vec(), 0, true, |_| Ok(id.clone()))
                 })?;
             }
         }

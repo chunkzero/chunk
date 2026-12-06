@@ -9,7 +9,8 @@ pub use command::CommandLauncher;
 
 use super::{AotCaches, sync::Issuer};
 use chunk_control::{
-    Control, Error, Host, JvmIdentity, Launch, MachineKind, Progress, Registration, Release, Result, RuntimeConnection,
+    Control, Error, Host, HostLaunch, JvmIdentity, Launch, MachineKind, Progress, Registration, Release, Result,
+    RuntimeConnection,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -429,7 +430,8 @@ impl RunnerHost {
 
 #[tonic::async_trait]
 impl Host for RunnerHost {
-    async fn ensure(&self, id: &str, release: &Release, app: &str, profile: &str) -> Result<Progress> {
+    async fn ensure(&self, id: &str, launch: &HostLaunch<'_>) -> Result<Progress> {
+        let (release, app, profile) = (launch.release, launch.app, launch.profile);
         let deployment = &release.deployment.deployment;
         if let Some(progress) = self.progress(id, deployment, app, profile)? {
             return Ok(progress);

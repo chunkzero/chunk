@@ -186,9 +186,7 @@ impl chunk_control::Host for Host {
     async fn ensure(
         &self,
         _id: &str,
-        _release: &chunk_control::Release,
-        _app: &str,
-        _profile: &str,
+        _launch: &chunk_control::HostLaunch<'_>,
     ) -> chunk_control::Result<chunk_control::Progress> {
         Ok(chunk_control::Progress::Pending)
     }

@@ -9,10 +9,26 @@ pub struct SessionDeclaration {
     /// Whether a player who left one of its sessions on a draining release returns to it on logging in again.
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub reconnect: bool,
+    /// How many idle hosts control keeps launched and ready for its sessions while its release is current.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub warm: u16,
+    /// Whether each of its sessions runs on a host of its own, which stops once the session ends.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub one_session: bool,
 }
 
 fn yes() -> bool {
     true
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde passes the field by reference")]
+fn is_zero(value: &u16) -> bool {
+    *value == 0
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde passes the field by reference")]
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde passes the field by reference")]
@@ -40,6 +56,7 @@ impl AppArtifact {
         for (id, session) in &self.sessions {
             if !name(id)
                 || !(1..=128).contains(&session.capacity)
+                || session.warm > 256
                 || session.machine_profile.is_empty()
                 || session.machine_profile.len() > 128
                 || !session.machine_profile.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))

@@ -8,7 +8,7 @@ use tokio::{sync::Semaphore, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    Control, Result,
+    Control, HostLaunch, Result,
     host::Progress,
     placement::runs_host,
     state::{self, Capacity, HostState, Phase, State},
@@ -31,6 +31,9 @@ impl Control {
                 }
                 () = self.capacity.notified() => {}
                 _ = timer.tick() => {}
+            }
+            if let Err(error) = self.plan_capacity() {
+                tracing::debug!(%error, "host admission will be retried");
             }
             let Ok(state) = self.state() else {
                 continue;
@@ -65,15 +68,24 @@ impl Control {
         let Some(host) = state.hosts.get(id).filter(|host| called(host)) else {
             return Ok(());
         };
+        if let Some(cache) = self.host.startup_cache(id) {
+            self.startup_caches.record(host, cache);
+        }
         match host.capacity {
             // An exit nothing asked for; only the host's affirmative evidence releases ready capacity.
-            Capacity::Ready if self.host.stopped(id) => self.update(|state| released(state, id, Capacity::Ready)),
+            Capacity::Ready if self.host.stopped(id) => {
+                self.backoff.failed(host, crate::now_ms());
+                self.confirm_released(id, Capacity::Ready)
+            }
             // Retired capacity that never became ready is released without starting it.
             from @ (Capacity::Releasing | Capacity::Requested) if from == Capacity::Releasing || host.retired => {
                 if !self.release_host(id).await? {
                     return Ok(());
                 }
-                self.update(|state| released(state, id, from))
+                if let Some(cache) = self.host.startup_cache(id) {
+                    self.startup_caches.record(host, cache);
+                }
+                self.confirm_released(id, from)
             }
             // A retired host never starts again under its ID; its drain releases it.
             _ if host.retired => Ok(()),
@@ -81,9 +93,24 @@ impl Control {
         }
     }
 
+    /// Commits that `id`'s runtime exited while its capacity was `from`, and runs a pass for what waited on it.
+    fn confirm_released(&self, id: &str, from: Capacity) -> Result<()> {
+        self.update(|state| released(state, id, from))?;
+        self.wake_capacity();
+        Ok(())
+    }
+
     async fn ensure(&self, state: &State, id: &str, host: &HostState) -> Result<()> {
         let progress = match state.host_release(id) {
-            Ok(release) => self.host.ensure(id, release, &host.app, &host.profile).await?,
+            Ok(release) => {
+                let launch = HostLaunch {
+                    release,
+                    app: &host.app,
+                    profile: &host.profile,
+                    startup_cache: self.startup_caches.get(host),
+                };
+                self.host.ensure(id, &launch).await?
+            }
             Err(_) => Progress::Failed("unknown release".into()),
         };
         let failure = match progress {
@@ -96,11 +123,13 @@ impl Control {
             return self.update(|state| {
                 if let Some(host) = state.hosts.get_mut(id).filter(|host| host.capacity == Capacity::Requested) {
                     host.capacity = Capacity::Ready;
+                    self.backoff.ready(host);
                 }
                 Ok(())
             });
         };
         tracing::warn!(host = id, reason, "host cannot provide its capacity; releasing it");
+        self.backoff.failed(host, crate::now_ms());
         self.update(|state| {
             stop(state, id, Some(reason));
             Ok(())
@@ -110,14 +139,15 @@ impl Control {
     }
 }
 
-/// Whether `host`'s capacity intent needs a host call.
+/// Whether `host`'s capacity intent needs a host call. A host never admitted needs none: admission either launches it
+/// or releases it without one.
 fn called(host: &HostState) -> bool {
-    host.capacity != Capacity::Released
+    host.admitted && host.capacity != Capacity::Released
 }
 
 /// Records that `id`'s runtime exited while its capacity was `from`: retires the host, finishes its sessions and
 /// releases the claims prepared on them.
-fn released(state: &mut State, id: &str, from: Capacity) -> Result<()> {
+pub(crate) fn released(state: &mut State, id: &str, from: Capacity) -> Result<()> {
     let Some(host) = state.hosts.get_mut(id).filter(|host| host.capacity == from) else {
         return Ok(());
     };

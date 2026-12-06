@@ -163,7 +163,13 @@ fn release() -> chunk_control::Release {
 }
 
 async fn ensure(runner: &RunnerHost) -> Progress {
-    runner.ensure(HOST, &release(), "bridge", "small").await.unwrap()
+    ensure_host(runner, HOST).await
+}
+
+async fn ensure_host(runner: &RunnerHost, host: &str) -> Progress {
+    let release = release();
+    let launch = chunk_control::HostLaunch { release: &release, app: "bridge", profile: "small", startup_cache: None };
+    runner.ensure(host, &launch).await.unwrap()
 }
 
 /// `call`'s outcome, which must not stall.
@@ -377,16 +383,14 @@ async fn a_host_released_before_it_launched_never_launches_even_after_a_restart(
     assert!(runner.release(HOST).await.unwrap());
     assert!(matches!(ensure(&runner).await, Progress::Failed(_)));
     // While a stalled release holds another host's turn, that host doesn't launch either.
-    assert!(matches!(runner.ensure(OTHER, &release(), "bridge", "small").await.unwrap(), Progress::Pending));
+    assert!(matches!(ensure_host(&runner, OTHER).await, Progress::Pending));
     let held = machines.releases.write().await;
     let releasing = tokio::spawn({
         let runner = runner.clone();
         async move { runner.release(OTHER).await }
     });
     machines.wait(|call| *call == Call::Release(OTHER.into())).await;
-    let Progress::Failed(_) = runner.ensure(OTHER, &release(), "bridge", "small").await.unwrap() else {
-        panic!("a released host doesn't launch")
-    };
+    let Progress::Failed(_) = ensure_host(&runner, OTHER).await else { panic!("a released host doesn't launch") };
     drop(held);
     assert!(settled(releasing).await.unwrap());
     assert!(matches!(machines.calls().as_slice(), [Call::Launch { host, .. }, Call::Release(_)] if host == OTHER));

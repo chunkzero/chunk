@@ -15,25 +15,27 @@ use crate::{
 const RELEASED_RETENTION_MS: u64 = 300_000;
 
 impl Control {
-    /// Whether players are online or on their way in, or a host is launching: a claim is open, or a host's capacity is
-    /// requested and not yet ready.
+    /// Whether players are online or on their way in, or a host they wait on is launching: a claim is open, or the
+    /// capacity of a host outside the warm pools is requested and not yet ready.
     /// # Errors
     /// Reports unreadable control state.
     pub fn in_use(&self) -> Result<bool> {
         let state = self.state()?;
         Ok(state.claims.values().any(|claim| claim.phase != Phase::Released)
-            || state.hosts.values().any(|host| host.capacity == Capacity::Requested))
+            || state.hosts.values().any(|host| host.capacity == Capacity::Requested && host.warm.is_none()))
     }
 
-    /// Drains hosts that have had no unfinished session or open claim for their release's idle timeout, and forgets
-    /// finished sessions, released hosts, its own drains, old released claims, the operator's forgotten moves and
-    /// releases other than the current one once nothing references them and every launch is attributed to its host.
+    /// Drains hosts outside the warm pools that have had no unfinished session or open claim for their release's idle
+    /// timeout, and forgets finished sessions, released hosts, its own drains, old released claims, the operator's
+    /// forgotten moves and releases other than the current one once nothing references them and every launch is
+    /// attributed to its host.
     pub(crate) fn retire_idle_hosts(&self) -> Result<()> {
         let now = crate::now_ms();
         let launches = self.launches()?;
         let mut writer = self.authority.writer()?;
         writer.update(|state| Self::tidy(state, now, &launches))?;
-        let retained = self.state()?.hosts.keys().cloned().collect();
+        let state = self.state()?;
+        let retained = state.hosts.keys().cloned().collect();
         // Keep placement excluded until pruning finishes, so a newly allocated host cannot be removed.
         if let Err(error) = self.host.prune(&retained) {
             tracing::warn!(%error, "stopped host cleanup will be retried");
@@ -42,6 +44,8 @@ impl Control {
             .lock()
             .map_err(|_| Error::Unresolved("health observations poisoned"))?
             .retain(|id, _| retained.contains(id));
+        self.startup_caches.retain(|deployment| state.releases.contains_key(deployment));
+        self.backoff.retain(|deployment| state.releases.contains_key(deployment));
         let keep = |id: &str| retained.contains(id) || self.host.connection(id).is_some();
         self.jvms.retain(keep);
         self.links.retain(keep);
@@ -128,7 +132,7 @@ impl Control {
         };
         state::modify(
             &mut state.hosts,
-            |_, host| !host.retired && timeout(host) != 0,
+            |_, host| !host.retired && host.warm.is_none() && timeout(host) != 0,
             |id, host| {
                 let since = (!busy.contains(id)).then(|| host.idle_since_ms.unwrap_or(now));
                 host.idle_since_ms = since;

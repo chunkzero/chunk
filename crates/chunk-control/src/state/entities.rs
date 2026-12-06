@@ -205,6 +205,15 @@ pub(crate) struct HostState {
     /// Why the host could not provide its capacity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<String>,
+    /// The session type whose warm pool holds the host, which runs no session until placement takes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warm: Option<String>,
+    /// Whether the host runs one session and stops once it ends.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub one_session: bool,
+    /// Whether admission let the capacity executor launch the host. A host never admitted runs no runtime.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub admitted: bool,
 }
 
 impl HostState {
@@ -217,6 +226,9 @@ impl HostState {
             idle_since_ms: None,
             capacity: Capacity::Requested,
             failure: None,
+            warm: None,
+            one_session: false,
+            admitted: false,
         }
     }
 }
@@ -231,11 +243,18 @@ pub(crate) struct ReleaseState {
     /// Set while the release drains, until it retires or becomes current again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drain: Option<ReleaseDrain>,
+    /// Since when none of the current release's hosts has run an unfinished session. Its warm pools empty once this
+    /// passes its idle timeout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_since_ms: Option<u64>,
 }
 
 impl PartialEq for ReleaseState {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.release, &other.release) && self.retired == other.retired && self.drain == other.drain
+        Arc::ptr_eq(&self.release, &other.release)
+            && self.retired == other.retired
+            && self.drain == other.drain
+            && self.idle_since_ms == other.idle_since_ms
     }
 }
 

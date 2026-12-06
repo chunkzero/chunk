@@ -84,6 +84,38 @@ async fn a_surviving_jvm_reattaches_with_its_logged_credential_and_keeps_owned_c
     fixture.close().await;
 }
 
+#[tokio::test]
+async fn a_surviving_jvm_whose_admission_a_restore_lost_is_admitted_by_recovery_not_released() {
+    let fixture = Fixture::new();
+    let control = fixture.control().await;
+    control.claim(request("served", &uuid::Uuid::new_v4().to_string())).await.unwrap();
+    let state = control.state().unwrap();
+    let host = state.sessions[&state.claims["served"].session].host.clone();
+    // The restore kept the placement but lost the host's admission, and the reservation has since expired.
+    fixture.detach().await;
+    control
+        .update(|state| {
+            state.hosts.get_mut(&host).unwrap().admitted = false;
+            let claim = state.claims.get_mut("served").unwrap();
+            (claim.created_at_ms, claim.assigned_at_ms) = (0, None);
+            Ok(())
+        })
+        .unwrap();
+    drop(control);
+    fixture.host.forgotten.store(true, Ordering::Release);
+
+    let control = fixture.control().await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let state = control.state().unwrap();
+    assert!(!state.released(&host) && state.claims["served"].phase != Phase::Released);
+    control.register_jvm(&host, CREDENTIAL, fixture.host.registration(&host)).unwrap();
+    fixture.recovered(&control).await;
+    let state = control.state().unwrap();
+    assert!(state.hosts[&host].admitted);
+    assert!(!state.released(&host) && state.claims["served"].phase != Phase::Released);
+    fixture.close().await;
+}
+
 /// Restarts control while its surviving JVM also holds a delivery the log does not own, such as one a restore lost.
 /// Returns the restarted control and the host whose JVM survived.
 async fn restart_with_stray_delivery(fixture: &Fixture) -> (Arc<Control>, String) {

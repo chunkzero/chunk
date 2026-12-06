@@ -1,6 +1,10 @@
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 
+fn launch<'a>(release: &'a Release, app: &'a str, profile: &'a str) -> HostLaunch<'a> {
+    HostLaunch { release, app, profile, startup_cache: None }
+}
+
 fn manifest_jar(manifest: &str) -> Vec<u8> {
     let mut jar = zip::ZipWriter::new(io::Cursor::new(Vec::new()));
     jar.start_file("META-INF/MANIFEST.MF", zip::write::SimpleFileOptions::default()).unwrap();
@@ -45,11 +49,11 @@ async fn launch_registration_is_frozen_and_only_owned_children_can_be_released()
     host.register(&token, registration.clone()).unwrap();
     host.register(&token, registration.clone()).unwrap();
     assert!(host.register(&token, Registration { player_endpoint: "127.0.0.1:3".into(), ..registration }).is_err());
-    assert!(matches!(host.ensure(&id, &release, "changed", "local").await, Ok(Progress::Failed(_))));
-    assert!(matches!(host.ensure(&id, &release, "bridge", "local").await, Ok(Progress::Ready(_))));
+    assert!(matches!(host.ensure(&id, &launch(&release, "changed", "local")).await, Ok(Progress::Failed(_))));
+    assert!(matches!(host.ensure(&id, &launch(&release, "bridge", "local")).await, Ok(Progress::Ready(_))));
     assert!(host.release(&id).await.unwrap());
     assert!(host.stopped(&id));
-    assert!(matches!(host.ensure(&id, &release, "bridge", "local").await, Ok(Progress::Failed(_))));
+    assert!(matches!(host.ensure(&id, &launch(&release, "bridge", "local")).await, Ok(Progress::Failed(_))));
     assert!(host.release(&id).await.unwrap());
     let stale = uuid::Uuid::new_v4().to_string();
     std::fs::write(host.path(&stale, "launch").unwrap(), b"").unwrap();
@@ -60,24 +64,24 @@ async fn launch_registration_is_frozen_and_only_owned_children_can_be_released()
     let invalid = uuid::Uuid::new_v4().to_string();
     let jar = unpacked.join("app.jar");
     std::fs::write(&jar, b"changed artifact").unwrap();
-    assert!(matches!(host.ensure(&invalid, &release, "bridge", "local").await, Ok(Progress::Failed(_))));
+    assert!(matches!(host.ensure(&invalid, &launch(&release, "bridge", "local")).await, Ok(Progress::Failed(_))));
     assert!(!host.path(&invalid, "launch").unwrap().exists());
     assert!(host.release(&invalid).await.unwrap());
     assert!(host.stopped(&invalid));
     std::fs::write(&jar, &launcher).unwrap();
-    assert!(matches!(host.ensure(&invalid, &release, "bridge", "local").await, Ok(Progress::Failed(_))));
+    assert!(matches!(host.ensure(&invalid, &launch(&release, "bridge", "local")).await, Ok(Progress::Failed(_))));
     // A classpath JAR replaced under its digest name no longer matches the app identity.
     let replaced = uuid::Uuid::new_v4().to_string();
     std::fs::write(&library_path, manifest_jar("Manifest-Version: 1.0\r\nCreated-By: replacement\r\n\r\n")).unwrap();
     assert!(matches!(
-        host.ensure(&replaced, &release, "bridge", "local").await,
+        host.ensure(&replaced, &launch(&release, "bridge", "local")).await,
         Ok(Progress::Failed(reason)) if reason.ends_with("app classpath digest mismatch")
     ));
     assert!(!host.path(&replaced, "launch").unwrap().exists());
     std::fs::write(&library_path, &library).unwrap();
     let failed_log = uuid::Uuid::new_v4().to_string();
     std::fs::create_dir(host.path(&failed_log, "jvm.log").unwrap()).unwrap();
-    assert!(matches!(host.ensure(&failed_log, &release, "bridge", "local").await, Ok(Progress::Failed(_))));
+    assert!(matches!(host.ensure(&failed_log, &launch(&release, "bridge", "local")).await, Ok(Progress::Failed(_))));
     assert!(host.stopped(&failed_log));
     assert!(host.release(&failed_log).await.unwrap());
     std::fs::remove_dir(host.path(&failed_log, "jvm.log").unwrap()).unwrap();
@@ -357,7 +361,7 @@ async fn a_jvm_whose_pid_cannot_be_recorded_never_starts() {
     host.configure("http://127.0.0.1:1".into()).unwrap();
     let id = uuid::Uuid::new_v4().to_string();
     std::fs::create_dir_all(host.path(&id, "pid").unwrap()).unwrap();
-    assert!(matches!(host.ensure(&id, &release(artifact), "bridge", "local").await, Ok(Progress::Failed(_))));
+    assert!(matches!(host.ensure(&id, &launch(&release(artifact), "bridge", "local")).await, Ok(Progress::Failed(_))));
     assert!(host.stopped(&id));
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(!started.exists());

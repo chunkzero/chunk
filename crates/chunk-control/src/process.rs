@@ -1,4 +1,6 @@
-use crate::{Error, Host, JvmIdentity, ProcessHostConfig, Progress, Registration, Release, Result, RuntimeConnection};
+use crate::{
+    Error, Host, HostLaunch, JvmIdentity, ProcessHostConfig, Progress, Registration, Release, Result, RuntimeConnection,
+};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -347,8 +349,8 @@ impl Host for ProcessHost {
     fn configure(&self, endpoint: String) -> Result<()> {
         self.endpoint.set(endpoint).map_err(|_| Error::Invalid("control endpoint already set"))
     }
-    async fn ensure(&self, id: &str, release: &Release, app: &str, profile: &str) -> Result<Progress> {
-        let process = match self.launch(id, release, app, profile) {
+    async fn ensure(&self, id: &str, launch: &HostLaunch<'_>) -> Result<Progress> {
+        let process = match self.launch(id, launch.release, launch.app, launch.profile) {
             Ok(Some(process)) => process,
             // Only the JVM's re-attachment or its free launch lock resolves a launch from before control restarted.
             Ok(None) if self.stopped(id) => return Ok(Progress::Failed("JVM exited while unowned".into())),

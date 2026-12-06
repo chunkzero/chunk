@@ -242,10 +242,11 @@ fn schema() -> DatabaseSchema {
             "since": {"schema": integer},
             "reconnects_until": {"schema": integer, "optional": true},
             "stops_at": {"schema": integer, "optional": true},
-        }}},
+        }}, "idle_since_ms?": integer},
         HOSTS: {
             "release?": string, "app": string, "profile": string, "retired": boolean, "idle_since_ms?": integer,
-            "capacity?": {"type": "enum", "values": Capacity::NAMES}, "failure?": string,
+            "capacity?": {"type": "enum", "values": Capacity::NAMES}, "failure?": string, "warm?": string,
+            "one_session?": boolean, "admitted?": boolean,
         },
         SESSIONS: {
             "empty_since_ms?": integer, "finish_requested": boolean, "finished": boolean, "host": string,

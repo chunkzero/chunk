@@ -46,6 +46,11 @@ message Node {
   uint32 remaining_claims = 9;
   // The host's open sessions, ordered by session ID.
   repeated NodeSession sessions = 10;
+  // While the host is warm: the session type, as `<app>/<session>`, whose warm pool keeps it launched and idle until
+  // a placement takes it. Empty for any other host.
+  string warm_pool = 11;
+  // Whether the host runs one session and stops once that session ends.
+  bool one_session = 12;
 }
 
 // An open session running on a host.

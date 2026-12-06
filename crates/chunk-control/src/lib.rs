@@ -1,6 +1,8 @@
 //! Durable local placement and player ownership, independent of gameplay data.
 
+mod admission;
 mod assets;
+mod caches;
 mod callers;
 mod capacity;
 mod delivery;
@@ -18,6 +20,7 @@ mod nodes;
 mod operations;
 pub mod operator;
 mod placement;
+mod pools;
 mod process;
 mod reconcile;
 mod recovery;
@@ -44,7 +47,10 @@ use chunk_proto::control::v1::DeploymentRef;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex as AsyncMutex;
 
-pub use host::{Host, JvmIdentity, MachineProfile, ProcessHostConfig, Progress, Registration, RuntimeConnection};
+pub use host::{
+    Host, HostLaunch, JvmIdentity, MachineProfile, ProcessHostConfig, Progress, Registration, RuntimeConnection,
+    StartupCache,
+};
 pub use launches::{Launch, recorded_launches};
 pub use machines::MachineKind;
 pub use moves::{MoveRequest, MoveSource};
@@ -66,7 +72,7 @@ pub struct SessionType {
 }
 
 pub const DEFAULT_IDLE_NODE_TIMEOUT_SECONDS: u32 = 60;
-/// The most JVMs one release may run at once.
+/// The highest `max_processes` a release may declare.
 pub const MAX_PROCESSES: u16 = 256;
 
 /// Control's reply to a login routed with a release that no longer accepts logins. Nothing was reserved, so the proxy
@@ -127,7 +133,8 @@ pub struct Release {
     pub release_id: String,
     pub profiles: BTreeMap<String, MachineProfile>,
     pub session_types: BTreeMap<String, SessionType>,
-    /// JVMs this release may run at once.
+    /// Hosts this release may have launched at once; a host retired while holding players doesn't count until its
+    /// process exits.
     pub max_processes: u16,
     /// Seconds a node may run without unfinished sessions before it is stopped; zero keeps idle nodes.
     pub idle_node_timeout_seconds: u32,
@@ -248,6 +255,9 @@ pub struct Control {
     capacity: tokio::sync::Notify,
     /// Login claims reserved since control opened.
     logins: std::sync::atomic::AtomicU64,
+    /// Recent launch failures of each warm pool.
+    backoff: pools::Backoff,
+    startup_caches: caches::StartupCaches,
 }
 
 impl Control {
@@ -280,6 +290,8 @@ impl Control {
             draining: std::sync::atomic::AtomicBool::new(false),
             capacity: tokio::sync::Notify::new(),
             logins: std::sync::atomic::AtomicU64::new(0),
+            backoff: pools::Backoff::default(),
+            startup_caches: caches::StartupCaches::default(),
         }))
     }
 
