@@ -1,12 +1,6 @@
 //! Compiles a bundle into a deployment's WebAssembly module with scriptc, and reads the contract the module declares.
 
-use std::{
-    fs,
-    future::Future,
-    io,
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::{fs, future::Future, io, path::Path, time::Instant};
 
 use chunk_contract::Logs;
 use chunk_wasm::{Clock, Config, Host, HostError, LogStream, Runtime};
@@ -43,9 +37,6 @@ const TSCONFIG: &str = r#"{
   "files": ["entry.ts"]
 }
 "#;
-
-/// How long a module may take to describe itself.
-const DESCRIBE: Duration = Duration::from_secs(10);
 
 /// Compiles `staging/bundle.js`, which [`bundle`] wrote, reporting scriptc's errors where their code came from.
 ///
@@ -131,7 +122,7 @@ pub(super) fn described(project: &Path, name: &str, wasm: &[u8]) -> io::Result<V
     Ok(description)
 }
 
-/// Runs `wasm`'s `chunk_describe` without host capabilities, within an invocation's limits and a deadline.
+/// Runs `wasm`'s `chunk_describe` without host capabilities, within a query's limits and time.
 fn describe(wasm: &[u8]) -> io::Result<Vec<u8>> {
     let config = Config {
         max_memory: chunk_contract::MODULE_MEMORY_BYTES,
@@ -141,7 +132,7 @@ fn describe(wasm: &[u8]) -> io::Result<Vec<u8>> {
     let runtime = Runtime::new(&config).map_err(error)?;
     let module = runtime.load(wasm).map_err(error)?;
     let executor = tokio::runtime::Builder::new_current_thread().enable_time().build()?;
-    executor.block_on(module.describe(Describe::default(), Instant::now() + DESCRIBE)).map_err(
+    executor.block_on(module.describe(Describe::default(), Instant::now() + chunk_contract::MODULE_EXECUTION)).map_err(
         |failure| match failure {
             chunk_wasm::CallError::Failed(body) => io::Error::other(String::from_utf8_lossy(&body).into_owned()),
             chunk_wasm::CallError::Host(message) => io::Error::other(message),

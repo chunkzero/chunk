@@ -140,7 +140,7 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { execution: Duration::from_secs(1), heap_bytes: crate::limits::ACTION_HEAP_BYTES }
+        Self { execution: chunk_contract::MODULE_EXECUTION, heap_bytes: crate::limits::ACTION_HEAP_BYTES }
     }
 }
 
