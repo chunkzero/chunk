@@ -6,9 +6,9 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use chunk_js::{
-    ActionScope, Effect, Json, ReadHost,
+use super::{
+    Json, ReadHost,
+    actions::{ActionScope, Effect},
     transaction::{MESSAGE_BYTES, Profile, Refusal, Transaction},
 };
 use chunk_wasm::{Clock, HostError, LogStream};
@@ -65,7 +65,6 @@ impl Guest {
             ("secret" | "invocation", Capabilities::Transaction(_)) => Ok("null".into()),
             ("invocation", Capabilities::Action(scope)) => encode(scope.id()),
             ("log", _) => log(profile, request),
-            ("digest", _) => digest(request),
             ("read", Capabilities::Transaction(transaction)) => transaction.read(request),
             ("write", Capabilities::Transaction(transaction)) => transaction.write(request).map(|()| "null".into()),
             ("schedule", Capabilities::Transaction(transaction)) => transaction.schedule(request),
@@ -94,20 +93,13 @@ impl chunk_wasm::Host for Guest {
         max_reply: usize,
     ) -> impl Future<Output = Result<Vec<u8>, HostError>> + Send {
         let served = self.serve(op, request);
-        let state = self.0.clone();
         async move {
             let result = match served {
                 Served::Ready(result) => result,
-                Served::Effect(effect) => {
-                    // Effects run as tasks beside the guest, not on its fiber's stack.
-                    let result = AbortOnDropHandle::new(tokio::spawn(effect)).await;
-                    if let Capabilities::Action(scope) =
-                        &mut state.lock().unwrap_or_else(PoisonError::into_inner).capabilities
-                    {
-                        scope.settled();
-                    }
-                    result.unwrap_or_else(|_| Err(Refusal::Error("Action effect failed".into())))
-                }
+                // Effects run as tasks beside the guest, not on its fiber's stack.
+                Served::Effect(effect) => AbortOnDropHandle::new(tokio::spawn(effect))
+                    .await
+                    .unwrap_or_else(|_| Err(Refusal::Error("Action effect failed".into()))),
             };
             match result {
                 Ok(reply) if reply.len() <= max_reply => Ok(reply.into_bytes()),
@@ -184,19 +176,7 @@ fn log(profile: &mut Profile, request: &str) -> Result<String, Refusal> {
     profile.log(&level, &message).map(|()| "null".into())
 }
 
-fn digest(request: &str) -> Result<String, Refusal> {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Input {
-        algorithm: String,
-        data: String,
-    }
-    let Input { algorithm, data } = parse(request)?;
-    let data = STANDARD.decode(data).map_err(|_| Refusal::Type("Digest data must be base64"))?;
-    encode(&STANDARD.encode(chunk_js::transaction::digest(&algorithm, &data)?))
-}
-
-/// An action's effect: `request` holds the fields V8's effect of the kind `op` has.
+/// An action's effect of the kind `op`, whose fields `request` holds.
 fn effect(op: &str, request: &str) -> Result<Effect, Refusal> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]

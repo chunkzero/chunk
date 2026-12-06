@@ -9,7 +9,7 @@ use super::{
     },
     decode,
 };
-use chunk_js::DeploymentId;
+use chunk_backend::DeploymentId;
 use chunk_proto::{
     control::v1::SessionDemand,
     sync::v1::{

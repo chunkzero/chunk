@@ -2,15 +2,13 @@
 """Print the third-party notices for the shipped `chunk` binary, or refresh the upstream texts they vendor.
 
 The notices carry every license, copyright and NOTICE file in the source of each crate `chunk` links, plus the
-license notices in its source file comments and the licenses of third-party code it embeds, followed by
-licenses/v8.txt for the V8 build the `v8` crate links. Crates published without any license file use the upstream text
-vendored at licenses/crates/<name>-<version>.txt, and license texts that source notices or embedded code refer to are
-vendored under licenses/referenced. `--vendor` refreshes all vendored
-texts and licenses/v8.txt from upstream; printing works offline from the local Cargo registry.
+license notices in its source file comments and the licenses of third-party code it embeds. Crates published without
+any license file use the upstream text vendored at licenses/crates/<name>-<version>.txt, and license texts that source
+notices or embedded code refer to are vendored under licenses/referenced. `--vendor` refreshes all vendored texts from
+upstream; printing works offline from the local Cargo registry.
 """
 
 import argparse
-import configparser
 import fnmatch
 import io
 import json
@@ -49,7 +47,6 @@ GRANT = re.compile(r"permission is hereby granted|redistribution and use|permiss
 EXCLUDED = {
     "self_cell": ["LICENSE-GPLv2"],
     "libsqlite3-sys": ["sqlcipher/*"],
-    "v8": ["*/*"],  # licenses/v8.txt covers the bundled V8 sources.
     # Vendored build tooling, tests and the openssl command, none of which libssl or libcrypto link.
     "openssl-src": ["openssl/external/*", "openssl/test/*", "openssl/apps/*", "openssl/demos/*"],
 }
@@ -57,50 +54,17 @@ EXCLUDED = {
 LINKED_BUILD_CRATES = {"openssl-src"}
 RULE = "=" * 80
 
-RUSTY_V8 = "https://github.com/denoland/rusty_v8"
-# Components compiled into the prebuilt V8 static library: (name, rusty_v8 submodule, directory in it).
-V8_COMPONENTS = [
-    ("rusty_v8", "", ""),
-    ("V8", "v8", ""),
-    ("V8: glibc trigonometric functions", "v8", "third_party/glibc"),
-    ("V8: inspector protocol", "v8", "third_party/inspector_protocol"),
-    ("V8: rapidhash", "v8", "third_party/rapidhash-v8"),
-    ("V8: SipHash", "v8", "third_party/siphash"),
-    ("V8: UTF-8 decoder", "v8", "third_party/utf8-decoder"),
-    ("V8: array sort builtins", "v8", "third_party/v8/builtins"),
-    ("V8: fp16 code generation", "v8", "third_party/v8/codegen"),
-    ("V8: Valgrind client API", "v8", "third_party/valgrind"),
-    ("ICU", "third_party/icu", ""),
-    ("Abseil", "third_party/abseil-cpp", ""),
-    ("libc++", "third_party/libc++/src", ""),
-    ("libc++abi", "third_party/libc++abi/src", ""),
-    ("LLVM libc", "third_party/llvm-libc/src", ""),
-    ("simdutf", "third_party/simdutf", ""),
-    ("Highway", "third_party/highway/src", ""),
-    ("fast_float", "third_party/fast_float/src", ""),
-    ("Dragonbox", "third_party/dragonbox/src", ""),
-    ("FP16", "third_party/fp16/src", ""),
-]
-# The copyright holder of components whose license files name none, for telling their own source notices apart.
-V8_AUTHORS = {"Abseil": "The Abseil Authors"}
 # License texts that source notices or embedded code refer to without their source shipping them: (marker, name,
 # repository, ref, path), or (marker, name, archive URL, None, path in it) for upstreams no longer in a public
 # repository. They are vendored at licenses/referenced/<name>.txt and printed after the notices that contain their
 # marker, or after the EMBEDDED statements that name them.
 REFERENCED_LICENSES = [
-    ("The Chromium Authors", "chromium", "https://chromium.googlesource.com/chromium/src", "refs/tags/150.0.7871.0",
-     "LICENSE"),
-    ("The Go Authors", "go", "https://github.com/golang/go", "refs/tags/go1.27.1", "LICENSE"),
-    ("the Dart project authors", "dart", "https://github.com/dart-lang/sdk", "refs/tags/3.13.5", "LICENSE"),
-    ("Domenic Denicola", "webidl-conversions", "https://github.com/jsdom/webidl-conversions", "refs/tags/v8.0.1",
-     "LICENSE.md"),
     ("facebook/regenerator", "regenerator", "https://github.com/facebook/regenerator", "refs/tags/v0.14.1", "LICENSE"),
     ("Finagle", "finagle", "https://github.com/twitter/finagle", "9cc08d15216497bb03a1cafda96b7266cfbbcff1", "NOTICE"),
     # The Babel release oxc's sources cite.
     (None, "babel", "https://github.com/babel/babel", "refs/tags/v7.26.2", "LICENSE"),
     (None, "babel-plugin-styled-components", "https://github.com/styled-components/babel-plugin-styled-components",
      "refs/tags/v2.3.0", "LICENSE.md"),
-    (None, "brotli", "https://github.com/google/brotli", "refs/tags/v1.1.0", "LICENSE"),
     (None, "browserslist", "https://github.com/browserslist/browserslist", "refs/tags/4.28.8", "LICENSE"),
     (None, "bumpalo", "https://github.com/fitzgen/bumpalo", "a47f6d6b7b5fee9c99a285f0de80257a0a982ef3", "LICENSE-MIT"),
     (None, "caniuse-lite", "https://github.com/browserslist/caniuse-lite", "refs/tags/1.0.30001809", "LICENSE"),
@@ -110,7 +74,6 @@ REFERENCED_LICENSES = [
     (None, "electron-to-chromium", "https://github.com/Kilian/electron-to-chromium", "refs/tags/v1.5.403", "LICENSE"),
     (None, "enhanced-resolve", "https://github.com/webpack/enhanced-resolve", "refs/tags/v5.26.0", "LICENSE"),
     (None, "mime_more", "https://github.com/7086cmd/mime_more", "f9aed559f695331db7a0bbd200501424c804c1a7", "LICENSE"),
-    (None, "node", "https://github.com/nodejs/node", "refs/tags/v24.9.0", "LICENSE"),
     (None, "node-releases", "https://github.com/chicoxyzzy/node-releases", "refs/tags/v2.0.53", "LICENSE"),
     (None, "parcel", "https://github.com/parcel-bundler/parcel", "refs/tags/v2.16.4", "LICENSE"),
     (None, "protobuf", "https://github.com/protocolbuffers/protobuf", "refs/tags/v25.8", "LICENSE"),
@@ -121,18 +84,10 @@ REFERENCED_LICENSES = [
     (None, "tz-rs", "https://github.com/x-hgg-x/tz-rs", "refs/tags/v0.6.14", "LICENSE-MIT"),
     (None, "zmij", "https://github.com/vitaut/zmij", "refs/tags/v1.2", "LICENSE"),
 ]
-# Where a vendored text is cut, before the parts that do not apply, such as Node.js's list of its bundled libraries.
-EXCERPTS = {"node": "The externally maintained libraries used by Node.js are:"}
 # Third-party code that crates embed with the attribution only in documentation: "<name> <version>" -> statements of
 # what it embeds, each with the REFERENCED_LICENSES text that covers it.
 EMBEDDED = {
-    "brotli 6.0.0": [("Its README calls it a direct port of Google's C brotli compressor.", "brotli")],
-    "brotli-decompressor 4.0.3": [("Its README calls it a direct port of Google's C brotli decompressor.", "brotli")],
     "chrono 0.4.45": [("src/offset/local/tz_info is forked from the tz-rs crate.", "tz-rs")],
-    "deno_core 0.411.0": [
-        ("02_timers.js copies Node.js's internal linked list and priority queue, and 01_core.js mirrors its task "
-         "queues.", "node"),
-    ],
     "nu-ansi-term 0.50.3": [("src/rgb.rs is borrowed from the coloriz crate.", "coloriz")],
     "oxc-browserslist 5.0.1": [
         ("src/generated embeds browser usage and support data from caniuse-lite 1.0.30001809, the caniuse.com data by "
@@ -348,11 +303,6 @@ def vendored(package):
 
 
 def notices(target):
-    lock = tomllib.loads((REPOSITORY / "Cargo.lock").read_text())
-    [v8] = [package["version"] for package in lock["package"] if package["name"] == "v8"]
-    v8_notices = (REPOSITORY / "licenses/v8.txt").read_text()
-    if f"`v8` crate {v8} (" not in v8_notices.partition("\n")[0]:
-        raise ValueError(f"licenses/v8.txt does not match v8 {v8}; run scripts/rust-notices.py --vendor")
     crates = []
     texts = {}
     headers = []
@@ -391,7 +341,7 @@ def notices(target):
     for text, users in sorted(texts.items(), key=lambda item: item[1][0]):
         sections.append(f"{RULE}\nShipped with:\n" + "".join(f"  {user}\n" for user in users) + f"{RULE}\n\n{text}")
     sections += headers
-    return "\n\n".join(sections) + "\n\n\n" + v8_notices
+    return "\n\n".join(sections) + "\n"
 
 
 def git(repository, *args):
@@ -435,30 +385,6 @@ class Upstream:
         oid = git(self.repository, "rev-parse", f"{commit}:{path}").strip()
         self.fetch_blobs(commit, [oid])
         return git(self.repository, "cat-file", "blob", oid).strip()
-
-    def sources(self, commit, directory, skipped):
-        """(path, text) of each scanned source file under `directory` outside uncompiled and `skipped` directories."""
-        listed = git(self.repository, "ls-tree", "-r", "-z", commit, *([f"{directory}/"] if directory else []))
-        blobs = {}
-        for entry in filter(None, listed.split("\0")):
-            info, path = entry.split("\t", 1)
-            _, kind, oid = info.split()
-            if kind == "blob" and scanned(path) and not skipped.intersection(path.split("/")[:-1]):
-                blobs[path] = oid
-        if not blobs:
-            return []
-        self.fetch_blobs(commit, blobs.values())
-        oids = "".join(f"{oid}\n" for oid in blobs.values()).encode()
-        batch = subprocess.run(["git", "-C", self.repository, "cat-file", "--batch"], input=oids, check=True,
-                               capture_output=True).stdout
-        sources, position = [], 0
-        for path in blobs:
-            header = batch.index(b"\n", position)
-            size = int(batch[position:header].split()[2])
-            sources.append((path, batch[header + 1:header + 1 + size].decode(errors="replace")))
-            position = header + 2 + size
-        return sources
-
 
 def section(url, commit, path, text):
     return f"Source: {url} at {commit}, {path}\n\n{text}"
@@ -531,42 +457,7 @@ def vendor_referenced(upstream):
             with urllib.request.urlopen(url) as response, \
                     tarfile.open(fileobj=io.BytesIO(response.read())) as archive:
                 text = f"Source: {url}, {path}\n\n{archive.extractfile(path).read().decode().strip()}"
-        if name in EXCERPTS:
-            text = text.partition(EXCERPTS[name])[0].strip()
         (directory / f"{name}.txt").write_text("".join(f"{line.rstrip()}\n" for line in text.splitlines()))
-
-
-def vendor_v8(upstream):
-    lock = tomllib.loads((REPOSITORY / "Cargo.lock").read_text())
-    [version] = [package["version"] for package in lock["package"] if package["name"] == "v8"]
-    tag = f"v{version}"
-    tree = upstream.commit(RUSTY_V8, f"refs/tags/{tag}")
-    modules = configparser.ConfigParser()
-    modules.read_string(git(upstream.repository, "show", f"{tree}:.gitmodules"))
-    sections = [
-        f"Third-party notices for V8 as linked by the `v8` crate {version} ({RUSTY_V8}/tree/{tag}).",
-        "Generated by scripts/rust-notices.py from the license files and the license notices in the source files "
-        "of each component.",
-    ]
-    for name, submodule, directory in V8_COMPONENTS:
-        url, commit = RUSTY_V8, tree
-        if submodule:
-            url = modules[f'submodule "{submodule}"']["url"]
-            commit = upstream.commit(url, git(upstream.repository, "ls-tree", tree, submodule).split()[2])
-        files = upstream.license_files(commit, directory)
-        if not files:
-            raise ValueError(f"No license file for {name} in {url} {directory}")
-        own = holders(f"Copyright {V8_AUTHORS[name]}") if name in V8_AUTHORS else set()
-        for file in files:
-            path = f"{directory}/{file}" if directory else file
-            text = upstream.show(commit, path)
-            own |= holders(text)
-            sections.append(f"{RULE}\n{name}\nSource: {url} at {commit}, {path}\n{RULE}\n\n{text}")
-        # A repository's own third_party code is linked only where V8_COMPONENTS lists its directory.
-        found = source_notices(upstream.sources(commit, directory, set() if directory else {"third_party"}), own)
-        if found:
-            sections.append(notice_section(f"{name} ({url} at {commit})", found))
-    (REPOSITORY / "licenses/v8.txt").write_text("\n\n".join(sections) + "\n")
 
 
 def main():
@@ -579,7 +470,6 @@ def main():
             upstream = Upstream(repository)
             vendor_crates(upstream)
             vendor_referenced(upstream)
-            vendor_v8(upstream)
     else:
         host = re.search(r"^host: (\S+)$", subprocess.check_output(["rustc", "-vV"], text=True), re.MULTILINE)[1]
         print(notices(args.target or host), end="")

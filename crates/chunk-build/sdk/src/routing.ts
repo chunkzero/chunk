@@ -10,7 +10,7 @@ export type MoveResult =
 
 export interface ActionRouting {
   /** Requests a move of any player in the environment through the destination's admission policy. */
-  move(player: PlayerId, destination: Destination): Promise<MoveResult>;
+  move(player: PlayerId, destination: Destination): MoveResult;
 }
 
 const accepted = v.object({ state: v.literal("accepted"), operationId: v.string() });
@@ -19,15 +19,15 @@ const refused = v.object({
   reason: v.enum("offline", "stale", "full", "unknown_destination"),
 });
 
-export function actionRouting(platform: (request: unknown) => Promise<unknown>): ActionRouting {
+export function actionRouting(platform: (request: unknown) => unknown): ActionRouting {
   return Object.freeze({
-    move: async (player: PlayerId, destination: Destination): Promise<MoveResult> => {
+    move: (player: PlayerId, destination: Destination): MoveResult => {
       const request = {
         kind: "move",
         player: v.player().parse(player),
         destination: v.destination().parse(destination),
       };
-      const result = await platform(request);
+      const result = platform(request);
       return (result as { state?: unknown } | null)?.state === "refused"
         ? refused.parse(result)
         : accepted.parse(result);

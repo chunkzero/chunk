@@ -213,19 +213,14 @@ fn assemble_backend(
     directory: &Path,
     files: &mut Files,
 ) -> io::Result<(chunk_contract::Deployment, chunk_contract::AssetContract)> {
-    let source =
-        String::from_utf8(read_limited(&directory.join("source.mjs"), 4 * 1024 * 1024)?).map_err(io::Error::other)?;
+    let module = read_limited(&directory.join("backend.wasm"), chunk_contract::MODULE_BYTES as u64)?;
     let contract: BackendMetadata =
         serde_json::from_slice(&read_limited(&directory.join("contract.json"), 2 * 1024 * 1024)?)
             .map_err(io::Error::other)?;
     let encoded_contract = serde_json::to_vec(&contract).map_err(io::Error::other)?;
     let assets = contract.assets.clone();
-    let backend = verify::deployment(source, contract);
-    insert(files, "source.mjs".into(), backend.source.as_bytes().to_vec())?;
+    let backend = verify::deployment(module, contract);
+    insert(files, "backend.wasm".into(), backend.module.clone())?;
     insert(files, "contract.json".into(), encoded_contract)?;
-    let source_map = directory.join("source.mjs.map");
-    if directory::exists(&source_map)? {
-        insert(files, "source.mjs.map".into(), read_limited(&source_map, 8 * 1024 * 1024)?)?;
-    }
     Ok((backend, assets))
 }

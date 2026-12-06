@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use chunk_js::{Cancellation, DeploymentId, Invocation, Key, Mode, ReadHost};
+use crate::engine::{Cancellation, DeploymentId, Invocation, Key, Mode, ReadHost};
 use chunk_store::{Backfill, MAX_DOCUMENT_BYTES};
 use serde_json::{Value, json};
 

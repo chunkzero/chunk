@@ -14,8 +14,8 @@ mod topics;
 mod transport;
 
 use chunk_backend::{Backend, Call, Update as Outcome};
+use chunk_backend::{DeploymentId, Json};
 use chunk_control::Control;
-use chunk_js::{DeploymentId, Json};
 use chunk_proto::sync::v1::{
     CallRequest, CallResponse, Caller, Error, Position, SubscribeRequest, Update, call_response,
     core_server::{Core, CoreServer},

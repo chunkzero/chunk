@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use chunk_js::{Cancellation, HttpOutcome, HttpRequest};
+use crate::engine::{Cancellation, HttpOutcome, HttpRequest};
 use reqwest::{
     Client, Method, Response, StatusCode, Url,
     dns::{Addrs, Name, Resolve, Resolving},

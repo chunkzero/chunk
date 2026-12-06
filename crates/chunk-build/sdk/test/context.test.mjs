@@ -3,15 +3,10 @@ import test from "node:test";
 
 import { defineFunctions, defineSchema, defineTable, internalQuery, query, v } from "../src/index.ts";
 
-test("context providers are ordered, awaited and isolated for each invocation", async () => {
+test("context providers are ordered and isolated for each invocation", () => {
   const calls = [];
-  let release;
-  const waiting = new Promise((resolve) => {
-    release = resolve;
-  });
   const enriched = query
-    .withContext(async ({ caller }) => {
-      if (caller.player === "alice") await waiting;
+    .withContext(({ caller }) => {
       calls.push(caller.player);
       return { player: { id: caller.player } };
     })
@@ -23,10 +18,8 @@ test("context providers are ordered, awaited and isolated for each invocation", 
   };
   const read = enriched(options);
   assert.deepEqual(read.contract, query(options).contract);
-  const alice = read.handler({ caller: { player: "alice" }, db: {} }, { suffix: "!" });
-  assert.equal(await read.handler({ caller: { player: "bob" }, db: {} }, { suffix: "?" }), "Hello, bob?");
-  release();
-  assert.equal(await alice, "Hello, alice!");
+  assert.equal(read.handler({ caller: { player: "bob" }, db: {} }, { suffix: "?" }), "Hello, bob?");
+  assert.equal(read.handler({ caller: { player: "alice" }, db: {} }, { suffix: "!" }), "Hello, alice!");
   assert.deepEqual(calls, ["bob", "alice"]);
   assert.equal(
     query({
@@ -38,12 +31,12 @@ test("context providers are ordered, awaited and isolated for each invocation", 
   );
 });
 
-test("context enrichment cannot overwrite existing fields or change caller identity", async () => {
+test("context enrichment cannot overwrite existing fields or change caller identity", () => {
   const context = { caller: { player: "alice" }, db: {} };
   const options = { args: {}, returns: v.null(), handler: () => assert.fail("handler must not run") };
   for (const extra of [{ caller: { player: "bob" } }, { db: {} }, [], null, new Date(0)]) {
     const read = query.withContext(() => extra)(options);
-    await assert.rejects(read.handler(context, {}), /Context/);
+    assert.throws(() => read.handler(context, {}), /Context/);
   }
   for (const key of ["toString", "constructor"]) {
     const read = query.withContext(() => ({ [key]: "custom" }))({
@@ -51,28 +44,30 @@ test("context enrichment cannot overwrite existing fields or change caller ident
       returns: v.string(),
       handler: (ctx) => ctx[key],
     });
-    assert.equal(await read.handler(context, {}), "custom");
+    assert.equal(read.handler(context, {}), "custom");
   }
-  await assert.rejects(
-    query
-      .withContext(({ caller }) => {
-        caller.player = "bob";
-        return {};
-      })(options)
-      .handler(context, {}),
+  assert.throws(
+    () =>
+      query
+        .withContext(({ caller }) => {
+          caller.player = "bob";
+          return {};
+        })(options)
+        .handler(context, {}),
     TypeError,
   );
-  await assert.rejects(
-    query
-      .withContext(() => ({ rank: "member" }))
-      .withContext(() => ({ rank: "admin" }))(options)
-      .handler(context, {}),
+  assert.throws(
+    () =>
+      query
+        .withContext(() => ({ rank: "member" }))
+        .withContext(() => ({ rank: "admin" }))(options)
+        .handler(context, {}),
     /Context field already exists: rank/,
   );
   assert.deepEqual(context.caller, { player: "alice" });
 });
 
-test("schema-bound providers share the invocation reader or writer and may reject before the handler", async () => {
+test("schema-bound providers share the invocation reader or writer and may reject before the handler", () => {
   const typed = defineFunctions(defineSchema({ profiles: defineTable({ rank: v.string() }) }));
   const writes = [];
   const context = {
@@ -85,7 +80,7 @@ test("schema-bound providers share the invocation reader or writer and may rejec
     assert.equal("patch" in db, false);
     return {};
   })(options);
-  assert.equal(await read.handler(context, {}), "member");
+  assert.equal(read.handler(context, {}), "member");
   const edit = typed.mutation.withContext(loadProfile)({
     args: {},
     returns: v.null(),
@@ -94,7 +89,7 @@ test("schema-bound providers share the invocation reader or writer and may rejec
       return null;
     },
   });
-  await edit.handler(context, {});
+  edit.handler(context, {});
   assert.deepEqual(writes, [["profiles", "profiles:alice", { rank: "admin" }]]);
   const denied = internalQuery.withContext(() => {
     throw new Error("Player required");
@@ -104,10 +99,10 @@ test("schema-bound providers share the invocation reader or writer and may rejec
     handler: () => assert.fail("handler must not run"),
   });
   assert.equal(denied.contract.visibility, "internal");
-  await assert.rejects(denied.handler({ caller: null, db: {} }, {}), /Player required/);
+  assert.throws(() => denied.handler({ caller: null, db: {} }, {}), /Player required/);
 });
 
-test("wrappers read the caller only when the handler does", async () => {
+test("wrappers read the caller only when the handler does", () => {
   const typed = defineFunctions(defineSchema({ profiles: defineTable({ rank: v.string() }) }));
   let reads = 0;
   const context = () => ({
@@ -120,10 +115,10 @@ test("wrappers read the caller only when the handler does", async () => {
   const builders = [query, typed.query, query.withContext(() => ({ extra: 1 })), typed.query.withContext(() => ({}))];
   for (const build of builders) {
     reads = 0;
-    await build({ args: {}, returns: v.null(), handler: () => null }).handler(context(), {});
+    build({ args: {}, returns: v.null(), handler: () => null }).handler(context(), {});
     assert.equal(reads, 0);
     const read = build({ args: {}, returns: v.string(), handler: (ctx) => ctx.caller.player + ctx.caller.player });
-    assert.equal(await read.handler(context(), {}), "alicealice");
+    assert.equal(read.handler(context(), {}), "alicealice");
     assert.equal(reads, 1);
   }
 });

@@ -1,5 +1,5 @@
-name: Cache Rust and V8
-description: Preserve Cargo dependencies and V8's native archive across CI jobs.
+name: Cache Rust and scriptc
+description: Preserve Cargo dependencies and the scriptc toolchain across CI jobs.
 inputs:
   profile:
     description: Cargo output profile directory (debug or release)
@@ -13,15 +13,8 @@ runs:
     - uses: Swatinem/rust-cache@v2
       with:
         key: ${{ inputs.key }}
-    # rust-cache removes gn_out during cleanup; this later action saves it first.
+    # Backend tests and builds compile with scriptc, which installs about 220 MB on first use.
     - uses: actions/cache@v5
-      id: v8
       with:
-        path: target/${{ inputs.profile }}/gn_out
-        key: >-
-          v8-${{ inputs.key || format('{0}-{1}', runner.os, runner.arch) }}-${{ inputs.profile }}-${{
-          hashFiles('Cargo.lock') }}
-    - name: Rebuild V8 if its native archive was evicted
-      if: steps.v8.outputs.cache-hit != 'true'
-      shell: bash
-      run: cargo clean -p v8 --profile ${{ inputs.profile == 'debug' && 'dev' || inputs.profile }}
+        path: ~/.cache/chunk/scriptc
+        key: scriptc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/chunk-build/src/scriptc/toolchain.rs') }}

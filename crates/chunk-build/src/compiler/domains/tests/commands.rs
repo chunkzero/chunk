@@ -1,7 +1,6 @@
 use std::fs;
 
 use chunk_contract::{Deployment, visible_commands};
-use chunk_js::{Cancellation, DeploymentId, Engine, Invocation, Limits, Mode};
 use serde_json::{Value, json};
 
 use crate::{BackendMetadata, GenerationTarget, compile, generate};
@@ -58,28 +57,11 @@ export function helper(){return command('ignored',{handler:()=>{}})}
     assert_eq!(visible["net"], "scopes/commands/network");
     assert_eq!(visible["leave"], "scopes/games/duels/commands/exit");
     assert!(visible_commands(&domains.commands, "games/duels", &["net".into()]).is_err());
-    let source = fs::read_to_string(output.join("source.mjs")).unwrap();
-    let mut engine = Engine::new().unwrap();
-    let id = DeploymentId::new("commands").unwrap();
-    engine.register(id.clone(), source, Limits::default()).unwrap();
-    let result = engine
-        .execute(
-            &id,
-            Invocation {
-                export: command.export.clone(),
-                arguments: json!({"route":0,"arguments":{"target":"Alex"},"player":{"uuid":"id","username":"Alex"}})
-                    .into(),
-                caller: Value::Null.into(),
-                mode: Mode::Query,
-                timestamp: 0,
-                seed: 0,
-            },
-            Box::new(crate::compiler::Declarations),
-            &Cancellation::default(),
-        )
-        .unwrap();
-    assert_eq!(result.value, "null");
-    drop(engine);
+    let args = json!({"route":0,"arguments":{"target":"Alex"},"player":{"uuid":"id","username":"Alex"}});
+    let result = crate::compiler::guest::invoke(&output, &command.export, &args, |op, _| {
+        (op == "invocation").then(|| json!("command-id"))
+    });
+    assert_eq!(result.unwrap(), Value::Null);
     let generated = root.join("client");
     generate(&output.join("contract.json"), &generated, GenerationTarget::TypeScript).unwrap();
     let api = fs::read_to_string(generated.join("api.ts")).unwrap();
@@ -90,7 +72,6 @@ export function helper(){return command('ignored',{handler:()=>{}})}
     assert!(!api.contains("commands/network"));
     let mut invalid = serde_json::to_value(&contract).unwrap();
     invalid["id"] = json!("invalid");
-    invalid["source"] = json!("unused");
     invalid["domains"]["commands"]["scopes/commands/network"]["routes"][0]["arguments"][0]["parser"] =
         json!("minecraft:message");
     assert!(serde_json::from_value::<Deployment>(invalid).is_err());

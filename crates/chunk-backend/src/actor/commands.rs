@@ -3,8 +3,8 @@ use std::{
     sync::Arc,
 };
 
+use crate::engine::{Cancellation, DeploymentId, Json, Mode};
 use chunk_contract::{CommandSuggestions, Deployment, Function, FunctionKind, Schema, Visibility, visible_commands};
-use chunk_js::{Cancellation, DeploymentId, Json, Mode};
 use chunk_store::Revision;
 use serde_json::{Value, json};
 

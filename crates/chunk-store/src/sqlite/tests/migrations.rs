@@ -52,9 +52,9 @@ fn deployed(id: &str, migrations: &[Migration]) -> Deployment {
     Deployment {
         contracts: chunk_contract::Contracts { migrations: migrations.to_owned(), ..Default::default() },
         contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: chunk_contract::RuntimeProfile::TransactionalV1,
+        runtime_profile: chunk_contract::RuntimeProfile::WasmV1,
         id: id.into(),
-        source: "export {};".into(),
+        module: b"\0asm".to_vec(),
         tables: migrations.last().unwrap().schema.clone(),
         functions: std::collections::BTreeMap::new(),
     }

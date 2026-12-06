@@ -23,7 +23,8 @@ compiler = [
   "dep:rolldown_common",
   "dep:sha1",
   "dep:tokio",
-  "dep:chunk-js",
+  "dep:chunk-wasm",
+  "dep:oxc_sourcemap",
   "dep:toml",
   "dep:wasm-encoder",
   "dep:wasmparser",
@@ -39,16 +40,17 @@ oxc_allocator = { version = "=0.149.0", optional = true }
 oxc_ast = { version = "=0.149.0", optional = true }
 oxc_parser = { version = "=0.149.0", optional = true }
 oxc_span = { version = "=0.149.0", optional = true }
+oxc_sourcemap = { version = "=8.1.2", optional = true }
 rolldown = { version = "=1.2.8", optional = true }
 rolldown_common = { version = "=1.2.8", optional = true }
 anyhow = { version = "1", optional = true }
 dirs = { version = "6", optional = true }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"], optional = true }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util"], optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util", "time"], optional = true }
 wasm-encoder = { version = "0.263", default-features = false, features = ["std", "wasmparser"], optional = true }
 wasmparser = { version = "0.263", default-features = false, features = ["std"], optional = true }
 chunk-contract = { path = "../chunk-contract" }
-chunk-js = { path = "../chunk-js", optional = true }
+chunk-wasm = { path = "../chunk-wasm", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha1 = { version = "0.10", optional = true }
@@ -61,9 +63,6 @@ zip = { version = "8", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))'.dependencies]
 rustix = { version = "1", features = ["fs"] }
-
-[dev-dependencies]
-chunk-wasm = { path = "../chunk-wasm" }
 
 [lints]
 workspace = true

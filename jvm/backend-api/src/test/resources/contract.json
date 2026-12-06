@@ -1,6 +1,6 @@
 {
   "contract_version": 3,
-  "runtime_profile": "transactional_v1",
+  "runtime_profile": "wasm_v1",
   "tables": {
     "profiles": {
       "fields": {

@@ -3,8 +3,8 @@ use std::{
     sync::Arc,
 };
 
+use crate::engine::DeploymentId;
 use bytes::Bytes;
-use chunk_js::DeploymentId;
 use chunk_store::Revision;
 use tokio::sync::watch;
 

@@ -68,7 +68,7 @@ impl Source {
         match target.split("::").next().unwrap_or(target) {
             "chunk_proxy" | "chunk_protocol" => Self::Proxy,
             "chunk_control" => Self::Control,
-            "chunk_backend" | "chunk_js" | "chunk_store" => Self::Backend,
+            "chunk_backend" | "chunk_store" => Self::Backend,
             _ => Self::Dev,
         }
     }
@@ -110,13 +110,7 @@ impl Reporter {
     pub fn build_progress(&self) -> progress::Progress {
         let reporter = self.clone();
         progress::Progress::new(move |event| match event {
-            progress::Event::Started(phase) => reporter.running(
-                phase.name(),
-                match phase {
-                    progress::Phase::Compile => "Gradle chunkArtifacts",
-                    progress::Phase::Release => "Packaging release",
-                },
-            ),
+            progress::Event::Started(phase) => reporter.running(phase.name(), phase.detail()),
             progress::Event::Finished(phase, elapsed) => reporter.done(phase.name(), seconds(elapsed)),
             progress::Event::Output(line) => reporter.log(Source::Build, line),
         })

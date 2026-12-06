@@ -83,12 +83,13 @@ with their project-relative `source`. `inspect`, `gen`, `build` and `dev` need `
 ## Backend compilation
 
 Compilation prepares the SDK, type-checks the backend (`server/`, each app's `server/`, and the discovered `app.ts` and
-`scope.ts` modules) with the pinned native TypeScript 7.0.2, and bundles it with Rolldown. It then evaluates the
-declarations in the bounded JavaScript engine to extract the contract; project code never runs under Node, and Node
-built-ins, remote imports and native modules are unsupported. The default export of `server/schema/index.ts` defines the
-database schema. Exported functions get paths from their file and export name, such as `shared/profile/get` for `get` in
-`server/profile.ts`, or `apps/arena/match/score` for `score` in the `arena` app's `server/match.ts`. The output, by
-default in `.chunk/build/backend`, is `source.mjs`, its source map and `contract.json`.
+`scope.ts` modules) with the pinned native TypeScript 7.0.2, bundles it with Rolldown, and compiles the bundle into one
+[WebAssembly backend](#webassembly-backends). It then runs the module's `chunk_describe` once, on chunk-wasm with no
+host capabilities and a 10-second deadline, to read the contract its declarations make; project code never runs under
+Node, and Node built-ins, remote imports and native modules are unsupported. The default export of
+`server/schema/index.ts` defines the database schema. Exported functions get paths from their file and export name, such
+as `shared/profile/get` for `get` in `server/profile.ts`, or `apps/arena/match/score` for `score` in the `arena` app's
+`server/match.ts`. The output, by default in `.chunk/build/backend`, is `backend.wasm` and `contract.json`.
 
 `chunk codegen` writes the SDK into `.chunk/sdk/` and the types derived from the project's schema and apps into
 `.chunk/generated/`, and maps the `#chunk` imports in `package.json`; it creates `tsconfig.json` if missing and leaves
@@ -109,12 +110,10 @@ into `target/debug`); `CHUNK_TYPESCRIPT` points at another installation of the s
 
 ## WebAssembly backends
 
-Backend code is moving from V8 to WebAssembly (see issue #347). `scriptc::compile(&toolchain, project, entry)` compiles
-one TypeScript entry module into a WebAssembly reactor with [scriptc](https://github.com/vercel-labs/scriptc) and
-returns a module that [`chunk-wasm`](../chunk-wasm/README.md) loads as is. `chunk build` and `chunk dev` don't use it
-yet.
-
-The entry exports `invoke(): number` and declares the host functions it calls, which scriptc imports from the host:
+The bundle compiles with [scriptc](https://github.com/vercel-labs/scriptc) into a WebAssembly reactor that
+[`chunk-wasm`](../chunk-wasm/README.md) loads as is. scriptc compiles a typed entry whose `invoke()` and `describe()`
+become `chunk_invoke` and `chunk_describe`, over the bundled JavaScript, which its dynamic tier compiles, and the SDK's
+`bridge.ts`, which declares the host functions it calls:
 
 ```ts
 declare function call(op: string, request: string, response: Uint8Array): number;
@@ -122,18 +121,25 @@ declare function read(out: Uint8Array): number;
 declare function output(body: string): number;
 ```
 
-They become chunk-wasm's `chunk.call`, `chunk.read` and `chunk.output`, `invoke` becomes `chunk_invoke`, and the
-module's top-level code runs in `chunk_init`. scriptc puts its imports, including its `panic` hook, in a `scriptc`
-namespace; the stage renames that namespace to `chunk` after linking. Type-checking uses the TypeScript compiler from
-[backend compilation](#backend-compilation), and failures come back as `path(line,column): error code: message` lines
-with project-relative paths.
+They become chunk-wasm's `chunk.call`, `chunk.read` and `chunk.output`, and the module's top-level code runs in
+`chunk_init`. scriptc puts its imports, including its `panic` hook, in a `scriptc` namespace; the build renames that
+namespace to `chunk` after linking. scriptc's errors come back as `path(line,column): error code: message` lines,
+located in the project's sources through the bundle's source map. Every global `console` reference resolves to the SDK's
+`console.ts`, which logs through the backend's `log` op at its method's level.
+
+scriptc caches by the directory it compiles in, so a project compiles in `.chunk/scriptc/backend` (and its schema alone
+in `.chunk/scriptc/schema`), one build at a time. The contract `chunk_describe` reported is kept there too, and reused
+while the module is unchanged.
 
 `scriptc::Toolchain::install()` returns the pinned toolchain, downloading it into the user cache directory
 (`chunk/scriptc/<version>-<platform>`) on first use: the scriptc compiler and its LLVM code generator and WebAssembly
 runtime pack from npm, and Zig, which links, from PyPI. Each download is checked against a pinned hash. The first
 download is about 220 MB and unpacks to about 490 MB, and needs no Node. `Toolchain::cached()` never uses the network.
 Linux x64 and arm64 (glibc) and macOS x64 and arm64 are supported. scriptc's and Zig's build caches live beside the
-toolchain, so a warm compile takes well under a second.
+toolchain.
+
+`compile_script(script)` compiles JavaScript whose exports take the raw context of their kind, with the SDK's runtime,
+for tests that run modules without a project. Modules are cached by their inputs beside the toolchain.
 
 ## Releases
 
@@ -147,7 +153,7 @@ declared Java version.
 
 A release holds:
 
-- `source.mjs`, its source map, `contract.json` and `backend.json`, the backend deployment;
+- `backend.wasm`, `contract.json` and `backend.json`, the backend deployment, whose JSON leaves out its module;
 - `apps/<id>/<sha256>.jar`, each app's executable JAR with its own dependencies;
 - `release.json` (version 4), the manifest control and management read: app identities, JAR hashes, Java version,
   session types with their profile and capacity, profiles, and `assets`, the worlds and packs its apps declare and each

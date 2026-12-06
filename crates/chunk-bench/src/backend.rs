@@ -32,7 +32,7 @@ const SOURCES: [(&str, &str); 4] = [
     ("server/activity.ts", include_str!("../backend/server/activity.ts")),
 ];
 
-/// Compiles the bundle into `output/bundle` (including `source.mjs`) and returns the deployment path.
+/// Compiles the bundle into `output/bundle` (including `backend.wasm`) and returns the deployment path.
 pub fn compile(output: &Path) -> Result<PathBuf> {
     let project = tempfile::tempdir()?;
     for (path, source) in SOURCES {
@@ -45,7 +45,6 @@ pub fn compile(output: &Path) -> Result<PathBuf> {
         .context("compiling the benchmark bundle; native TypeScript must be installed or set in CHUNK_TYPESCRIPT")?;
     let mut deployment: Value = serde_json::from_slice(&fs::read(bundle.join("contract.json"))?)?;
     deployment["id"] = "bench".into();
-    deployment["source"] = fs::read_to_string(bundle.join("source.mjs"))?.into();
     let path = bundle.join("deployment.json");
     fs::write(&path, serde_json::to_vec(&deployment)?)?;
     Ok(path)

@@ -62,7 +62,7 @@ export type {
   HookEvent,
   HookOptions,
   HookDefinition,
-  AsyncContext,
+  RunContext,
   ActionContext,
   FetchInit,
   FetchResponse,

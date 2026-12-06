@@ -1,9 +1,9 @@
 use std::{collections::BTreeMap, time::Duration};
 
+use crate::engine::{DeploymentId, Json};
 use chunk_contract::{
     Contracts, Deployment, DomainManifest, Function, FunctionKind, RuntimeProfile, Schema, Visibility,
 };
-use chunk_js::{DeploymentId, Json};
 use chunk_store::SqliteStore;
 use serde_json::json;
 
@@ -46,18 +46,18 @@ fn deployment() -> Deployment {
         json!({"type":"object","fields":{"input":{"schema":{"type":"string"}},"cursor":{"schema":{"type":"integer"}}}}),
     )
     .unwrap();
-    Deployment {contract_version: chunk_contract::CONTRACT_VERSION,runtime_profile:RuntimeProfile::TransactionalV1,id:"commands".into(),contracts:Contracts{domains:Some(domains),session_methods:Some(serde_json::from_value(json!({"version":1,"methods":[{"app":"lobby","session":"main","name":"status","arguments":{"type":"object","fields":{"limit":{"schema":{"type":"integer"}}}},"result":{"type":"integer"}}]})).unwrap()),..Default::default()},
+    Deployment {contract_version: chunk_contract::CONTRACT_VERSION,runtime_profile:RuntimeProfile::WasmV1,id:"commands".into(),contracts:Contracts{domains:Some(domains),session_methods:Some(serde_json::from_value(json!({"version":1,"methods":[{"app":"lobby","session":"main","name":"status","arguments":{"type":"object","fields":{"limit":{"schema":{"type":"integer"}}}},"result":{"type":"integer"}}]})).unwrap()),..Default::default()},
         tables:serde_json::from_value(json!({"state":{"fields":{"value":{"schema":{"type":"integer"}}}}})).unwrap(),
-        source:r"
+        module:crate::tests::module(r"
 export function permit(ctx) { return ctx.caller.kind === 'gateway' && ctx.caller.player === 'alice' && (ctx.db.get('state','denied')?.value ?? 0)===0; }
 export function choices() {return ['one','two'];}
 export function read(ctx) {return ctx.db.get('state','count')?.value ?? 0;}
 export function count(ctx) {const value=read(ctx)+1;ctx.db.put('state','count',{value});return value;}
 export function revoke(ctx,args) {ctx.db.put('state','denied',{value:args});return null;}
-export async function notify(ctx,args) {await ctx.runMutation('count',{}); if(args.arguments.text==='session') { const result=await ctx.platform({kind:'session_call',method:{app:'lobby',session:'main',name:'status'},arguments:{limit:1}}); if(result!==7) throw Error('unexpected result'); return null; } if(args.arguments.text==='fanout') { await Promise.all(Array.from({length:8},()=>ctx.platform({kind:'message',text:'fanout'}))); return null; } if(args.arguments.text==='wait') await ctx.sleep(400); await ctx.platform({kind:'message',text:args.arguments.text});return null;}
+export function notify(ctx,args) {ctx.runMutation('count',{}); if(args.arguments.text==='session') { const result=ctx.platform({kind:'session_call',method:{app:'lobby',session:'main',name:'status'},arguments:{limit:1}}); if(result!==7) throw Error('unexpected result'); return null; } if(args.arguments.text==='wait') ctx.sleep(400); ctx.platform({kind:'message',text:args.arguments.text});return null;}
 export function hidden() {return null;}
-export async function ambient(ctx) {await ctx.platform({kind:'message',text:'forbidden'});return null;}
-".into(),
+export function ambient(ctx) {ctx.platform({kind:'message',text:'forbidden'});return null;}
+"),
         functions:[("permit",FunctionKind::Query,Visibility::Internal,empty.clone(),Schema::Boolean),("choices",FunctionKind::Query,Visibility::Internal,suggestion,Schema::Array {items:Box::new(Schema::String)}),("read",FunctionKind::Query,Visibility::Public,empty.clone(),Schema::Integer),("count",FunctionKind::Mutation,Visibility::Internal,empty.clone(),Schema::Integer),("revoke",FunctionKind::Mutation,Visibility::Public,Schema::Integer,Schema::Null),("ambient",FunctionKind::Action,Visibility::Public,empty,Schema::Null)].into_iter().map(|(name,kind,visibility,arguments,result)|(name.into(),Function {kind,visibility,export:name.into(),arguments,result})).collect(),
     }
 }
@@ -205,34 +205,6 @@ async fn session_calls_validate_declared_reply_contract_before_resuming_handler(
         assert_eq!(outcome(&mut action).await.is_ok(), succeeds);
     }
     assert_eq!(fixture.count().await, 2);
-}
-
-#[tokio::test]
-async fn larger_action_budgets_hold_more_platform_effects_in_flight() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = SqliteStore::open(directory.path().join("commands.db"), "test").unwrap();
-    // Sixteen live actions, with four transaction or platform effects each.
-    let budget = 16 * chunk_js::Limits::default().heap_bytes;
-    let effects = crate::ActionEffects::new("test".into()).unwrap();
-    let backend = Backend::with_action_bytes("test".into(), Box::new(store), effects, budget).unwrap();
-    backend.deploy(deployment()).await.unwrap();
-    let fixture = Fixture { _directory: directory, backend };
-    let mut runs = Vec::new();
-    for _ in 0..5 {
-        let (action, mut effects) = fixture.start("notify fanout").await.unwrap();
-        let mut pending = Vec::new();
-        for _ in 0..8 {
-            pending.push(effect(&mut effects).await);
-        }
-        runs.push((action, effects, pending));
-    }
-    // Forty effects are unanswered at once, past the 32 the smallest budget admits.
-    for (mut action, _effects, pending) in runs {
-        for effect in pending {
-            effect.accept();
-        }
-        assert!(outcome(&mut action).await.is_ok());
-    }
 }
 
 #[test]

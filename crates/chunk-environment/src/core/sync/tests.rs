@@ -33,10 +33,10 @@ export function touch(ctx) { ctx.db.put('counters', 'other', {value: 1}); return
 export function spin(ctx) { for (;;) {} }
 export function boom(ctx) { throw 'x'.repeat(17 * 1024 * 1024); }
 export function big(ctx) { return 'x'.repeat(900 * 1024) + get(ctx); }
-export async function bump(ctx, by) { return await ctx.runMutation('add', by); }
-export async function slow(ctx, by) { await ctx.runMutation('add', by); await ctx.sleep(1000); return await ctx.runMutation('add', by); }
-export async function nap(ctx, by) { await ctx.sleep(1000); return by; }
-export async function whoami(ctx) { await ctx.runMutation('add', 1); return JSON.stringify(ctx.caller); }
+export function bump(ctx, by) { return ctx.runMutation('add', by); }
+export function slow(ctx, by) { ctx.runMutation('add', by); ctx.sleep(1000); return ctx.runMutation('add', by); }
+export function nap(ctx, by) { ctx.sleep(1000); return by; }
+export function whoami(ctx) { ctx.runMutation('add', 1); return JSON.stringify(ctx.caller); }
 export function hidden(ctx) { return 0; }
 export function fill(ctx, text) { return text; }
 export function login(ctx) { return {allow: true, reason: JSON.stringify(ctx.caller)}; }
@@ -45,48 +45,43 @@ export function permit(ctx) {
   const {kind, player, ...rest} = ctx.caller;
   return kind === 'gateway' && player === '00000000-0000-0000-0000-000000000001' && Object.keys(rest).length === 0;
 }
-export async function say(ctx, {arguments: {text}}) {
+export function say(ctx, {arguments: {text}}) {
   const method = {app: 'bridge', session: 'default', name: 'status'};
   if (text === 'enter') {
-    await ctx.platform({kind: 'enter', destination: {key: 'arena', session_type: 'bridge/default', machine_profile: 'small'}});
+    ctx.platform({kind: 'enter', destination: {key: 'arena', session_type: 'bridge/default', machine_profile: 'small'}});
   } else if (text === 'cutover') {
-    await ctx.platform({kind: 'enter', destination: {key: 'arena', session_type: 'bridge/default', machine_profile: 'small'}});
-    while ((await ctx.runQuery('get', null)) === 0) await ctx.sleep(20);
-    await ctx.platform({kind: 'message', text: 'followed'});
+    ctx.platform({kind: 'enter', destination: {key: 'arena', session_type: 'bridge/default', machine_profile: 'small'}});
+    while (ctx.runQuery('get', null) === 0) ctx.sleep(20);
+    ctx.platform({kind: 'message', text: 'followed'});
   } else if (text === 'status') {
-    const status = await ctx.platform({kind: 'session_call', method, arguments: {limit: 1}});
+    const status = ctx.platform({kind: 'session_call', method, arguments: {limit: 1}});
     if (status !== 7) throw new Error(`unexpected status ${status}`);
   } else if (text === 'wait') {
-    await ctx.sleep(300);
+    ctx.sleep(300);
   } else if (text === 'hold') {
-    await ctx.sleep(1000);
-  } else if (text === 'detached') {
-    ctx.platform({kind: 'session_call', method, arguments: {limit: 0}}).catch(() => {});
-    await ctx.sleep(200);
+    ctx.sleep(1000);
   } else if (text === 'write') {
-    await ctx.sleep(300);
-    await ctx.runMutation('add', 1);
+    ctx.sleep(300);
+    ctx.runMutation('add', 1);
   } else if (text === 'queued') {
-    await ctx.platform({kind: 'session_call', method, arguments: {limit: 0}});
+    ctx.platform({kind: 'session_call', method, arguments: {limit: 0}});
   } else if (text === 'sent') {
-    const sent = await ctx.platform({kind: 'session_send', method, arguments: {limit: 0, pad: 'x'.repeat(32 * 1024)}});
+    const sent = ctx.platform({kind: 'session_send', method, arguments: {limit: 0, pad: 'x'.repeat(32 * 1024)}});
     if (sent.state !== 'accepted') throw new Error(`unexpected receipt ${JSON.stringify(sent)}`);
   } else if (text === 'big') {
-    await ctx.sleep(300);
+    ctx.sleep(300);
     throw new Error('x'.repeat(64 * 1024));
   } else if (text === 'pending') {
-    const line = '€'.repeat(4096);
-    for (let effect = 0; effect < 6; effect++) ctx.platform({kind: 'message', text: line}).catch(() => {});
-    await ctx.sleep(5000);
+    ctx.platform({kind: 'message', text: '€'.repeat(4096)});
   } else {
-    await ctx.platform({kind: 'message', text});
+    ctx.platform({kind: 'message', text});
   }
   return null;
 }
 export function follow(ctx, input) { return say(ctx, input); }
-export async function relocate(ctx, key) {
+export function relocate(ctx, key) {
   const destination = {key, session_type: 'bridge/default', machine_profile: 'small'};
-  const moved = await ctx.platform({kind: 'move', player: '00000000-0000-0000-0000-000000000001', destination});
+  const moved = ctx.platform({kind: 'move', player: '00000000-0000-0000-0000-000000000001', destination});
   return moved.state === 'accepted' ? moved.operationId : moved.reason;
 }
 ";
@@ -161,9 +156,9 @@ fn deployment() -> Deployment {
             ..Contracts::default()
         },
         contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: RuntimeProfile::TransactionalV1,
+        runtime_profile: RuntimeProfile::WasmV1,
         id: "test".into(),
-        source: SOURCE.into(),
+        module: crate::tests::module(SOURCE),
         tables: serde_json::from_value(
             serde_json::json!({"counters": {"fields": {"value": {"schema": {"type": "integer"}}}}}),
         )
@@ -237,7 +232,7 @@ impl Fixture {
     async fn open(directory: tempfile::TempDir, host: Arc<dyn chunk_control::Host>) -> Self {
         let store = chunk_store::SqliteStore::open(directory.path().join("environment.sqlite"), "test").unwrap();
         // Admits 24 live actions of the default heap, whatever the machine's memory.
-        let budget = 24 * chunk_js::Limits::default().heap_bytes;
+        let budget = 24 * chunk_backend::ACTION_HEAP_BYTES;
         let effects = chunk_backend::ActionEffects::new("test".into()).unwrap();
         let backend = Backend::with_action_bytes("test".into(), Box::new(store), effects, budget).unwrap();
         backend.deploy(deployment()).await.unwrap();
@@ -529,7 +524,7 @@ async fn a_stream_whose_client_stopped_reading_releases_its_subscription_and_end
 
     // The transport keeps running, so the client reads the stream to its end before the server closes any connection.
     fixture.streams.cancel();
-    let deployment = chunk_js::DeploymentId::new("test").unwrap();
+    let deployment = chunk_backend::DeploymentId::new("test").unwrap();
     let released = async {
         while fixture.backend.release(deployment.clone()).await.is_err() {
             tokio::time::sleep(Duration::from_millis(10)).await;

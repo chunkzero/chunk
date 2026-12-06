@@ -16,9 +16,9 @@ export default defineScope({
   commands: {
     hello: command("hello", {
       args: { message: commandArg.greedy() },
-      handler: async (ctx, { message }) => {
-        await ctx.player.title(`Hello, ${ctx.player.username}`, message);
-        await ctx.player.message(message);
+      handler: (ctx, { message }) => {
+        ctx.player.title(`Hello, ${ctx.player.username}`, message);
+        ctx.player.message(message);
       },
     }),
   },

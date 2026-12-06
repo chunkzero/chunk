@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, time::Duration};
 
+use crate::engine::DeploymentId;
 use chunk_contract::{Contracts, Deployment, Field, Function, FunctionKind, RuntimeProfile, Schema, Visibility};
-use chunk_js::DeploymentId;
 use chunk_store::SqliteStore;
 use serde_json::{Value, json};
 use tokio::{
@@ -11,6 +11,7 @@ use tokio::{
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
+use super::console_logs;
 use crate::{ActionEffects, ActionStatus, Backend, Call, limits::ACTION_BYTES};
 
 struct Fixture {
@@ -116,25 +117,47 @@ fn deployment(id: &str) -> Deployment {
     };
     Deployment {
         contracts: Contracts { env, ..Contracts::default() },
-        contract_version: chunk_contract::CONTRACT_VERSION,runtime_profile:RuntimeProfile::TransactionalV1,id:id.into(),tables:BTreeMap::new(),
-        source:r"
-export async function run(ctx,args) { return JSON.stringify(await ctx.fetch({url:args.url,method:args.method??'GET',body:args.body})); }
-export async function credential(ctx,args) { return JSON.stringify(await ctx.fetch({url:args.url,headers:{authorization:ctx.env.TOKEN}})); }
-export async function fanout(ctx,args) { return JSON.stringify(await Promise.all(Array.from({length:8},()=>ctx.fetch({url:args.url})))); }
-export async function leak(ctx) { throw Error(ctx.env.TOKEN); }
-export async function held(ctx) { const token=ctx.env.TOKEN; await ctx.sleep(300); return String(token)+':'+String(ctx.env.TOKEN); }
-export async function env(ctx) { return JSON.stringify(ctx.env); }
-export function pure(ctx) { return typeof ctx.fetch+':'+JSON.stringify(ctx.env)+':'+typeof fetch; }
+        contract_version: chunk_contract::CONTRACT_VERSION,
+        runtime_profile: RuntimeProfile::WasmV1,
+        id: id.into(),
+        tables: BTreeMap::new(),
+        module: crate::tests::module(
+            r"
+export function run(ctx,args) { return JSON.stringify(ctx.fetch({url:args.url,method:args.method??'GET',body:args.body})); }
+export function credential(ctx,args) { return JSON.stringify(ctx.fetch({url:args.url,headers:{authorization:ctx.env.TOKEN}})); }
+export function leak(ctx) { throw Error(ctx.env.TOKEN); }
+export function held(ctx) { const token=ctx.env.TOKEN; ctx.sleep(300); return String(token)+':'+String(ctx.env.TOKEN); }
+export function env(ctx) { return JSON.stringify(ctx.env); }
+export function pure(ctx) { return typeof ctx.fetch+':'+JSON.stringify(ctx.env); }
 export function echo(ctx,args) { console.log('echoed', args.url); return 'echoed'; }
-export async function logs(ctx) { console.log({body:JSON.stringify({token:ctx.env.TOKEN})}); return ctx.runQuery('echo',{url:ctx.env.TOKEN}); }
+export function logs(ctx) { console.log({body:JSON.stringify({token:ctx.env.TOKEN})}); return ctx.runQuery('echo',{url:ctx.env.TOKEN}); }
 export function later(ctx,args) { return ctx.scheduler.runAt(Date.now()+200,'env',null); }
-export async function late(ctx) { await ctx.sleep(500); console.log('logged late'); return 'late'; }
-".into(),
-        functions:["run","credential","fanout","leak","held","env","pure","echo","logs","later","late"].into_iter().map(|name| (name.into(),Function {
-            kind:match name { "pure" | "echo" => FunctionKind::Query, "later" => FunctionKind::Mutation, _ => FunctionKind::Action },
-            visibility:Visibility::Public,export:name.into(),
-            arguments:if matches!(name, "run" | "credential" | "fanout" | "echo") {Schema::Object { fields:fields.clone() }} else {Schema::Null},result:Schema::String,
-        })).collect(),
+export function late(ctx) { ctx.sleep(500); console.log('logged late'); return 'late'; }
+",
+        ),
+        functions: ["run", "credential", "leak", "held", "env", "pure", "echo", "logs", "later", "late"]
+            .into_iter()
+            .map(|name| {
+                (
+                    name.into(),
+                    Function {
+                        kind: match name {
+                            "pure" | "echo" => FunctionKind::Query,
+                            "later" => FunctionKind::Mutation,
+                            _ => FunctionKind::Action,
+                        },
+                        visibility: Visibility::Public,
+                        export: name.into(),
+                        arguments: if matches!(name, "run" | "credential" | "echo") {
+                            Schema::Object { fields: fields.clone() }
+                        } else {
+                            Schema::Null
+                        },
+                        result: Schema::String,
+                    },
+                )
+            })
+            .collect(),
     }
 }
 fn call(deployment: &str, function: &str, args: Value) -> Call {
@@ -220,7 +243,7 @@ async fn env_holds_vars_everywhere_and_secrets_in_actions_only() {
     backend.deploy(deployment("allowed")).await.unwrap();
     assert_eq!(
         &*backend.query(call("allowed", "pure", json!(null))).await.unwrap().json,
-        r#""undefined:{\"GREETING\":\"hello\"}:undefined""#
+        r#""undefined:{\"GREETING\":\"hello\"}""#
     );
     let env = finish(&backend, call("allowed", "env", json!(null))).await.unwrap();
     assert_eq!(&*env, r#""{\"GREETING\":\"hello\",\"TOKEN\":\"fixture-secret\"}""#);
@@ -234,33 +257,6 @@ async fn env_holds_vars_everywhere_and_secrets_in_actions_only() {
     assert!(Backend::with_action_effects("test".into(), Box::new(store), effects).is_err());
     drop(backend);
     fixture.close().await;
-}
-
-/// What every test in this process has logged through `console`.
-fn console_logs() -> String {
-    static LOGS: std::sync::OnceLock<std::sync::Arc<std::sync::Mutex<Vec<u8>>>> = std::sync::OnceLock::new();
-    let logs = LOGS.get_or_init(|| {
-        let logs = std::sync::Arc::<std::sync::Mutex<Vec<u8>>>::default();
-        let writer = logs.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::DEBUG)
-            .with_ansi(false)
-            .with_writer(move || Capture(writer.clone()))
-            .finish();
-        tracing::subscriber::set_global_default(subscriber).unwrap();
-        logs
-    });
-    String::from_utf8_lossy(&logs.lock().unwrap()).into_owned()
-}
-struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-impl std::io::Write for Capture {
-    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buffer);
-        Ok(buffer.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -381,21 +377,9 @@ async fn cancelling_after_server_observes_request_leaves_effect_uncertain_and_fo
         .unwrap();
     action.cancel();
     assert!(tokio::time::timeout(Duration::from_secs(1), action.outcome()).await.unwrap().is_err());
-    let mut duplicate = backend.start_action(id, call("allowed", "run", slow.clone())).await.unwrap();
+    let mut duplicate = backend.start_action(id, call("allowed", "run", slow)).await.unwrap();
     assert!(duplicate.outcome().await.is_err());
     assert!(fixture.requests.try_recv().is_err());
-    let mut fanout = backend
-        .start_action(backend.allocate_action_id().await.unwrap(), call("allowed", "fanout", slow))
-        .await
-        .unwrap();
-    for _ in 0..8 {
-        assert!(fixture.observed().await.contains("/api/slow"));
-    }
-    let rejected = outcome(&backend, &format!("{}/api/ok", fixture.origin)).await;
-    assert_eq!(rejected["state"], "rejected");
-    assert!(rejected["reason"].as_str().unwrap().contains("concurrency"));
-    fanout.cancel();
-    assert!(fanout.outcome().await.is_err());
     drop(backend);
     fixture.close().await;
 }
@@ -406,7 +390,7 @@ async fn larger_action_budgets_raise_live_action_http_and_job_limits() {
     let mut fixture = Fixture::start().await;
     let directory = tempfile::tempdir().unwrap();
     // Sixteen live actions, with an HTTP slot each and a quarter of them for jobs.
-    let budget = 16 * chunk_js::Limits::default().heap_bytes;
+    let budget = 16 * crate::engine::Limits::default().heap_bytes;
     let backend = configured(&directory, budget);
     backend.deploy(deployment("allowed")).await.unwrap();
     backend.deploy(super::jobs::deployment("old", 1)).await.unwrap();

@@ -18,10 +18,12 @@ pub(crate) const REQUEST_BYTES: usize = 64 * 1024 * 1024;
 pub(crate) const SUBSCRIPTION_BYTES: usize = 256 * 1024 * 1024;
 /// Admitted mutations plus staged writes, results and replaced values.
 pub(crate) const MUTATION_BYTES: usize = 32 * 1024 * 1024;
-/// Each live action reserves its engine's heap limit. The budget is [`action_bytes`], never less than this.
+/// The heap limit of each function's instance, which each live action reserves from the live-action budget.
+pub const ACTION_HEAP_BYTES: usize = 32 * 1024 * 1024;
+/// The live-action budget is [`action_bytes`], never less than this.
 pub(crate) const ACTION_BYTES: usize = 256 * 1024 * 1024;
 /// Live actions may reserve 1/`ACTION_SHARE` of the machine's memory. Core may share the machine with Minecraft servers,
-/// and each engine may also hold `ArrayBuffer` backing storage up to its heap limit beyond its reservation.
+/// and each instance also holds scriptc's shadow stack beyond its reservation.
 const ACTION_SHARE: usize = 8;
 /// Outgoing sync messages, from encoding until the transport frees them. The budget is [`send_bytes`], never less than
 /// this.

@@ -5,9 +5,9 @@ fn deployment() -> Deployment {
     Deployment {
         contracts: Contracts::default(),
         contract_version: CONTRACT_VERSION,
-        runtime_profile: RuntimeProfile::TransactionalV1,
+        runtime_profile: RuntimeProfile::WasmV1,
         id: "v1".into(),
-        source: "export function read() { return null }".into(),
+        module: b"\0asm\x01\0\0\0".to_vec(),
         tables: BTreeMap::new(),
         functions: [(
             "shared/profile".into(),
@@ -26,7 +26,9 @@ fn deployment() -> Deployment {
 #[test]
 fn versioned_contract_round_trip_and_namespace_validation() {
     let original = deployment();
-    let copy: Deployment = serde_json::from_value(serde_json::to_value(&original).unwrap()).unwrap();
+    let mut copy: Deployment = serde_json::from_value(serde_json::to_value(&original).unwrap()).unwrap();
+    assert!(copy.module.is_empty() && copy.validate().is_err());
+    copy.module.clone_from(&original.module);
     assert_eq!(original, copy);
     copy.validate().unwrap();
     for path in ["shared", "Shared/Profile", "shared//other", "../escape"] {

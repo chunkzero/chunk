@@ -3,8 +3,8 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use crate::engine::{DeploymentId, Json, ScheduleIntent};
 use chunk_contract::FunctionKind;
-use chunk_js::{DeploymentId, Json, ScheduleIntent};
 use chunk_store::{Job, JobCommand, JobIntent, JobState, Jobs};
 
 use super::Actor;
@@ -180,12 +180,12 @@ impl Actor {
             let (state, result) = match outcome {
                 Ok(json) if json.len() <= 64 * 1024 => (JobState::Succeeded, serde_json::from_str(&json).ok()),
                 Ok(_) | Err(Error::Contract | Error::Json(_)) => (JobState::Failed, None),
-                Err(Error::JavaScript(error))
+                Err(Error::Execution(error))
                     if matches!(
                         error.as_ref(),
-                        chunk_js::Error::JavaScript(_)
-                            | chunk_js::Error::Invalid(_)
-                            | chunk_js::Error::UnknownDeployment
+                        crate::engine::ExecutionError::Thrown(_)
+                            | crate::engine::ExecutionError::Invalid(_)
+                            | crate::engine::ExecutionError::UnknownDeployment
                     ) =>
                 {
                     (JobState::Failed, None)
@@ -211,7 +211,7 @@ impl Actor {
                     },
                     Some(job.invocation_id()),
                     crate::commands::Purpose::Function,
-                    &chunk_js::Cancellation::default(),
+                    &crate::engine::Cancellation::default(),
                 )
             });
             match result {

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use chunk_js::{Cancellation, HostFuture, Json, Mode};
+use crate::engine::{Cancellation, HostFuture, Json, Mode};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch};
 
 use crate::{
@@ -117,7 +117,7 @@ impl Drop for CancelEffect {
     }
 }
 
-impl chunk_js::ActionHost for Host {
+impl crate::engine::ActionHost for Host {
     fn secret_names(&self) -> Vec<String> {
         self.secrets.names().map(str::to_owned).collect()
     }
@@ -160,7 +160,7 @@ impl chunk_js::ActionHost for Host {
         })
     }
 
-    fn fetch(&self, sequence: u32, request: chunk_js::HttpRequest) -> HostFuture<chunk_js::HttpOutcome> {
+    fn fetch(&self, sequence: u32, request: crate::engine::HttpRequest) -> HostFuture<crate::engine::HttpOutcome> {
         let effects = self.effects.clone();
         Box::pin(async move { Ok(effects.fetch(sequence, request).await) })
     }

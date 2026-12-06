@@ -40,9 +40,8 @@ impl Fixture {
         }
         write_jar(&root.path().join("library.jar"), &[("sample/Library.class", class(21, 1))]);
         write_jar(&root.path().join("generated.jar"), &[("generated/BackendTypes.class", class(21, 1))]);
-        fs::write(backend.join("source.mjs"), "export function status() { return 1; }").unwrap();
-        fs::write(backend.join("source.mjs.map"), "{}").unwrap();
-        fs::write(backend.join("contract.json"), br#"{"contract_version":3,"runtime_profile":"transactional_v1","tables":{},"functions":{"status":{"kind":"query","visibility":"public","export":"status","arguments":{"type":"null"},"result":{"type":"integer"}}}}"#).unwrap();
+        fs::write(backend.join("backend.wasm"), b"\0asm\x01\0\0\0").unwrap();
+        fs::write(backend.join("contract.json"), br#"{"contract_version":3,"runtime_profile":"wasm_v1","tables":{},"functions":{"status":{"kind":"query","visibility":"public","export":"status","arguments":{"type":"null"},"result":{"type":"integer"}}}}"#).unwrap();
         fs::create_dir_all(backend.join(".sdk")).unwrap();
         fs::write(backend.join(".sdk/cache"), b"build cache").unwrap();
         let descriptor = json!({
@@ -144,7 +143,7 @@ fn release_is_complete_and_reproducible_after_moving_all_local_inputs() {
     assert_eq!(ordering, archived.keys().cloned().collect::<Vec<_>>());
     // Assets ship in asset revisions, deployed alongside the release.
     assert!(archived.keys().all(|name| !name.contains("assets/")));
-    for name in ["source.mjs", "source.mjs.map", "contract.json", "backend.json", "release.json"] {
+    for name in ["backend.wasm", "contract.json", "backend.json", "release.json"] {
         assert!(archived.contains_key(name));
     }
     assert!(archived.keys().all(|name| {
@@ -240,14 +239,14 @@ fn deployment_requirements_change_the_release_without_changing_the_jar() {
 fn backend_and_jvm_changes_each_create_a_new_complete_release() {
     let fixture = Fixture::new();
     let initial = fixture.publish().unwrap();
-    let source = fixture.inputs.backend.join("source.mjs");
-    let original = fs::read(&source).unwrap();
-    fs::write(&source, "export function status() { return 2; }").unwrap();
+    let module = fixture.inputs.backend.join("backend.wasm");
+    let original = fs::read(&module).unwrap();
+    fs::write(&module, b"\0asm\x01\0\0\0\0").unwrap();
     assert_ne!(initial.id, fixture.publish().unwrap().id);
-    fs::write(&source, &original).unwrap();
+    fs::write(&module, &original).unwrap();
     write_app_jar(&fixture.root.path().join("lobby.jar"), "lobby", b"changed JVM payload");
     assert_ne!(initial.id, fixture.publish().unwrap().id);
-    assert_eq!(fs::read(initial.directory.join("source.mjs")).unwrap(), original);
+    assert_eq!(fs::read(initial.directory.join("backend.wasm")).unwrap(), original);
 }
 
 #[test]

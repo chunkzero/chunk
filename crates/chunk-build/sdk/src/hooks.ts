@@ -12,11 +12,11 @@ interface ReadHookContext {
   readonly env: Readonly<Vars>;
   readonly eventId: string;
   readonly domain: string;
-  runQuery<A, R>(reference: FunctionReference<"query", A, R>, args: A): Promise<R>;
+  runQuery<A, R>(reference: FunctionReference<"query", A, R>, args: A): R;
 }
 interface PlayerHookContext extends ReadHookContext {
   readonly player: Readonly<PlayerIdentity>;
-  runMutation<A, R>(reference: FunctionReference<"mutation", A, R>, args: A): Promise<R>;
+  runMutation<A, R>(reference: FunctionReference<"mutation", A, R>, args: A): R;
 }
 export interface HookContexts {
   "server.ping": ReadHookContext & { readonly host: string };
@@ -52,7 +52,7 @@ const definition = Symbol.for("@chunk/hook");
 export interface HookDefinition<E extends HookEvent = HookEvent> {
   readonly [definition]: true;
   readonly contract: { readonly event: E; readonly order?: number; readonly follow_player?: boolean };
-  readonly handler: (ctx: HookContexts[E]) => HookResults[E] | Promise<HookResults[E]>;
+  readonly handler: (ctx: HookContexts[E]) => HookResults[E];
 }
 
 const events: ReadonlySet<string> = new Set([
@@ -68,7 +68,7 @@ const events: ReadonlySet<string> = new Set([
 
 export function createHook<E extends HookEvent>(
   event: E,
-  handler: (ctx: HookContexts[NoInfer<E>]) => HookResults[NoInfer<E>] | Promise<HookResults[NoInfer<E>]>,
+  handler: (ctx: HookContexts[NoInfer<E>]) => HookResults[NoInfer<E>],
   options?: HookOptions<NoInfer<E>>,
 ): HookDefinition<E> {
   if (!events.has(event) || typeof handler !== "function") throw new Error("Invalid hook event or handler");
@@ -107,26 +107,25 @@ export function isHook(value: unknown): value is HookDefinition {
 interface RawHookContext {
   readonly caller: HookCaller;
   readonly env: Readonly<Vars>;
-  runQuery(path: string, args: unknown): Promise<unknown>;
-  runMutation(path: string, args: unknown): Promise<unknown>;
+  runQuery(path: string, args: unknown): unknown;
+  runMutation(path: string, args: unknown): unknown;
 }
 
 /** Compiler adapter: trusted event payloads are distinct from invocation capabilities. */
-export async function invokeHook(hook: HookDefinition, raw: RawHookContext, payload: object): Promise<unknown> {
+export function invokeHook(hook: HookDefinition, raw: RawHookContext, payload: object): unknown {
   const context = Object.freeze({
     ...freeze(payload),
     caller: freeze(raw.caller),
     env: raw.env,
-    runQuery: <A, R>(reference: FunctionReference<"query", A, R>, args: A) =>
-      raw.runQuery(reference.path, args) as Promise<R>,
+    runQuery: <A, R>(reference: FunctionReference<"query", A, R>, args: A) => raw.runQuery(reference.path, args) as R,
     ...(hook.contract.event === "server.ping"
       ? {}
       : {
           runMutation: <A, R>(reference: FunctionReference<"mutation", A, R>, args: A) =>
-            raw.runMutation(reference.path, args) as Promise<R>,
+            raw.runMutation(reference.path, args) as R,
         }),
   }) as HookContexts[HookEvent];
-  const result = await hook.handler(context);
+  const result = hook.handler(context);
   switch (hook.contract.event) {
     case "server.ping":
       return v.serverStatus().parse(result);

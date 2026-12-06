@@ -69,8 +69,7 @@ pub(super) fn check(files: &Files) -> io::Result<VerifiedRelease> {
     if contract.assets != metadata.assets {
         return Err(io::Error::other("release.json asset declarations differ from the compiled backend's"));
     }
-    let source = String::from_utf8(file("source.mjs")?.clone()).map_err(io::Error::other)?;
-    let mut backend = deployment(source, contract);
+    let mut backend = deployment(file("backend.wasm")?.clone(), contract);
     backend.id.clone_from(&id);
     if serde_json::to_vec(&backend).map_err(io::Error::other)? != *file("backend.json")? {
         return Err(io::Error::other("backend.json differs from the release's backend"));
@@ -91,13 +90,13 @@ pub(super) fn check(files: &Files) -> io::Result<VerifiedRelease> {
     })
 }
 
-pub(super) fn deployment(source: String, contract: BackendMetadata) -> Deployment {
+pub(super) fn deployment(module: Vec<u8>, contract: BackendMetadata) -> Deployment {
     Deployment {
         contracts: contract.contracts,
         contract_version: contract.contract_version,
         runtime_profile: contract.runtime_profile,
         id: "validation".into(),
-        source,
+        module,
         tables: contract.tables,
         functions: contract.functions,
     }

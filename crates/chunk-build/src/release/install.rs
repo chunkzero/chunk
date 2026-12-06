@@ -63,10 +63,12 @@ pub fn install_release(
 
 /// Unpacks `archive` and moves it to `directory` as release `id` without verifying the release, for a caller that
 /// checked the archive against the digest of a release verified elsewhere. Its entries are checked as
-/// [`unpack_release`] checks them, and what the release holds is read from its `release.json` and `backend.json`.
+/// [`unpack_release`] checks them, and what the release holds is read from its `release.json`, `backend.json` and
+/// `backend.wasm`.
 /// # Errors
 /// Rejects the entries [`unpack_release`] rejects, a `release.json` naming a release other than `id`, a missing or
-/// malformed `release.json` or `backend.json`, and an existing `directory`, leaving `directory` as it is.
+/// malformed `release.json`, `backend.json` or `backend.wasm`, and an existing `directory`, leaving `directory` as
+/// it is.
 pub fn install_trusted_release(archive: &Path, id: &str, directory: &Path) -> io::Result<VerifiedRelease> {
     let staging = staging(directory)?;
     let unpacked = staging.path().join("release");
@@ -75,7 +77,7 @@ pub fn install_trusted_release(archive: &Path, id: &str, directory: &Path) -> io
     if named != id {
         return Err(io::Error::other(format!("the archive holds release {named}, not {id}")));
     }
-    let backend: Deployment = json(&unpacked, "backend.json")?;
+    let backend = read_backend(&unpacked)?;
     publication::rename_directory(&unpacked, directory)?;
     Ok(VerifiedRelease {
         id: named,
@@ -85,6 +87,16 @@ pub fn install_trusted_release(archive: &Path, id: &str, directory: &Path) -> io
         assets: metadata.assets,
         backend,
     })
+}
+
+/// The backend deployment of the release in `directory`: its `backend.json` with the module in `backend.wasm`.
+/// # Errors
+/// Rejects a missing or malformed `backend.json` and a missing `backend.wasm`.
+pub fn read_backend(directory: &Path) -> io::Result<Deployment> {
+    let mut backend: Deployment = json(directory, "backend.json")?;
+    backend.module = fs::read(directory.join("backend.wasm"))
+        .map_err(|error| io::Error::other(format!("release backend.wasm is unreadable: {error}")))?;
+    Ok(backend)
 }
 
 fn json<T: DeserializeOwned>(directory: &Path, name: &str) -> io::Result<T> {

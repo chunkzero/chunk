@@ -7,15 +7,15 @@ use std::{
     time::Instant,
 };
 
+use crate::engine::{Cancellation, DeploymentId, Execution, Limits, Mode};
 use chunk_contract::{Deployment, Function, FunctionKind, Visibility};
-use chunk_js::{Cancellation, DeploymentId, Execution, Limits, Mode};
 use chunk_store::{Operation, Revision, Storage, Write};
 use tokio::sync::mpsc;
 
 use crate::{
     Error, Result,
     commit::{Committer, Job},
-    engine::{Code, Engine},
+    engine::Engine,
     evaluate::{Target, evaluate},
     limits::EngineQueue,
     reads::{Change, Dependencies, View},
@@ -127,7 +127,7 @@ impl Actor {
                 unready.insert(id.clone());
             }
             let env = effects.env(&deployment);
-            let code = Code::of(&deployment, &mut wasm)?;
+            let code = crate::engine::load(&deployment, &mut wasm)?;
             engine.register(id.clone(), &code, Limits::default(), env.clone())?;
             let secrets = effects.secrets.clone();
             let source = readers::Source { code, limits: Limits::default(), env, secrets };
@@ -322,15 +322,15 @@ impl Actor {
                 }
             }
             #[cfg(test)]
-            Command::Register { id, source, limits, reply } => {
+            Command::Register { id, module, limits, reply } => {
                 let result = if reply.cancellation.is_cancelled() {
                     Err(Error::Cancelled)
                 } else if self.versions.len() >= MAX_DEPLOYMENTS {
                     Err(Error::Busy)
                 } else {
-                    let code = Code::Js(source);
-                    let env = chunk_js::Json::empty();
-                    self.engine.register(id.clone(), &code, limits, env.clone()).map(|()| {
+                    let env = crate::engine::Json::empty();
+                    crate::engine::compile(&module, &mut self.wasm).and_then(|code| {
+                        self.engine.register(id.clone(), &code, limits, env.clone())?;
                         self.sources.insert(
                             id.clone(),
                             Arc::new(readers::Source {
@@ -342,6 +342,7 @@ impl Actor {
                         );
                         self.installed.push(id.clone());
                         self.versions.insert(id, None);
+                        Ok(())
                     })
                 };
                 reply.finish(result);

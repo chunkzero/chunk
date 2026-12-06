@@ -34,11 +34,13 @@ pub(super) fn backend(failure: &chunk_backend::Error) -> Error {
         Backend::Invalid(_) | Backend::Json(_) => Code::Invalid,
         Backend::Contract | Backend::Unknown | Backend::Migration(_) => Code::Contract,
         Backend::ActionOutcomeUnknown => Code::OutcomeUnknown,
-        Backend::JavaScript(inner) => match inner.as_ref() {
-            chunk_js::Error::JavaScript(thrown) => return error(Code::Application, thrown.clone()),
-            chunk_js::Error::Deadline | chunk_js::Error::Heap => Code::Application,
-            chunk_js::Error::Invalid(_) | chunk_js::Error::UnknownDeployment => Code::Contract,
-            chunk_js::Error::Cancelled | chunk_js::Error::Io(_) => Code::Unavailable,
+        Backend::Execution(inner) => match inner.as_ref() {
+            chunk_backend::ExecutionError::Thrown(thrown) => return error(Code::Application, thrown.clone()),
+            chunk_backend::ExecutionError::Deadline | chunk_backend::ExecutionError::Heap => Code::Application,
+            chunk_backend::ExecutionError::Invalid(_) | chunk_backend::ExecutionError::UnknownDeployment => {
+                Code::Contract
+            }
+            chunk_backend::ExecutionError::Cancelled | chunk_backend::ExecutionError::Io(_) => Code::Unavailable,
         },
         Backend::Busy
         | Backend::NotReady

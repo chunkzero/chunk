@@ -11,7 +11,6 @@ WORKDIR /src
 COPY . .
 RUN grep -qx "channel = \"$RUST_VERSION\"" rust-toolchain.toml \
     || { echo "RUST_VERSION $RUST_VERSION does not match rust-toolchain.toml" >&2; exit 1; }
-# V8's build script downloads its prebuilt static library into target/release/gn_out, which the target cache keeps.
 # The target cache outlives any one source tree and cargo judges freshness by mtime, so the workspace's sources
 # are touched to always rebuild its own crates.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \

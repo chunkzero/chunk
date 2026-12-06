@@ -1,7 +1,7 @@
 use super::{Actor, MAX_DEPLOYMENTS};
+use crate::engine::{DeploymentId, Limits};
 use crate::{Error, Result, commit::Job, reads::View, service::Request};
 use chunk_contract::Deployment;
-use chunk_js::{DeploymentId, Limits};
 use chunk_store::{IndexDefinition, Snapshot};
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -58,7 +58,7 @@ impl Actor {
         }
         if !resident {
             let env = self.actions.effects.env(deployment);
-            let code = crate::engine::Code::of(deployment, &mut self.wasm)?;
+            let code = crate::engine::load(deployment, &mut self.wasm)?;
             self.engine.register(id.clone(), &code, Limits::default(), env.clone())?;
             let secrets = self.actions.effects.secrets.clone();
             let source = super::readers::Source { code, limits: Limits::default(), env, secrets };

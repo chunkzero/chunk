@@ -34,7 +34,7 @@ impl Drop for Running {
 
 impl Retirements {
     /// Retires `id` in `backend` in the background, unless that is already under way.
-    fn start(&self, backend: chunk_backend::Backend, id: chunk_js::DeploymentId) {
+    fn start(&self, backend: chunk_backend::Backend, id: chunk_backend::DeploymentId) {
         let deployment = id.as_str().to_owned();
         if !self.running.lock().unwrap_or_else(PoisonError::into_inner).insert(deployment.clone()) {
             return;
@@ -109,8 +109,8 @@ impl Managed<'_> {
     fn retire_resident(
         &self,
         control: &Control,
-        resident: &[chunk_js::DeploymentId],
-    ) -> Vec<(chunk_js::DeploymentId, bool)> {
+        resident: &[chunk_backend::DeploymentId],
+    ) -> Vec<(chunk_backend::DeploymentId, bool)> {
         let deployments = lock(&self.deployments);
         let names: BTreeSet<_> = resident.iter().map(|id| id.as_str().to_owned()).collect();
         let current = match control.current_release() {

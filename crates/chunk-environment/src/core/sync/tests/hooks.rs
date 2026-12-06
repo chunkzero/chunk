@@ -9,10 +9,10 @@ const WAIT: &str = "shared/domains/hooks/wait";
 fn hooks() -> Deployment {
     let mut deployment = Deployment {
         id: "hooks".into(),
-        source: format!(
-            "{SOURCE}\nexport async function wait(ctx) {{ await ctx.runMutation('add', 1); await ctx.sleep(1000); \
-             await ctx.runMutation('add', 1); return null; }}"
-        ),
+        module: crate::tests::module(&format!(
+            "{SOURCE}\nexport function wait(ctx) {{ ctx.runMutation('add', 1); ctx.sleep(1000); \
+             ctx.runMutation('add', 1); return null; }}"
+        )),
         ..deployment()
     };
     let hook = serde_json::json!({"domain": "", "event": "domain.enter", "export": "wait"});

@@ -10,9 +10,9 @@ export default defineApp({
   },
   commands: {
     players: command("population", {
-      handler: async (ctx) => {
-        const count = await ctx.session.call(population, {});
-        await ctx.player.message(`This lobby has ${count} player(s).`);
+      handler: (ctx) => {
+        const count = ctx.session.call(population, {});
+        ctx.player.message(`This lobby has ${count} player(s).`);
       },
     }),
   },

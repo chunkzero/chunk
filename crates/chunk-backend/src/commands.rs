@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
+use crate::engine::{DeploymentId, Json};
 use chunk_contract::Schema;
-use chunk_js::{DeploymentId, Json};
 use sha2::{Digest, Sha256};
 use tokio::sync::{OwnedSemaphorePermit, mpsc};
 

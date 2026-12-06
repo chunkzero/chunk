@@ -658,6 +658,7 @@ fn a_crash_right_after_a_format_migration_still_forces_a_new_snapshot() {
              DROP TABLE _chunk_indexes;
              DROP TABLE _chunk_work;
              DROP TABLE _chunk_applied;
+             ALTER TABLE _chunk_deployments DROP COLUMN module;
              PRAGMA user_version = 7;",
         )
         .unwrap();
@@ -695,6 +696,7 @@ fn format_7_snapshots_and_segments_restore_and_fork_before_migrating() {
              DROP TABLE _chunk_indexes;
              DROP TABLE _chunk_work;
              DROP TABLE _chunk_applied;
+             ALTER TABLE _chunk_deployments DROP COLUMN module;
              DELETE FROM _chunk_log;
              UPDATE _chunk_metadata SET epoch = 1, log_sequence = 1;
              PRAGMA user_version = 7;",

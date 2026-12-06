@@ -61,10 +61,10 @@ export function documents<T extends Tables>(
   function document<N extends keyof T & string>(name: N, id: string, value: JsonValue): Document<T, N> | null {
     return value === null
       ? null
-      : (Object.defineProperty({ ...v.object(table(name).fields).parse(value) }, "_id", {
-          value: v.id(name).parse(id),
-          enumerable: true,
-        }) as Document<T, N>);
+      : (Object.defineProperties(
+          { ...v.object(table(name).fields).parse(value) },
+          { _id: { value: v.id(name).parse(id), enumerable: true } },
+        ) as Document<T, N>);
   }
   const reader: Reader<T> = {
     get<N extends keyof T & string>(tableOrId: N | Id<N>, explicitId?: Id<N>) {

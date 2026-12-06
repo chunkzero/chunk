@@ -1,6 +1,6 @@
 use std::sync::mpsc;
 
-use chunk_js::Limits;
+use crate::engine::Limits;
 use chunk_store::{Revision, Storage};
 use serde_json::json;
 use tokio::sync::mpsc as signals;
@@ -30,7 +30,7 @@ async fn queued_commits_share_a_durable_write_without_early_acks_or_speculative_
         ..ControlledStore::new(inner, notices)
     };
     let backend = Backend::new("local".into(), Box::new(store)).unwrap();
-    backend.register(id(), super::SOURCE.into(), Limits::default()).await.unwrap();
+    backend.register(id(), crate::tests::module(super::SOURCE), Limits::default()).await.unwrap();
     let mut subscription = backend.subscribe(call("get", json!({"id": "p"}))).await.unwrap();
     assert_eq!(value(&subscription.next().await.unwrap()), json!(0));
 
@@ -111,7 +111,7 @@ async fn system_commits_go_ahead_of_queued_app_commits() {
     let backend = Backend::new("local".into(), Box::new(store)).unwrap();
     // Gate senders drop before the backend, so a failed assertion cannot strand its join.
     let (scheduling, batch) = (scheduling, batch);
-    backend.register(id(), super::SOURCE.into(), Limits::default()).await.unwrap();
+    backend.register(id(), crate::tests::module(super::SOURCE), Limits::default()).await.unwrap();
     let system = backend.system();
     let schema =
         serde_json::from_value(json!({"chunk_claims": {"fields": {"player": {"schema": {"type": "string"}}}}}));
@@ -178,7 +178,7 @@ async fn a_claim_committed_between_app_commits_carries_its_exact_revision() {
         ControlledStore { batched: true, batch: Some(batch_gate), ..ControlledStore::new(open(&directory), notices) };
     let backend = Backend::new("local".into(), Box::new(store)).unwrap();
     let batch = batch;
-    backend.register(id(), super::SOURCE.into(), Limits::default()).await.unwrap();
+    backend.register(id(), crate::tests::module(super::SOURCE), Limits::default()).await.unwrap();
     let system = backend.system();
     let schema = json!({"chunk_claims": {"fields": {"generation": {"schema": {"type": "integer"}}}}});
     let opened = tokio::task::spawn_blocking({

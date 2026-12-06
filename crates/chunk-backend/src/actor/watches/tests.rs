@@ -1,6 +1,6 @@
 use std::{collections::BTreeSet, sync::Arc};
 
-use chunk_js::{Cancellation, DeploymentId};
+use crate::engine::{Cancellation, DeploymentId};
 use chunk_store::{
     DatabaseSchema, Document, DocumentKey, IndexDefinition, IndexRange, KeyRange, Operation, Outcome, ReadBudget,
     Revision, Snapshot, SnapshotReader,
@@ -186,7 +186,7 @@ async fn overlapping_commit(bytes: usize) {
 #[tokio::test]
 async fn subscriptions_that_outgrow_the_budget_after_admission_are_closed() {
     let large = "x".repeat(4096);
-    let error = Error::JavaScript(Arc::new(chunk_js::Error::JavaScript(large.clone())));
+    let error = Error::Execution(Arc::new(crate::engine::ExecutionError::Thrown(large.clone())));
     let keys = (0..64).map(|id| DocumentKey::new("profiles", id.to_string()).unwrap()).collect();
     // A larger result, a larger error, then many reads behind an unchanged result.
     let growth = [
@@ -262,7 +262,6 @@ fn subscription_reruns_get_a_turn_under_continuous_foreground_queries() {
         *result
     }
 
-    chunk_js::Engine::init_platform();
     let directory = tempfile::tempdir().unwrap();
     let (events, mut incoming) = tokio::sync::mpsc::channel(64);
     let mut actor = Actor::new(
@@ -278,8 +277,8 @@ fn subscription_reruns_get_a_turn_under_continuous_foreground_queries() {
     let (reply, registered) = request();
     actor.request(Command::Register {
         id: DeploymentId::new("build").unwrap(),
-        source: crate::tests::SOURCE.into(),
-        limits: chunk_js::Limits::default(),
+        module: crate::tests::module(crate::tests::SOURCE),
+        limits: crate::engine::Limits::default(),
         reply,
     });
     registered.blocking_recv().unwrap().unwrap();

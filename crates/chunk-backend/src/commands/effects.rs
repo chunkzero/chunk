@@ -1,5 +1,5 @@
+use crate::engine::Json;
 use chunk_contract::{Deployment, Effect, Field, Schema, validate_wire_value};
-use chunk_js::Json;
 
 use crate::{CommandScope, Error, Result};
 

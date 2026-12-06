@@ -12,20 +12,29 @@ fn gateway_topic(id: &str) -> SubscribeRequest {
     SubscribeRequest { topic: format!("gateway/{id}"), arguments, ..SubscribeRequest::default() }
 }
 
+/// `source`, JavaScript whose exports take the raw context of their kind and their arguments, as a module. Modules are
+/// cached by source beside scriptc.
+pub(crate) fn module(source: &str) -> Vec<u8> {
+    // Compiling blocks on a runtime of its own, so it runs off the caller's.
+    std::thread::scope(|scope| scope.spawn(|| chunk_build::compile_script(source).unwrap()).join().unwrap())
+}
+
 /// A deployment whose `shared/proxy/status` hook answers with `motd`.
 fn bundle(id: &str, motd: &str) -> chunk_contract::Deployment {
     let string = serde_json::json!({"schema": {"type": "string"}});
     let integer = serde_json::json!({"schema": {"type": "integer"}});
-    serde_json::from_value(serde_json::json!({
-        "contract_version": 3, "runtime_profile": "transactional_v1", "id": id, "tables": {},
-        "source": format!("export function status() {{ return {{motd: {motd:?}, online: 0, max: 8}}; }}"),
+    let mut deployment: chunk_contract::Deployment = serde_json::from_value(serde_json::json!({
+        "contract_version": 3, "runtime_profile": "wasm_v1", "id": id, "tables": {},
         "functions": {"shared/proxy/status": {
             "kind": "query", "visibility": "public", "export": "status",
             "arguments": {"type": "object", "fields": {"host": string}},
             "result": {"type": "object", "fields": {"motd": string, "online": integer, "max": integer}}
         }}
     }))
-    .unwrap()
+    .unwrap();
+    deployment.module =
+        module(&format!("export function status() {{ return {{motd: {motd:?}, online: 0, max: 8}}; }}"));
+    deployment
 }
 
 /// A release of `deployment` in environment `test`.
@@ -43,7 +52,9 @@ fn release(deployment: &str) -> chunk_control::Release {
 
 fn core_config(directory: &Path) -> CoreConfig {
     let path = directory.join("bundle.json");
-    std::fs::write(&path, serde_json::to_vec(&bundle("test", "Serving test")).unwrap()).unwrap();
+    let bundle = bundle("test", "Serving test");
+    std::fs::write(&path, serde_json::to_vec(&bundle).unwrap()).unwrap();
+    std::fs::write(directory.join("backend.wasm"), &bundle.module).unwrap();
     let state = directory.join("state");
     CoreConfig {
         bundle: Some(path),

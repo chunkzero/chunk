@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
+use crate::engine::DeploymentId;
 use chunk_contract::{Contracts, DomainManifest, RuntimeProfile};
-use chunk_js::DeploymentId;
 use chunk_store::SqliteStore;
 use serde_json::json;
 
@@ -19,17 +19,34 @@ fn deployment() -> Deployment {
     .unwrap();
     Deployment {
         contracts: Contracts { domains: Some(domains), ..Default::default() },
-        contract_version: chunk_contract::CONTRACT_VERSION,runtime_profile:RuntimeProfile::TransactionalV1,id:"hooks".into(),
-        source:r"
+        contract_version: chunk_contract::CONTRACT_VERSION,
+        runtime_profile: RuntimeProfile::WasmV1,
+        id: "hooks".into(),
+        module: crate::tests::module(
+            r"
 export function read(ctx) { return ctx.db.get('counts','value')?.value ?? 0; }
 export function increment(ctx) { const value=read(ctx)+1; ctx.db.put('counts','value',{value}); return value; }
-export async function login(ctx) { const gateway=ctx.caller.kind==='gateway'&&Object.keys(ctx.caller).length===1; return {allow:gateway&&(await ctx.runQuery('read',null))===0}; }
-export async function ping(ctx) { await ctx.runMutation('increment',null); return {motd:'invalid',online:0,max:10}; }
-export async function wait(ctx) { await ctx.runMutation('increment',null); await ctx.sleep(10000); await ctx.runMutation('increment',null); return null; }
-".into(),
-        tables:serde_json::from_value(json!({"counts":{"fields":{"value":{"schema":{"type":"integer"}}}}})).unwrap(),
-        functions:[("read",FunctionKind::Query),("increment",FunctionKind::Mutation)].into_iter().map(|(name,kind)|
-            (name.into(),Function {kind,visibility:Visibility::Internal,export:name.into(),arguments:Schema::Null,result:Schema::Integer})).collect(),
+export function login(ctx) { const gateway=ctx.caller.kind==='gateway'&&Object.keys(ctx.caller).length===1; return {allow:gateway&&ctx.runQuery('read',null)===0}; }
+export function ping(ctx) { ctx.runMutation('increment',null); return {motd:'invalid',online:0,max:10}; }
+export function wait(ctx) { ctx.runMutation('increment',null); ctx.sleep(10000); ctx.runMutation('increment',null); return null; }
+",
+        ),
+        tables: serde_json::from_value(json!({"counts":{"fields":{"value":{"schema":{"type":"integer"}}}}})).unwrap(),
+        functions: [("read", FunctionKind::Query), ("increment", FunctionKind::Mutation)]
+            .into_iter()
+            .map(|(name, kind)| {
+                (
+                    name.into(),
+                    Function {
+                        kind,
+                        visibility: Visibility::Internal,
+                        export: name.into(),
+                        arguments: Schema::Null,
+                        result: Schema::Integer,
+                    },
+                )
+            })
+            .collect(),
     }
 }
 

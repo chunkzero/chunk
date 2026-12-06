@@ -1,21 +1,20 @@
 # chunk-backend
 
 The backend is the sync engine inside core. It runs a project's TypeScript queries, mutations, actions, hooks and
-commands on embedded V8 ([`chunk-js`](../chunk-js/README.md)) or, for [wasm deployments](#webassembly-guests), on
-[chunk-wasm](../chunk-wasm/README.md) over the environment's SQLite store ([`chunk-store`](../chunk-store/src/lib.rs)),
-keeps reactive subscriptions up to date, and runs scheduled jobs. Its only ingress is core's `chunk.sync.v1` service in
-the [environment process](../chunk-environment/README.md), which authenticates callers and supplies their identity;
-internal functions can't be called from there.
+commands, compiled to WebAssembly, on [chunk-wasm](../chunk-wasm/README.md) over the environment's SQLite store
+([`chunk-store`](../chunk-store/src/lib.rs)), keeps reactive subscriptions up to date, and runs scheduled jobs. Its only
+ingress is core's `chunk.sync.v1` service in the [environment process](../chunk-environment/README.md), which
+authenticates callers and supplies their identity; internal functions can't be called from there.
 
 ## Embedding
 
 `server::run(Config { bundle, environment, state, replication }, ready, stop)` opens `<state>/environment.sqlite`
-(replicated to object storage when `replication` is set), deploys the optional bundle, and hands back the `Backend`.
-Once stopped, it flushes the replicated log and fails if that final flush does. To embed it directly,
-`Backend::new(environment, Box<dyn Storage>)` takes a store with exclusive writer authority and starts one engine
-thread, one commit thread, a job timer and one read engine per CPU (up to four). Construction waits for initialization,
-and dropping the last handle drains accepted commits and joins the threads, so do both from a blocking task in async
-code.
+(replicated to object storage when `replication` is set), deploys the optional bundle (a release's `backend.json`, with
+`backend.wasm` beside it), and hands back the `Backend`. Once stopped, it flushes the replicated log and fails if that
+final flush does. To embed it directly, `Backend::new(environment, Box<dyn Storage>)` takes a store with exclusive
+writer authority and starts one engine thread, one commit thread, a job timer and one read engine per CPU (up to four).
+Construction waits for initialization, and dropping the last handle drains accepted commits and joins the threads, so do
+both from a blocking task in async code.
 
 From transport tasks, use the async `query`, `mutate`, `subscribe` (one query) and `subscribe_group` (up to 16 queries
 that update together). Actions, jobs and commands have their own methods below. Dropping a request cancels queued work
@@ -84,22 +83,22 @@ limit.
 
 ## Actions
 
-Actions (`action` / `internalAction`) run outside transactions, each on a fresh isolate in a bounded worker. Their
+Actions (`action` / `internalAction`) run outside transactions, each on a fresh instance in a bounded worker. Their
 context has `caller`, `invocationId`, `env`, `fetch`, `runQuery`, `runMutation` and `sleep`; it has no `db`. Each nested
 query or mutation runs through the engine against a fresh snapshot, as the original caller and deployment, and a
 mutation gets the operation ID `action/<invocationId>/<effect sequence>`.
 
 Call `allocate_action_id` and then `start_action(id, call)`, keeping the ID when acceptance is uncertain: one ID starts
 at most one invocation, and repeating the same request attaches to it. An action gets 30 seconds, 32 MiB of heap, 256
-effects with at most eight pending, and 1 MiB inputs. Cancellation, failure or a lost backend can follow a committed
+effects, one pending at a time, and 1 MiB inputs. Cancellation, failure or a lost backend can follow a committed
 mutation; earlier effects are never rolled back, and actions are never retried automatically.
 
 **Variables and secrets.** `ctx.env` holds the deployment's `chunk.toml` variables: its `[vars]`, with the
 `[env.<name>.vars]` that `ActionEffects::with_vars` selects applied over them. Queries, mutations and hooks see those
 alone. Actions and commands also see the environment's secrets, which `Backend::set_secrets` replaces at runtime: each
 invocation keeps the secrets it started with, and later ones read the new set. A secret's value enters the action's
-isolate only when the action reads that name. Secrets live in memory only, and `server::Config` installs them before the
-backend starts, so a restored job reads them too. Action errors, and the logs of actions and of every query and
+instance only when the action reads that name. Secrets live in memory only, and `server::Config` installs them before
+the backend starts, so a restored job reads them too. Action errors, and the logs of actions and of every query and
 mutation, are redacted when they contain a value of a secret any invocation still holds, raw or JSON-escaped once or
 twice.
 
@@ -133,17 +132,18 @@ with management's `SetWakeAlarm`.
 Core runs a player's commands and the project's hooks through the Rust API; the backend serves no transport of its own.
 `command_catalog` lists the commands an app's scope declares and those the player may run, `command_suggestions` runs a
 command's suggestion query, and `start_command` starts a command under an ID from `allocate_action_id`, rechecking
-permission and parsing input against the declared command. Commands run like actions, with at most eight pending
-platform effects (messages, player moves, session method calls), which the returned `CommandEffects` hands to core to
-perform. A retry under the same ID joins the running command and never replays it.
+permission and parsing input against the declared command. Commands run like actions, one platform effect (a message,
+player move or session method call) at a time, which the returned `CommandEffects` hands to core to perform. A retry
+under the same ID joins the running command and never replays it.
 
 ## WebAssembly guests
 
-A deployment whose `runtime_profile` is `wasm_v1` carries a [chunk-wasm](../chunk-wasm/README.md) module, base64-encoded
-in `source`, and runs on chunk-wasm instead of V8. The module compiles once, when the deployment installs, and each call
-gets a fresh instance with the V8 call's deadline, a memory limit of the V8 heap plus scriptc's 16 MiB shadow stack, and
-the same size, read, write, effect and log limits. The guest's top-level code runs at the start of every call, under its
-capabilities. Both engines share these capabilities' logic in `chunk_js::transaction`.
+A deployment's `module` is a [chunk-wasm](../chunk-wasm/README.md) module, which [chunk-build](../chunk-build/README.md)
+compiles from the project's TypeScript with scriptc. Its JSON form leaves the module out; releases keep it in
+`backend.wasm` and the store in its own column. The module compiles once, when the deployment installs, and each call
+gets a fresh instance with the call's deadline, a memory limit of 32 MiB of heap plus scriptc's 16 MiB shadow stack, and
+the size, read, write, effect and log limits in `engine::transaction`. The guest's top-level code runs at the start of
+every call, under its capabilities.
 
 The guest invokes the export a function's contract names, with its JSON arguments, and reaches the backend through
 `chunk.call(op, request)`. Each request and reply is one JSON value. A refused op replies with the error body
@@ -160,7 +160,6 @@ The guest invokes the export a function's contract names, with its JSON argument
 | `secret`     | all                | `{name}`                                                                                                            | the secret's value or `null`           |
 | `invocation` | all                | `null`                                                                                                              | the action's `invocationId` or `null`  |
 | `log`        | all                | `{level,message}`, `level` one of `debug`, `info`, `log`, `warn`, `error`                                           | `null`                                 |
-| `digest`     | all                | `{algorithm,data}`, `data` in base64                                                                                | the digest in base64                   |
 | `query`      | actions            | `{function,arguments}`                                                                                              | the query's result                     |
 | `mutation`   | actions            | `{function,arguments}`                                                                                              | the mutation's result                  |
 | `fetch`      | actions            | `{url,method,headers,body}`                                                                                         | the fetch's outcome                    |
@@ -184,6 +183,6 @@ queued app commits. Apps can't read or write them. `System::lock_scope` holds a 
 
 ## Testing
 
-`cargo test -p chunk-backend -p chunk-store -p chunk-js`. The wasm engine's tests compile a guest with scriptc and skip
-when its toolchain isn't cached. The `bench-support` feature exposes phase timings for
-[`chunk-bench`](../chunk-bench/README.md).
+`cargo test -p chunk-backend -p chunk-store`. Tests compile their JavaScript deployments with
+`chunk_build::compile_script`, which installs scriptc on first use and caches each module by its source. The
+`bench-support` feature exposes phase timings for [`chunk-bench`](../chunk-bench/README.md).

@@ -1,12 +1,13 @@
-//! Runs queries, mutations and actions on chunk-wasm, one fresh instance per call, with the limits V8 has.
+//! Runs queries, mutations and actions on chunk-wasm, one fresh instance per call.
 
 use std::{
     sync::{Arc, Mutex, PoisonError},
     time::Instant,
 };
 
-use chunk_js::{
-    ActionHost, ActionInvocation, ActionScope, Cancellation, Error, Execution, Invocation, Json, Limits, ReadHost,
+use super::{
+    ActionHost, ActionInvocation, Cancellation, Execution, ExecutionError as Error, Invocation, Json, Limits, ReadHost,
+    actions::ActionScope,
     transaction::{MESSAGE_BYTES, Profile, Transaction, action_duration, check_action_input, check_input},
 };
 use chunk_wasm::CallError;
@@ -31,11 +32,11 @@ pub(super) fn runtime() -> crate::Result<Runtime> {
         async_stack_size: 4 << 20,
         ..chunk_wasm::Config::default()
     };
-    Runtime::new(&config).map_err(|error| Error::JavaScript(error.to_string()).into())
+    Runtime::new(&config).map_err(|error| Error::Thrown(error.to_string()).into())
 }
 
 pub(super) fn load(runtime: &Runtime, wasm: &[u8]) -> crate::Result<Module> {
-    runtime.load(wasm).map_err(|error| Error::JavaScript(error.to_string()).into())
+    runtime.load(wasm).map_err(|error| Error::Thrown(error.to_string()).into())
 }
 
 /// Runs a query or mutation on `executor`.
@@ -130,22 +131,22 @@ fn result(output: Vec<u8>, json_bytes: usize) -> Result<String, Error> {
     if output.len() > json_bytes {
         return Err(Error::Invalid("result exceeds size limit"));
     }
-    let output = String::from_utf8(output).map_err(|error| Error::JavaScript(error.to_string()))?;
+    let output = String::from_utf8(output).map_err(|error| Error::Thrown(error.to_string()))?;
     // Durable outcomes use serde_json too; reject unsupported depth and Unicode before writes can commit.
-    serde_json::from_str::<serde_json::Value>(&output).map_err(|error| Error::JavaScript(error.to_string()))?;
+    serde_json::from_str::<serde_json::Value>(&output).map_err(|error| Error::Thrown(error.to_string()))?;
     Ok(output)
 }
 
-/// Reports a failed call the way V8 reports the same failure.
+/// The error a failed call reports.
 fn failure(error: CallError) -> Error {
     match error {
         CallError::Deadline => Error::Deadline,
         CallError::OutOfMemory => Error::Heap,
         CallError::MessageTooLarge => Error::Invalid("message exceeds size limit"),
         CallError::Instantiate(message) => Error::Io(std::io::Error::other(message)),
-        CallError::Failed(body) => Error::JavaScript(truncated(String::from_utf8_lossy(&body).into_owned())),
+        CallError::Failed(body) => Error::Thrown(truncated(String::from_utf8_lossy(&body).into_owned())),
         error @ (CallError::Trap(_) | CallError::Abi(_) | CallError::Host(_)) => {
-            Error::JavaScript(truncated(error.to_string()))
+            Error::Thrown(truncated(error.to_string()))
         }
     }
 }

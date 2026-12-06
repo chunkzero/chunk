@@ -4,8 +4,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::engine::{Cancellation, DeploymentId};
 use chunk_contract::{Deployment, MigrationTable};
-use chunk_js::{Cancellation, DeploymentId};
 use serde_json::{Map, Value};
 
 use super::Actor;

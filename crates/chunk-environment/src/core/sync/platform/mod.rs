@@ -13,7 +13,7 @@ use super::{
     auth::{Class, Principal},
     errors, position,
 };
-use chunk_js::DeploymentId;
+use chunk_backend::DeploymentId;
 use chunk_proto::sync::v1::{
     ActiveArguments, CallRequest, Error, ManifestResult, Position, PrepareResult, error::Code,
 };

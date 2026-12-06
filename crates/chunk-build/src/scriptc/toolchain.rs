@@ -124,7 +124,7 @@ impl Toolchain {
         Ok(Self { root, target: platform.name })
     }
 
-    pub(super) fn path(&self, relative: &str) -> PathBuf {
+    pub(crate) fn path(&self, relative: &str) -> PathBuf {
         self.root.join(relative)
     }
 }

@@ -36,10 +36,10 @@ impl Fixture {
             jar.write_all(bytes).unwrap();
         }
         fs::write(root.join("fixture/lobby.jar"), jar.finish().unwrap().into_inner()).unwrap();
-        fs::write(root.join("fixture/source.mjs"), "export const value = 1;").unwrap();
+        fs::write(root.join("fixture/backend.wasm"), b"\0asm\x01\0\0\0").unwrap();
         fs::write(
             root.join("fixture/contract.json"),
-            br#"{"contract_version":3,"runtime_profile":"transactional_v1","tables":{},"functions":{}}"#,
+            br#"{"contract_version":3,"runtime_profile":"wasm_v1","tables":{},"functions":{}}"#,
         )
         .unwrap();
         fs::write(
@@ -52,7 +52,7 @@ impl Fixture {
         )
         .unwrap();
         let fixture = Self { _directory: directory, root };
-        fixture.wrapper("printf '%s\\n' \"$PWD\" \"$@\" > wrapper-arguments.txt\nmkdir -p .chunk/build/backend .chunk/build/jvm\ncp fixture/source.mjs fixture/contract.json .chunk/build/backend/\ncp fixture/artifacts.json .chunk/build/jvm/artifacts.json\n");
+        fixture.wrapper("printf '%s\\n' \"$PWD\" \"$@\" > wrapper-arguments.txt\nmkdir -p .chunk/build/backend .chunk/build/jvm\ncp fixture/backend.wasm fixture/contract.json .chunk/build/backend/\ncp fixture/artifacts.json .chunk/build/jvm/artifacts.json\n");
         fixture
     }
 

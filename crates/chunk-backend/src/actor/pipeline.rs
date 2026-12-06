@@ -1,4 +1,4 @@
-use chunk_js::{Cancellation, Mode};
+use crate::engine::{Cancellation, Mode};
 use chunk_store::{DocumentKey, Operation, Revision, Snapshot, Write};
 use sha2::{Digest, Sha256};
 

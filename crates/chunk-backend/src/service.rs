@@ -8,11 +8,11 @@ use std::{
     thread::JoinHandle,
 };
 
+#[cfg(test)]
+use crate::engine::Limits;
+use crate::engine::{Cancellation, DeploymentId, Json};
 use bytes::Bytes;
 use chunk_contract::{Deployment, DomainManifest, FunctionKind, validate_wire_value};
-#[cfg(test)]
-use chunk_js::Limits;
-use chunk_js::{Cancellation, DeploymentId, Json};
 use chunk_store::{Revision, Snapshot, Storage};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc as queue, oneshot, watch};
 
@@ -203,7 +203,7 @@ pub(crate) enum Command {
     #[cfg(test)]
     Register {
         id: DeploymentId,
-        source: String,
+        module: Vec<u8>,
         limits: Limits,
         reply: Request<()>,
     },
@@ -281,7 +281,7 @@ pub(crate) enum Event {
     ActionTransaction {
         id: ActionId,
         sequence: u32,
-        mode: chunk_js::Mode,
+        mode: crate::engine::Mode,
         function: String,
         arguments: Json,
         reply: Request<Update>,
@@ -467,7 +467,6 @@ impl Backend {
         if environment.is_empty() || environment.len() > 128 {
             return Err(Error::Invalid("environment identity"));
         }
-        chunk_js::Engine::init_platform();
         let moves = effects.moves.clone();
         let secrets = effects.secrets.clone();
         let (events, incoming) = queue::channel(EVENTS);
@@ -665,14 +664,12 @@ impl Backend {
         result.map_err(|_| Error::Closed)?
     }
 
+    /// Loads `module` as deployment `id`, without a contract.
     /// # Errors
-    /// Rejects duplicates, invalid bundles, execution budgets and excess resident versions.
+    /// Rejects duplicates, invalid modules and excess resident versions.
     #[cfg(test)]
-    pub async fn register(&self, id: DeploymentId, source: String, limits: Limits) -> Result<()> {
-        if source.len() > 4 * 1024 * 1024 {
-            return Err(Error::Invalid("source limit"));
-        }
-        self.submit(|reply| Command::Register { id, source, limits, reply }).await
+    pub async fn register(&self, id: DeploymentId, module: Vec<u8>, limits: Limits) -> Result<()> {
+        self.submit(|reply| Command::Register { id, module, limits, reply }).await
     }
 
     /// # Errors

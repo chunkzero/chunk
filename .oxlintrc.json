@@ -18,12 +18,6 @@
       "rules": {
         "typescript/triple-slash-reference": ["error", { "path": "always" }]
       }
-    },
-    {
-      "files": ["crates/chunk-js/src/bootstrap.js"],
-      "rules": {
-        "no-extend-native": "off"
-      }
     }
   ]
 }

@@ -23,15 +23,15 @@ test("named hooks have immutable metadata distinct from function and helper expo
   assert.throws(() => createHook("unknown", () => null));
 });
 
-test("the compiler adapter preserves trusted capabilities and validates decision results", async () => {
+test("the compiler adapter preserves trusted capabilities and validates decision results", () => {
   const calls = [];
   const raw = {
     caller: { kind: "gateway", player: "trusted" },
-    runQuery: async (path, args) => {
+    runQuery: (path, args) => {
       calls.push([path, args]);
       return true;
     },
-    runMutation: async () => null,
+    runMutation: () => null,
   };
   const payload = {
     eventId: "event",
@@ -40,21 +40,21 @@ test("the compiler adapter preserves trusted capabilities and validates decision
     destination: null,
     caller: "spoofed",
   };
-  const hook = createHook("player.login", async (ctx) => {
+  const hook = createHook("player.login", (ctx) => {
     assert.deepEqual(ctx.caller, { kind: "gateway", player: "trusted" });
     assert.equal(Object.isFrozen(ctx.player), true);
     assert.equal("routing" in ctx, false);
-    const allow = await ctx.runQuery({ path: "shared/allowed" }, {});
+    const allow = ctx.runQuery({ path: "shared/allowed" }, {});
     return { allow };
   });
-  assert.deepEqual(await invokeHook(hook, raw, payload), { allow: true });
+  assert.deepEqual(invokeHook(hook, raw, payload), { allow: true });
   assert.deepEqual(calls, [["shared/allowed", {}]]);
   const ping = createHook("server.ping", (ctx) => {
     assert.equal(ctx.runMutation, undefined);
     return { motd: "Hello", online: 0, max: 16 };
   });
-  assert.equal((await invokeHook(ping, raw, { eventId: "ping", domain: "" })).motd, "Hello");
-  await assert.rejects(
+  assert.equal(invokeHook(ping, raw, { eventId: "ping", domain: "" }).motd, "Hello");
+  assert.throws(() =>
     invokeHook(
       createHook("player.login", () => null),
       raw,
@@ -62,7 +62,7 @@ test("the compiler adapter preserves trusted capabilities and validates decision
     ),
   );
   assert.equal(
-    await invokeHook(
+    invokeHook(
       createHook("domain.enter", () => undefined),
       raw,
       payload,

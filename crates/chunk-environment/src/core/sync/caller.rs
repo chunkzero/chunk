@@ -24,7 +24,7 @@ impl Grant {
     }
 
     /// The caller app code receives, if the credential still grants it under control's current state.
-    pub fn check(&self) -> Result<chunk_js::Json, Error> {
+    pub fn check(&self) -> Result<chunk_backend::Json, Error> {
         if !self.credentials.holds(&self.principal) {
             return Err(errors::error(Code::Stopped, "the credential was revoked or its process stopped"));
         }
@@ -59,7 +59,7 @@ pub(super) fn derive(
     class: &Class,
     deployment: &str,
     caller: Option<&Caller>,
-) -> Result<chunk_js::Json, Error> {
+) -> Result<chunk_backend::Json, Error> {
     let (session, player) = caller.map_or(("", ""), |caller| (caller.session.as_str(), caller.player.as_str()));
     let value = match class {
         Class::Gateway { id } => {

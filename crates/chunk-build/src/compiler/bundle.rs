@@ -5,11 +5,8 @@ use rolldown::plugin::{
     HookBuildEndArgs, HookLoadArgs, HookLoadOutput, HookLoadReturn, HookResolveIdArgs, HookResolveIdOutput,
     HookResolveIdReturn, HookUsage, Plugin, PluginContext, SharedLoadPluginContext,
 };
-use rolldown::{
-    Bundler, BundlerOptions, CodeSplittingMode, OutputFormat, Platform, RawMinifyOptions, RawMinifyOptionsDetailed,
-    SourceMapType,
-};
-use rolldown_common::Output;
+use rolldown::{Bundler, BundlerOptions, CodeSplittingMode, OutputFormat, Platform, SourceMapType};
+use rolldown_common::{InjectImport, Output, ResolvedExternal};
 use std::{
     borrow::Cow,
     collections::BTreeMap,
@@ -18,6 +15,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 const ENTRY: &str = "\0chunk-entry";
+/// The SDK's typed ABI module, which scriptc compiles beside the bundle rather than Rolldown inlining it.
+pub(super) const BRIDGE: &str = "./bridge.ts";
 
 /// A migration source as verified against its hash; the bundle uses `code` instead of rereading `path`.
 pub(super) struct MigrationSource {
@@ -32,6 +31,7 @@ struct Boundary {
     /// Migration code by path. Migrations may import only `#chunk`, which resolves to `chunk`.
     migrations: BTreeMap<String, String>,
     chunk: String,
+    sdk: PathBuf,
     exports: Arc<Mutex<BTreeMap<String, Vec<String>>>>,
 }
 impl Plugin for Boundary {
@@ -67,6 +67,14 @@ impl Plugin for Boundary {
             let source = args.specifier;
             if source == ENTRY {
                 return Ok(Some(HookResolveIdOutput::from_id(ENTRY)));
+            }
+            if source == BRIDGE && args.importer.is_some_and(|importer| Path::new(importer).starts_with(&self.sdk)) {
+                return Ok(Some(HookResolveIdOutput {
+                    id: BRIDGE.into(),
+                    external: Some(ResolvedExternal::Bool(true)),
+                    normalize_external_id: Some(false),
+                    ..HookResolveIdOutput::default()
+                }));
             }
             if let Some(importer) = args.importer
                 && self.migrations.contains_key(importer)
@@ -123,14 +131,34 @@ pub(super) async fn build(
     inventory: &Inventory,
 ) -> io::Result<()> {
     let entries: Vec<_> = files.iter().filter(|source| !source.path.to_string_lossy().ends_with(".d.ts")).collect();
-    let discovered_exports = Arc::new(Mutex::new(BTreeMap::new()));
+    let inputs = entries.iter().map(|source| source.path.to_string_lossy().into_owned()).collect();
+    let modules = exports(root, inputs, sdk).await?;
+    let mut source = entry_source(root, sdk, &entries, &modules, inventory)?;
+    migration_source(sdk, migrations, &mut source)?;
+    let migration_code =
+        migrations.iter().map(|migration| (migration.path.to_string_lossy().into_owned(), migration.code.clone()));
+    let chunk = root.join(".chunk/generated/index.ts").to_string_lossy().into_owned();
+    let boundary = Boundary {
+        entry: Some(source),
+        migrations: migration_code.collect(),
+        chunk,
+        sdk: sdk.to_owned(),
+        exports: Arc::default(),
+    };
+    bundle(root, output, boundary).await
+}
+
+/// The exports of each of `inputs`, by module ID.
+async fn exports(root: &Path, inputs: Vec<String>, sdk: &Path) -> io::Result<BTreeMap<String, Vec<String>>> {
+    let exports = Arc::new(Mutex::new(BTreeMap::new()));
     let mut discovery = Bundler::with_plugins(
-        options(root, entries.iter().map(|source| source.path.to_string_lossy().into_owned()).collect()),
+        options(root, inputs),
         vec![Arc::new(Boundary {
             entry: None,
             migrations: BTreeMap::new(),
             chunk: String::new(),
-            exports: discovered_exports.clone(),
+            sdk: sdk.to_owned(),
+            exports: exports.clone(),
         })],
     )
     .map_err(error)?;
@@ -140,25 +168,40 @@ pub(super) async fn build(
     if let Some(warning) = discovered.warnings.first() {
         return Err(error(warning));
     }
-    let modules = std::mem::take(&mut *discovered_exports.lock().map_err(error)?);
-    let mut source = entry_source(root, sdk, &entries, &modules, inventory)?;
-    migration_source(sdk, migrations, &mut source)?;
+    Ok(std::mem::take(&mut *exports.lock().map_err(error)?))
+}
+
+/// Bundles `root/script.js`, whose exports take the raw context as the SDK's functions do, for [`super::script`].
+pub(super) async fn script(root: &Path, output: &Path, sdk: &Path) -> io::Result<()> {
+    let script = root.join("script.js").to_string_lossy().into_owned();
+    let names = exports(root, vec![script.clone()], sdk).await?.into_values().flatten().collect::<Vec<_>>().join(", ");
+    let source = format!(
+        "import {{ {names} }} from {};\nimport {{ serve, describe as declare }} from {};\nconst functions = {{ {names} }};\nexport const invoke = () => serve(functions);\nexport const describe = () => declare(() => null);\n",
+        quote(&script),
+        quote(sdk.join("runtime.ts").to_string_lossy())
+    );
+    let boundary = Boundary {
+        entry: Some(source),
+        migrations: BTreeMap::new(),
+        chunk: String::new(),
+        sdk: sdk.to_owned(),
+        exports: Arc::default(),
+    };
+    bundle(root, output, boundary).await
+}
+
+/// Bundles `entry` into `output/bundle.js`, with its source map, leaving only the bridge import.
+async fn bundle(root: &Path, output: &Path, boundary: Boundary) -> io::Result<()> {
     let mut config = options(root, vec![ENTRY.into()]);
     config.dir = Some(output.to_string_lossy().into_owned());
-    config.entry_filenames = Some("source.mjs".to_string().into());
+    config.entry_filenames = Some("bundle.js".to_string().into());
     config.code_splitting = Some(CodeSplittingMode::Bool(false));
     config.sourcemap = Some(SourceMapType::File);
-    config.minify = Some(RawMinifyOptions::Object(RawMinifyOptionsDetailed {
-        mangle: None,
-        mangle_properties: None,
-        compress: None,
-        remove_whitespace: true,
-    }));
-    let migration_code =
-        migrations.iter().map(|migration| (migration.path.to_string_lossy().into_owned(), migration.code.clone()));
-    let chunk = root.join(".chunk/generated/index.ts").to_string_lossy().into_owned();
-    let boundary =
-        Boundary { entry: Some(source), migrations: migration_code.collect(), chunk, exports: Arc::default() };
+    config.inject = Some(vec![InjectImport::named(
+        "console".into(),
+        None,
+        boundary.sdk.join("console.ts").to_string_lossy().into_owned(),
+    )]);
     let mut bundler = Bundler::with_plugins(config, vec![Arc::new(boundary)]).map_err(error)?;
     let result = bundler.generate().await;
     bundler.close().await.map_err(error)?;
@@ -172,10 +215,13 @@ pub(super) async fn build(
 fn write_output(assets: &[Output], root: &Path, output: &Path) -> io::Result<()> {
     let chunks: Vec<_> =
         assets.iter().filter_map(|asset| if let Output::Chunk(chunk) = asset { Some(chunk) } else { None }).collect();
-    if chunks.len() != 1 || !chunks[0].imports.is_empty() || !chunks[0].dynamic_imports.is_empty() {
+    if chunks.len() != 1 {
         return Err(error("Backend must be one self-contained module"));
     }
     let chunk = chunks[0];
+    if chunk.imports.iter().any(|import| import.as_str() != BRIDGE) || !chunk.dynamic_imports.is_empty() {
+        return Err(error("Backend must be one self-contained module"));
+    }
     let mut map: serde_json::Value =
         serde_json::from_str(&chunk.map.as_ref().ok_or_else(|| error("missing source map"))?.to_json_string())
             .map_err(error)?;
@@ -192,8 +238,8 @@ fn write_output(assets: &[Output], root: &Path, output: &Path) -> io::Result<()>
             }
         }
     }
-    fs::write(output.join("source.mjs"), &chunk.code)?;
-    fs::write(output.join("source.mjs.map"), serde_json::to_vec(&map).map_err(error)?)?;
+    fs::write(output.join("bundle.js"), &chunk.code)?;
+    fs::write(output.join("bundle.js.map"), serde_json::to_vec(&map).map_err(error)?)?;
     Ok(())
 }
 
@@ -214,10 +260,11 @@ fn entry_source(
 ) -> io::Result<String> {
     use std::fmt::Write;
     let mut source = format!(
-        "import schema from {};\nimport {{ isHook, invokeHook }} from {};\nimport {{ isCommand, invokeCommand }} from {};\n",
+        "import schema from {};\nimport {{ isHook, invokeHook }} from {};\nimport {{ isCommand, invokeCommand }} from {};\nimport {{ serve, describe as declare }} from {};\nconst functions = {{}};\n",
         quote(root.join("server/schema/index.ts").to_string_lossy()),
         quote(sdk.join("hooks.ts").to_string_lossy()),
         quote(sdk.join("commands.ts").to_string_lossy()),
+        quote(sdk.join("runtime.ts").to_string_lossy()),
     );
     let mut descriptors = super::descriptors::Descriptors::new(sdk, &mut source)?;
     writeln!(
@@ -264,7 +311,7 @@ fn entry_source(
                 descriptors.add_default(entry, &value, &mut source)?;
                 continue;
             }
-            writeln!(source, "export const {binding} = (ctx,args) => isHook({value}) ? invokeHook({value},ctx,args) : isCommand({value}) ? invokeCommand({value},ctx,args) : {value}.handler(ctx,args);").map_err(error)?;
+            writeln!(source, "functions.{binding} = (ctx,args) => isHook({value}) ? invokeHook({value},ctx,args) : isCommand({value}) ? invokeCommand({value},ctx,args) : {value}.handler(ctx,args);").map_err(error)?;
             bindings += 1;
             descriptors.add_export(entry, &exported, &value, &binding, &mut source)?;
         }
@@ -274,12 +321,12 @@ fn entry_source(
     let domain_metadata = domains.metadata()?;
     let super::descriptors::Metadata { functions, methods, destinations, configurations } = descriptors.metadata();
     writeln!(source, "const destinationEntries = [{destinations}];").map_err(error)?;
-    write!(source, "export function __chunk_contract() {{ const methods = [{methods}]; const configurations = [{configurations}]; return {{contract_version:{},runtime_profile:'transactional_v1',tables:schema.contract,functions:Object.fromEntries([{functions}]){domain_metadata},...(destinationEntries.length ? {{destinations:{{version:1,entries:Object.fromEntries(destinationEntries)}}}} : {{}}),...(methods.length ? {{session_methods:{{version:1,methods}}}} : {{}}),...(configurations.length ? {{session_configurations:{{version:1,configurations}}}} : {{}})}}; }}", chunk_contract::CONTRACT_VERSION).map_err(error)?;
+    write!(source, "function contract() {{ const methods = [{methods}]; const configurations = [{configurations}]; return {{contract_version:{},runtime_profile:'wasm_v1',tables:schema.contract,functions:Object.fromEntries([{functions}]){domain_metadata},...(destinationEntries.length ? {{destinations:{{version:1,entries:Object.fromEntries(destinationEntries)}}}} : {{}}),...(methods.length ? {{session_methods:{{version:1,methods}}}} : {{}}),...(configurations.length ? {{session_configurations:{{version:1,configurations}}}} : {{}})}}; }}", chunk_contract::CONTRACT_VERSION).map_err(error)?;
     Ok(source)
 }
 
-/// Registers each migration by ID behind `__chunk_migrate`, and reports which tables have `back` through
-/// `__chunk_migrations`.
+/// Registers each migration by ID behind `__chunk_migrate`, and exports the module's `invoke` and `describe`, which
+/// reports the contract and which migration tables have `back`.
 fn migration_source(sdk: &Path, migrations: &[MigrationSource], source: &mut String) -> io::Result<()> {
     use std::fmt::Write;
     writeln!(
@@ -300,6 +347,6 @@ fn migration_source(sdk: &Path, migrations: &[MigrationSource], source: &mut Str
         )
         .map_err(error)?;
     }
-    source.push_str("export const __chunk_migrate = (_, args) => migrate(migrations, args);\nexport const __chunk_migrations = () => migrationBacks(migrations);\n");
+    source.push_str("functions.__chunk_migrate = (_, args) => migrate(migrations, args);\nexport const invoke = () => serve(functions);\nexport const describe = () => declare(() => ({ contract: contract(), backs: migrationBacks(migrations) }));\n");
     Ok(())
 }

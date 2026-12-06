@@ -52,10 +52,10 @@ pub(crate) fn committed(result: &crate::Result<crate::Reply>) -> Revision {
 pub(crate) fn target() -> Deployment {
     Deployment {
         contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: RuntimeProfile::TransactionalV1,
+        runtime_profile: RuntimeProfile::WasmV1,
         contracts: Contracts::default(),
         id: "v1".into(),
-        source: "export function work() { return null; }".into(),
+        module: b"\0asm".to_vec(),
         tables: crate::tests::schema(),
         functions: [(
             "work".into(),

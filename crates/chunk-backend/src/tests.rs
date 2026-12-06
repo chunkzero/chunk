@@ -6,7 +6,7 @@ use std::{
     task::Poll,
 };
 
-use chunk_js::{DeploymentId, Limits};
+use crate::engine::{DeploymentId, Limits};
 use chunk_store::{
     Commit, DatabaseSchema, DocumentKey, Operation, Outcome, Reply, Request, Revision, Snapshot, SqliteStore, Storage,
 };
@@ -40,6 +40,20 @@ export function shiftIndex(ctx) {
   return indexed(ctx);
 }
 ";
+
+/// `source`, JavaScript whose exports take the raw context of their kind and their arguments, as a module. Each
+/// source compiles once per test process, and once per toolchain cache.
+pub(crate) fn module(source: &str) -> Vec<u8> {
+    static MODULES: std::sync::Mutex<std::collections::BTreeMap<String, std::sync::Arc<std::sync::OnceLock<Vec<u8>>>>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    let module = MODULES.lock().unwrap().entry(source.to_owned()).or_default().clone();
+    // Compiling blocks on a runtime of its own, so it runs off the test's.
+    module
+        .get_or_init(|| {
+            std::thread::scope(|scope| scope.spawn(|| chunk_build::compile_script(source).unwrap()).join().unwrap())
+        })
+        .clone()
+}
 
 fn id() -> DeploymentId {
     DeploymentId::new("build").unwrap()
@@ -354,7 +368,7 @@ impl Harness {
             ..ControlledStore::new(store, notices)
         };
         let backend = Backend::new("local".into(), Box::new(store)).unwrap();
-        backend.register(id(), SOURCE.into(), Limits::default()).await.unwrap();
+        backend.register(id(), crate::tests::module(SOURCE), Limits::default()).await.unwrap();
         Self { controls: Controls { prepares, commits, notices: receiver }, backend, directory, base }
     }
 }
@@ -375,7 +389,10 @@ async fn durability_gates_pipeline_queries_and_subscriptions_in_commit_order() {
     assert_eq!(value(&independent), json!(0));
     let mut query = Box::pin(backend.query(call("get", json!({"id": "p"}))));
     pending(query.as_mut()).await;
-    backend.register(DeploymentId::new("other").unwrap(), SOURCE.into(), Limits::default()).await.unwrap();
+    backend
+        .register(DeploymentId::new("other").unwrap(), crate::tests::module(SOURCE), Limits::default())
+        .await
+        .unwrap();
     pending(first.as_mut()).await;
     pending(second.as_mut()).await;
     pending(query.as_mut()).await;
@@ -436,7 +453,7 @@ async fn query_replies_waiting_for_a_stalled_commit_hold_request_memory() {
     let source = format!(
         "{SOURCE} export function large(ctx) {{ return ctx.db.get('profiles','p') ? 'x'.repeat(1000000) : ''; }}"
     );
-    harness.backend.register(large.clone(), source, Limits::default()).await.unwrap();
+    harness.backend.register(large.clone(), crate::tests::module(&source), Limits::default()).await.unwrap();
     let mut stalled = Box::pin(harness.backend.mutate("stalled".into(), call("bump", json!({"id": "p"}))));
     pending(stalled.as_mut()).await;
     assert_eq!(harness.controls.notices.recv().await.unwrap(), Notice::Commit(0));
@@ -473,7 +490,11 @@ async fn ambiguous_commit_stops_the_suffix_and_restart_recovers_once() {
     assert_eq!(harness.controls.notices.recv().await.unwrap(), Notice::Commit(0));
     let mut second = Box::pin(harness.backend.mutate("second".into(), call("bump", json!({"id": "p"}))));
     pending(second.as_mut()).await;
-    harness.backend.register(DeploymentId::new("barrier").unwrap(), SOURCE.into(), Limits::default()).await.unwrap();
+    harness
+        .backend
+        .register(DeploymentId::new("barrier").unwrap(), crate::tests::module(SOURCE), Limits::default())
+        .await
+        .unwrap();
     harness.controls.commits[0].send(()).unwrap();
     assert!(matches!(first.await, Err(Error::CommitFailed)));
     assert!(matches!(second.await, Err(Error::CommitFailed)));
@@ -485,7 +506,7 @@ async fn ambiguous_commit_stops_the_suffix_and_restart_recovers_once() {
     let snapshot = store.snapshot().unwrap();
     assert_eq!(snapshot.get(&DocumentKey::new("profiles", "p").unwrap()).unwrap().unwrap().value, json!({"coins": 1}));
     let backend = Backend::new("local".into(), Box::new(store)).unwrap();
-    backend.register(id(), SOURCE.into(), Limits::default()).await.unwrap();
+    backend.register(id(), crate::tests::module(SOURCE), Limits::default()).await.unwrap();
     let recovered = backend.mutate("first".into(), call("bump", json!({"id": "p"}))).await.unwrap();
     assert_eq!(value(&recovered), json!(1));
     let mut changed = call("bump", json!({"id": "p"}));
@@ -505,7 +526,7 @@ async fn system_post_commit_snapshot_failure_stops_lane_and_app_calls() {
         ..ControlledStore::new(open(&directory), notices)
     };
     let backend = Backend::new("local".into(), Box::new(store)).unwrap();
-    backend.register(id(), SOURCE.into(), Limits::default()).await.unwrap();
+    backend.register(id(), crate::tests::module(SOURCE), Limits::default()).await.unwrap();
     let system = backend.system();
     let schema = serde_json::from_value(json!({
         "chunk_claims": {"fields": {"player": {"schema": {"type": "string"}}}}
@@ -554,7 +575,7 @@ async fn fatal_system_commit_failure_stops_lane_and_app_calls() {
     let (notices, _) = signals::unbounded_channel();
     let store = ControlledStore { ambiguous: true, ..ControlledStore::new(open(&directory), notices) };
     let backend = Backend::new("local".into(), Box::new(store)).unwrap();
-    backend.register(id(), SOURCE.into(), Limits::default()).await.unwrap();
+    backend.register(id(), crate::tests::module(SOURCE), Limits::default()).await.unwrap();
     let system = backend.system();
     let schema = serde_json::from_value(json!({
         "chunk_claims": {"fields": {"player": {"schema": {"type": "string"}}}}
@@ -576,7 +597,7 @@ async fn fatal_system_commit_failure_stops_lane_and_app_calls() {
 async fn subscriptions_track_empty_ranges_and_update_dependencies_when_results_match() {
     let directory = tempfile::tempdir().unwrap();
     let backend = Backend::new("local".into(), Box::new(open(&directory))).unwrap();
-    backend.register(id(), SOURCE.into(), Limits::default()).await.unwrap();
+    backend.register(id(), crate::tests::module(SOURCE), Limits::default()).await.unwrap();
     for (key, document) in
         [("a", json!({"coins": 1})), ("b", json!({"coins": 1})), ("selector", json!({"selected": "a"}))]
     {
@@ -650,7 +671,7 @@ async fn invalid_results_leave_backend_usable_and_watches_recover_from_data_erro
     let source = format!(
         "{SOURCE} export function strict(ctx) {{ return ctx.db.get('profiles','p').coins; }} export function invalid(ctx,args) {{ ctx.db.put('profiles','p',{{coins:99}}); return args.deep ? Array.from({{length:130}}).reduce(v=>[v],null) : '\\ud800'; }}"
     );
-    backend.register(id(), source, Limits::default()).await.unwrap();
+    backend.register(id(), crate::tests::module(&source), Limits::default()).await.unwrap();
     for deep in [true, false] {
         assert!(backend.mutate(format!("bad-{deep}"), call("invalid", json!({"deep":deep}))).await.is_err());
         assert_eq!(value(&backend.query(call("get", json!({"id":"p"}))).await.unwrap()), json!(0));
@@ -659,12 +680,16 @@ async fn invalid_results_leave_backend_usable_and_watches_recover_from_data_erro
     let mut watch = backend.subscribe(call("strict", json!({}))).await.unwrap();
     assert_eq!(value(&watch.next().await.unwrap()), json!(3));
     backend.mutate("delete".into(), call("remove", json!({"id":"p"}))).await.unwrap();
-    assert!(matches!(watch.next().await, Err(Error::JavaScript(_))));
+    assert!(matches!(watch.next().await, Err(Error::Execution(_))));
     backend.mutate("restore".into(), call("put", json!({"id":"p","value":{"coins":3}}))).await.unwrap();
     assert_eq!(value(&watch.next().await.unwrap()), json!(3));
     let next = DeploymentId::new("next").unwrap();
     backend
-        .register(next.clone(), format!("{SOURCE} export function unused() {{ return 99; }}"), Limits::default())
+        .register(
+            next.clone(),
+            crate::tests::module(&format!("{SOURCE} export function unused() {{ return 99; }}")),
+            Limits::default(),
+        )
         .await
         .unwrap();
     let mut retry = call("put", json!({"id":"p","value":{"coins":3}}));
@@ -676,9 +701,12 @@ async fn invalid_results_leave_backend_usable_and_watches_recover_from_data_erro
 #[tokio::test]
 async fn foreground_queries_run_between_subscription_reevaluations() {
     let directory = tempfile::tempdir().unwrap();
-    // One read engine, so its counter sees every rerun and the query competes with them.
+    // One read engine, so the query competes with every rerun.
     let backend = Backend::with_readers("local".into(), Box::new(open(&directory)), 1).unwrap();
-    backend.register(id(), format!("{SOURCE} let evaluations=0; export function slow(ctx, args) {{ const value=ctx.db.get('profiles','p'); if(value) {{ let n=args.n; for(let i=0;i<12000000;i++) n += Math.sqrt(i); evaluations++; return n; }} return 0; }} export function count() {{ return evaluations; }}"), Limits::default()).await.unwrap();
+    let source = format!(
+        "{SOURCE} export function slow(ctx, args) {{ const value=ctx.db.get('profiles','p'); if(value) {{ let n=args.n; for(let i=0;i<12000000;i++) n += Math.sqrt(i); return n; }} return 0; }}"
+    );
+    backend.register(id(), crate::tests::module(&source), Limits::default()).await.unwrap();
     let mut watches = Vec::new();
     for n in 0..16 {
         let mut watch = backend.subscribe(call("slow", json!({ "n": n }))).await.unwrap();
@@ -687,12 +715,22 @@ async fn foreground_queries_run_between_subscription_reevaluations() {
     }
     backend.mutate("start".into(), call("bump", json!({"id":"p"}))).await.unwrap();
     // Each rerun takes tens of milliseconds; the query queues during the first and runs next.
-    let count = value(&backend.query(call("count", json!({}))).await.unwrap()).as_u64().unwrap();
-    assert!(count <= 2, "foreground query waited for {count} of 16 reruns");
-    for watch in &mut watches {
+    backend.query(call("get", json!({"id":"p"}))).await.unwrap();
+    let mut rerun = 0;
+    let mut pending = Vec::new();
+    for mut watch in watches {
+        match tokio::time::timeout(std::time::Duration::ZERO, watch.next()).await {
+            Ok(update) => {
+                update.unwrap();
+                rerun += 1;
+            }
+            Err(_) => pending.push(watch),
+        }
+    }
+    assert!(rerun <= 2, "foreground query waited for {rerun} of 16 reruns");
+    for watch in &mut pending {
         watch.next().await.unwrap();
     }
-    assert_eq!(value(&backend.query(call("count", json!({}))).await.unwrap()), json!(16));
 }
 
 #[tokio::test]
@@ -707,7 +745,7 @@ async fn indexed_reads_merge_both_overlays_and_invalidate_old_and_new_keys() {
         ..ControlledStore::new(open(&directory), notices)
     };
     let backend = Backend::new("local".into(), Box::new(store)).unwrap();
-    backend.register(id(), SOURCE.into(), Limits::default()).await.unwrap();
+    backend.register(id(), crate::tests::module(SOURCE), Limits::default()).await.unwrap();
     let barrier = || backend.query(call("get", json!({"id":"unrelated"})));
     let mut watch = backend.subscribe(call("indexed", json!({}))).await.unwrap();
     assert_eq!(value(&watch.next().await.unwrap()), json!([]));
@@ -758,13 +796,13 @@ async fn rejected_operation_preserves_time_seed_and_deployment_across_restart() 
     };
     let source = "export function attempt(ctx) { ctx.db.put('profiles','p',{coins:1}); return {time:Date.now(), random:Math.random(), id:crypto.randomUUID()}; }";
     let backend = Backend::new("local".into(), Box::new(store)).unwrap();
-    backend.register(id(), source.into(), Limits::default()).await.unwrap();
+    backend.register(id(), crate::tests::module(source), Limits::default()).await.unwrap();
     assert!(matches!(backend.mutate("stable".into(), call("attempt", Value::Null)).await, Err(Error::Retry)));
     drop(backend);
     let backend = Backend::new("local".into(), Box::new(open(&directory))).unwrap();
-    backend.register(id(), source.into(), Limits::default()).await.unwrap();
+    backend.register(id(), crate::tests::module(source), Limits::default()).await.unwrap();
     let other = DeploymentId::new("different").unwrap();
-    backend.register(other.clone(), source.into(), Limits::default()).await.unwrap();
+    backend.register(other.clone(), crate::tests::module(source), Limits::default()).await.unwrap();
     let mut changed = call("attempt", Value::Null);
     changed.deployment = other;
     assert!(
@@ -849,9 +887,7 @@ async fn activation_installs_schema_and_release_is_durable_after_references_drai
     assert!(backend.query(call("old", "get")).await.is_err());
     assert!(backend.query(call("bad", "get")).await.is_err());
     assert_eq!(&*backend.query(call("new", "get")).await.unwrap().json, "2");
-    let mut changed = deployment("old");
-    changed.source.push_str("\n// changed");
-    assert!(matches!(backend.deploy(changed).await, Err(crate::Error::Contract)));
+    assert!(matches!(backend.deploy(integration::changed("old")).await, Err(crate::Error::Contract)));
     assert_eq!(backend.mutate("first".into(), call("new", "increment")).await.unwrap().revision, first.revision);
     assert!(matches!(backend.mutate("failed-old".into(), call("new", "badResult")).await,
             Err(crate::Error::Storage(error)) if matches!(error.as_ref(), chunk_store::Error::OperationMismatch)));
@@ -884,6 +920,33 @@ async fn activation_failing_before_commit_keeps_the_previous_deployment_serving(
             Err(crate::Error::Storage(error)) if matches!(error.as_ref(), chunk_store::Error::RolledBack(_))));
     assert_eq!(&*backend.query(call("get")).await.unwrap().json, "1");
     assert_eq!(&*backend.mutate("second".into(), call("increment")).await.unwrap().json, "2");
+}
+
+/// What every test in this process has logged through `console`.
+pub(crate) fn console_logs() -> String {
+    static LOGS: std::sync::OnceLock<std::sync::Arc<std::sync::Mutex<Vec<u8>>>> = std::sync::OnceLock::new();
+    let logs = LOGS.get_or_init(|| {
+        let logs = std::sync::Arc::<std::sync::Mutex<Vec<u8>>>::default();
+        let writer = logs.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
+            .with_ansi(false)
+            .with_writer(move || Capture(writer.clone()))
+            .finish();
+        tracing::subscriber::set_global_default(subscriber).unwrap();
+        logs
+    });
+    String::from_utf8_lossy(&logs.lock().unwrap()).into_owned()
+}
+struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+impl std::io::Write for Capture {
+    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buffer);
+        Ok(buffer.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 mod actions;

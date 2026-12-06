@@ -6,6 +6,8 @@ use tonic::transport::Endpoint;
 
 /// What a `say big` outcome holds at least: its error, cut at 64 KiB.
 const BIG: usize = 64 * 1024;
+/// What the message `say pending` leaves pending holds at least: 4,096 three-byte characters.
+const LINE: usize = 12 * 1024;
 
 /// Holds all 24 live actions for a second without writing, so a command started meanwhile waits for admission and
 /// none of their commits is pending when it's admitted.
@@ -30,7 +32,7 @@ async fn busy(backend: &Backend) -> JoinHandle<chunk_backend::Result<chunk_backe
 
 fn cli_call(function: &str, arguments: serde_json::Value) -> Call {
     Call {
-        deployment: chunk_js::DeploymentId::new("test").unwrap(),
+        deployment: chunk_backend::DeploymentId::new("test").unwrap(),
         function: function.into(),
         arguments: arguments.into(),
         caller: serde_json::json!({"kind": "cli"}).into(),
@@ -236,18 +238,18 @@ async fn stalled_subscriptions_stay_charged(window: u32) {
     until(held).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(held(), "outcomes were released while their streams stalled");
-    // Once all its effects are pending, each subscription replaces the one before, whose effects its client has yet to
-    // take. The filler leaves room for eight more copies.
+    // Once its effect is pending, each subscription replaces the one before, whose effect its client has yet to take.
+    // The filler leaves room for eight more copies.
     let pending = start(gateway, "say pending").await;
-    let filler = fill(&send, 8 * BIG);
+    let filler = fill(&send, 8 * LINE);
     let mut all = gateway.follow(&pending).await;
-    while next(&mut all).await.upserts.len() < 6 {}
+    while next(&mut all).await.upserts.is_empty() {}
     streams.push(stalled.follow(&pending).await);
     assert_eq!(failure(&next(&mut all).await), Some(Code::Stopped));
-    while send.available() >= BIG {
+    while send.available() >= LINE {
         let held = send.bytes();
         streams.push(stalled.follow(&pending).await);
-        until(|| send.bytes() >= held + BIG).await;
+        until(|| send.bytes() >= held + LINE).await;
     }
     // Following a finished command needs room for a copy of its outcome by the stream's deadline.
     let mut rejected = gateway.follow(&finished).await;

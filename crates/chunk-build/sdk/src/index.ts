@@ -29,7 +29,7 @@ export {
   defineFunctions,
 } from "./functions.ts";
 export type {
-  AsyncContext,
+  RunContext,
   ActionContext,
   FetchInit,
   FetchResponse,

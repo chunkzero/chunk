@@ -107,9 +107,9 @@ fn failed_activation_rolls_back_metadata_ddl_catalog_and_revision() {
     let deployment = chunk_contract::Deployment {
         contracts: chunk_contract::Contracts::default(),
         contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: chunk_contract::RuntimeProfile::TransactionalV1,
+        runtime_profile: chunk_contract::RuntimeProfile::WasmV1,
         id: "new".into(),
-        source: "export function get() { return null; }".into(),
+        module: b"\0asm".to_vec(),
         tables: expanded.clone(),
         functions: [(
             "get".into(),
@@ -155,7 +155,7 @@ fn deployments_cannot_declare_system_tables() {
     store
         .connection
         .execute(
-            "INSERT INTO _chunk_deployments VALUES (?1, ?2)",
+            "INSERT INTO _chunk_deployments (id, contract) VALUES (?1, ?2)",
             [&deployment.id, &serde_json::to_string(&deployment).unwrap()],
         )
         .unwrap();
@@ -170,9 +170,9 @@ fn retained_formats_upgrade_without_losing_data_outcomes_or_retry_bindings() {
         let deployment = chunk_contract::Deployment {
             contracts: chunk_contract::Contracts::default(),
             contract_version: chunk_contract::CONTRACT_VERSION,
-            runtime_profile: chunk_contract::RuntimeProfile::TransactionalV1,
+            runtime_profile: chunk_contract::RuntimeProfile::WasmV1,
             id: "old".into(),
-            source: "export {};".into(),
+            module: b"\0asm".to_vec(),
             tables: crate::tests::schema(),
             functions: std::collections::BTreeMap::new(),
         };
@@ -186,7 +186,8 @@ fn retained_formats_upgrade_without_losing_data_outcomes_or_retry_bindings() {
                 "DROP INDEX _chunk_index_70726f66696c6573_62795f636f696e73_636f696e73;
                  DROP TABLE _chunk_indexes;
                  DROP TABLE _chunk_work;
-                 DROP TABLE _chunk_applied;",
+                 DROP TABLE _chunk_applied;
+                 ALTER TABLE _chunk_deployments DROP COLUMN module;",
             )
             .unwrap();
         if version < 8 {
@@ -222,6 +223,10 @@ fn retained_formats_upgrade_without_losing_data_outcomes_or_retry_bindings() {
         }
         store.connection.pragma_update(None, "user_version", version).unwrap();
         drop(store);
+        // Formats before 11 kept no module, so the upgraded deployment loads once its module is stored.
+        let upgraded = crate::sqlite::bootstrap::open(&path, "local").unwrap();
+        upgraded.execute("UPDATE _chunk_deployments SET module = ?1", [&deployment.module]).unwrap();
+        drop(upgraded);
 
         let mut store = SqliteStore::open(&path, "local").unwrap();
         assert_eq!(store.epoch(), crate::Epoch(1));
@@ -255,7 +260,7 @@ fn obsolete_deployment_contracts_report_incompatible_state_without_changing_it()
         let (_directory, store) = open();
         let contract = json!({
             "contract_version": 1,
-            "runtime_profile": "transactional_v1",
+            "runtime_profile": "wasm_v1",
             "id": "old",
             "source": "export function get() { return null; }",
             "tables": {},
@@ -265,7 +270,10 @@ fn obsolete_deployment_contracts_report_incompatible_state_without_changing_it()
             }}
         })
         .to_string();
-        store.connection.execute("INSERT INTO _chunk_deployments VALUES ('old', ?1)", [&contract]).unwrap();
+        store
+            .connection
+            .execute("INSERT INTO _chunk_deployments (id, contract) VALUES ('old', ?1)", [&contract])
+            .unwrap();
         assert!(matches!(store.deployments(), Err(Error::Corrupt(message)) if message.contains("fresh local state")));
         let retained: String =
             store.connection.query_row("SELECT contract FROM _chunk_deployments", [], |row| row.get(0)).unwrap();

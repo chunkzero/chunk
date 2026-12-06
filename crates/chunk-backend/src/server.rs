@@ -15,7 +15,8 @@ pub struct Ready {
 }
 
 pub struct Config {
-    /// The deployment served first. Without one, the backend serves only the deployments it retained.
+    /// The deployment served first, a release's `backend.json` with its module in `backend.wasm` beside it. Without
+    /// one, the backend serves only the deployments it retained.
     pub bundle: Option<PathBuf>,
     pub environment: String,
     /// Selects `[env.<name>.vars]`; unset, deployments read their top-level variables only.
@@ -39,7 +40,7 @@ pub async fn run(config: Config, ready: oneshot::Sender<Ready>, stop: Cancellati
     let stop = stop.child_token();
     let (backend, bundle, replicator) = tokio::task::spawn_blocking(move || -> io::Result<_> {
         std::fs::create_dir_all(&config.state)?;
-        let bundle: Option<Deployment> = config.bundle.as_deref().map(chunk_service::read).transpose()?;
+        let bundle = config.bundle.as_deref().map(read_bundle).transpose()?;
         let database = config.state.join("environment.sqlite");
         if !database.exists() {
             chunk_service::private_file(&database)?;
@@ -107,4 +108,11 @@ async fn stopped(stop: &CancellationToken, replicator: Option<&chunk_store::Repl
         () = stop.cancelled() => {}
         () = fenced => stop.cancel(),
     }
+}
+
+/// The deployment in `path`, with its module from `backend.wasm` beside it.
+fn read_bundle(path: &std::path::Path) -> io::Result<Deployment> {
+    let mut deployment: Deployment = chunk_service::read(path)?;
+    deployment.module = std::fs::read(path.with_file_name("backend.wasm"))?;
+    Ok(deployment)
 }
