@@ -51,12 +51,12 @@ host requests are JSON by convention; the runtime moves bytes and parses none of
 
 ### Exports
 
-| Export         | Type          | Meaning                                                    |
-| -------------- | ------------- | ---------------------------------------------------------- |
-| `memory`       | 32-bit memory | The memory every pointer refers to.                        |
-| `_initialize`  | `() -> ()`    | Optional. Runs once per instance before `chunk_invoke`.    |
-| `chunk_init`   | `() -> ()`    | Optional. Runs once per instance after `_initialize`.      |
-| `chunk_invoke` | `() -> f64`   | Runs one function. Returns `0` on success, `1` on failure. |
+| Export         | Type          | Meaning                                                                                                                                    |
+| -------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `memory`       | 32-bit memory | The memory every pointer refers to.                                                                                                        |
+| `_initialize`  | `() -> ()`    | Optional. Runs once per instance before `chunk_invoke`.                                                                                    |
+| `chunk_init`   | `() -> ()`    | Optional. Runs once per instance after `_initialize`, before the call's inputs are queued; it may call the host but must read every reply. |
+| `chunk_invoke` | `() -> f64`   | Runs one function. Returns `0` on success, `1` on failure.                                                                                 |
 
 The guest needs no allocator export. The host never writes into guest memory except into a buffer the guest has just
 offered.

@@ -16,8 +16,9 @@ mod model;
 mod profile;
 mod runtime;
 mod termination;
+pub mod transaction;
 
-pub use actions::{ActionHost, ActionInvocation};
+pub use actions::{ActionHost, ActionInvocation, ActionScope, Effect, HostFuture};
 pub use engine::{DeploymentId, Engine};
 pub use http::{HttpMethod, HttpOutcome, HttpRequest};
 pub use jobs::ScheduleIntent;

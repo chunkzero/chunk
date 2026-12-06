@@ -58,16 +58,16 @@ impl Actor {
         }
         if !resident {
             let env = self.actions.effects.env(deployment);
-            self.js.register_with_env(id.clone(), deployment.source.clone(), Limits::default(), env.clone())?;
+            let code = crate::engine::Code::of(deployment, &mut self.wasm)?;
+            self.engine.register(id.clone(), &code, Limits::default(), env.clone())?;
             let secrets = self.actions.effects.secrets.clone();
-            let source =
-                super::readers::Source { code: deployment.source.clone(), limits: Limits::default(), env, secrets };
+            let source = super::readers::Source { code, limits: Limits::default(), env, secrets };
             self.sources.insert(id.clone(), Arc::new(source));
         }
         if let Err(error) = self.send(Job::Install { deployment: deployment.clone() }) {
             if !resident {
                 self.sources.remove(&id);
-                self.js.release(&id);
+                self.engine.release(&id);
             }
             return Err(error);
         }
@@ -103,7 +103,7 @@ impl Actor {
             }
             Err(error) => {
                 if !resident {
-                    self.js.release(&id);
+                    self.engine.release(&id);
                     self.sources.remove(&id);
                 }
                 if !error.is_rejected_commit() {
@@ -173,7 +173,7 @@ impl Actor {
                 self.retired.remove(&id);
                 self.sources.remove(&id);
                 self.readers.release(&id);
-                reply.finish(Ok(self.js.release(&id)));
+                reply.finish(Ok(self.engine.release(&id)));
             }
             Err(error) => {
                 if !error.is_rejected_commit() {

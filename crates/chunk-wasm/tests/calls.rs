@@ -110,6 +110,29 @@ async fn chunk_init_runs_before_invoke_and_panic_traps_the_call() {
 }
 
 #[tokio::test]
+async fn chunk_init_can_call_the_host_before_the_call_reads_its_inputs() {
+    let guest = r#"(module
+      (import "chunk" "call" (func $call (param i32 i32 i32 i32 i32 i32) (result f64)))
+      (import "chunk" "read" (func $read (param i32 i32) (result f64)))
+      (import "chunk" "output" (func $output (param i32 i32) (result f64)))
+      (memory (export "memory") 1)
+      (data (i32.const 0) "echo")
+      (data (i32.const 8) "hi")
+      (global $len (mut i32) (i32.const 0))
+      (func (export "chunk_init")
+        (global.set $len (i32.trunc_f64_u
+          (call $call (i32.const 0) (i32.const 4) (i32.const 8) (i32.const 2) (i32.const 64) (i32.const 64)))))
+      (func (export "chunk_invoke") (result f64)
+        (drop (call $read (i32.const 256) (i32.const 256)))
+        (drop (call $read (i32.const 512) (i32.const 256)))
+        (drop (call $output (i32.const 64) (global.get $len)))
+        (f64.const 0)))"#;
+    let (_runtime, module) = load(&Config::default(), guest);
+    let reply = module.call(TestHost::default(), "f", b"{}", in_ms(1_000)).await;
+    assert_eq!(reply.unwrap(), b"echo:hi");
+}
+
+#[tokio::test]
 async fn a_trap_fails_only_its_own_call() {
     let (_runtime, module) = load(&Config::default(), PROXY);
     let result = module.call(TestHost::default(), "!", b"{}", in_ms(1_000)).await;

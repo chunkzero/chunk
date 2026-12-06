@@ -5,20 +5,21 @@ use std::{
 };
 
 use chunk_contract::{Deployment, Function};
-use chunk_js::{Cancellation, DeploymentId, Engine, Limits, Mode};
+use chunk_js::{Cancellation, DeploymentId, Limits, Mode};
 
 use super::watches::Job;
 use crate::{
-    Error, Result,
+    Result,
+    engine::{Code, Engine},
     evaluate::{Target, evaluate},
     reads::{Change, Dependencies, View},
     service::{Call, Event, Request, Update},
     timing::{Phase, Timer},
 };
 
-/// Bundle source that read engines load on first use.
+/// Code that read engines load on first use.
 pub(crate) struct Source {
-    pub code: String,
+    pub code: Code,
     pub limits: Limits,
     /// What `ctx.env` reads.
     pub env: chunk_js::Json,
@@ -188,7 +189,7 @@ impl Drop for Readers {
 }
 
 fn work(index: usize, incoming: &mpsc::Receiver<Work>, events: &tokio::sync::mpsc::Sender<Event>) {
-    let mut engine = Engine::new().map_err(Error::from);
+    let mut engine = Engine::new();
     let mut loaded = BTreeSet::new();
     while let Ok(work) = incoming.recv() {
         let read = match work {
@@ -252,7 +253,7 @@ fn load(
     source: &Source,
 ) -> Result<()> {
     if !loaded.contains(deployment) {
-        engine.register_with_env(deployment.clone(), source.code.clone(), source.limits, source.env.clone())?;
+        engine.register(deployment.clone(), &source.code, source.limits, source.env.clone())?;
         loaded.insert(deployment.clone());
     }
     Ok(())

@@ -1,8 +1,6 @@
 use std::{
-    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
-    rc::Rc,
-    sync::Arc,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 use chunk_contract::IndexQuery;
@@ -174,7 +172,7 @@ impl Change {
 pub(crate) struct Host {
     pub operation: Option<String>,
     pub view: Arc<View>,
-    pub trace: Rc<RefCell<Dependencies>>,
+    pub trace: Arc<Mutex<Dependencies>>,
     pub contract: Option<Arc<chunk_contract::Deployment>>,
     pub budget: ReadBudget,
 }
@@ -196,6 +194,10 @@ pub(crate) fn project(table: &chunk_contract::TableSchema, value: &Value) -> Res
 }
 
 impl Host {
+    fn trace(&self) -> MutexGuard<'_, Dependencies> {
+        self.trace.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn value(&self, table: &str, value: Value) -> Result<Value> {
         if let Some(contract) = &self.contract {
             project(contract.tables.get(table).ok_or(Error::Contract)?, &value)
@@ -216,11 +218,11 @@ impl Host {
 
 impl ReadHost for Host {
     fn read_caller(&mut self) {
-        self.trace.borrow_mut().caller = true;
+        self.trace().caller = true;
     }
 
     fn read_time(&mut self) {
-        self.trace.borrow_mut().time = true;
+        self.trace().time = true;
     }
 
     fn schedule_id(&self, sequence: u32) -> std::result::Result<String, String> {
@@ -232,7 +234,7 @@ impl ReadHost for Host {
     fn get(&mut self, key: &Key) -> std::result::Result<Option<Value>, String> {
         let key = DocumentKey::new(&key.table, &key.id).map_err(|error| error.to_string())?;
         self.table(&key.table)?;
-        self.trace.borrow_mut().points.insert(key.clone());
+        self.trace().points.insert(key.clone());
         self.view
             .get(&key, &mut self.budget)
             .and_then(|document| document.map(|doc| self.value(&key.table, doc.value)).transpose())
@@ -247,7 +249,7 @@ impl ReadHost for Host {
         self.table(table)?;
         let range = KeyRange { table: table.into(), start: start.map(str::to_owned), end: end.map(str::to_owned) };
         range.validate().map_err(|error| error.to_string())?;
-        self.trace.borrow_mut().ranges.push(range.clone());
+        self.trace().ranges.push(range.clone());
         self.view
             .scan(&range, &mut self.budget)
             .and_then(|rows| rows.into_iter().map(|(id, value)| Ok((id, self.value(table, value)?))).collect())
@@ -259,7 +261,7 @@ impl ReadHost for Host {
         let tables = self.contract.as_ref().map_or_else(|| self.view.base.schema(), |contract| &contract.tables);
         let fields = tables.get(&query.table).and_then(|table| table.indexes.get(&query.index));
         let fields = fields.ok_or("undeclared index")?.clone();
-        self.trace.borrow_mut().indexes.push((query.clone(), fields.clone()));
+        self.trace().indexes.push((query.clone(), fields.clone()));
         let mut indexed = self.view.index(query, &fields, &mut self.budget).map_err(|e| e.to_string())?;
         indexed.rows = indexed
             .rows

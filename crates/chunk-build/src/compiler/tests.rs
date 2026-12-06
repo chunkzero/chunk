@@ -5,13 +5,7 @@ use serde_json::json;
 fn action_declarations_compile_and_execute_in_the_isolated_runner() {
     struct Host;
     impl chunk_js::ActionHost for Host {
-        fn call(
-            &self,
-            _: u32,
-            _: Mode,
-            _: String,
-            _: chunk_js::Json,
-        ) -> std::pin::Pin<Box<dyn Future<Output = Result<String, String>>>> {
+        fn call(&self, _: u32, _: Mode, _: String, _: chunk_js::Json) -> chunk_js::HostFuture<String> {
             Box::pin(async { Err("unexpected transaction".into()) })
         }
     }
@@ -47,7 +41,7 @@ fn action_declarations_compile_and_execute_in_the_isolated_runner() {
                 deadline: std::time::Instant::now() + std::time::Duration::from_secs(1),
                 env: chunk_js::Json::empty(),
             },
-            std::rc::Rc::new(Host),
+            std::sync::Arc::new(Host),
             &Cancellation::default(),
         )
         .unwrap();

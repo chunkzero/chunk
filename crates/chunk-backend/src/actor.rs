@@ -8,13 +8,14 @@ use std::{
 };
 
 use chunk_contract::{Deployment, Function, FunctionKind, Visibility};
-use chunk_js::{Cancellation, DeploymentId, Engine, Execution, Limits, Mode};
+use chunk_js::{Cancellation, DeploymentId, Execution, Limits, Mode};
 use chunk_store::{Operation, Revision, Storage, Write};
 use tokio::sync::mpsc;
 
 use crate::{
     Error, Result,
     commit::{Committer, Job},
+    engine::{Code, Engine},
     evaluate::{Target, evaluate},
     limits::EngineQueue,
     reads::{Change, Dependencies, View},
@@ -64,7 +65,9 @@ pub(crate) struct Actor {
     timer: tokio::runtime::Runtime,
     recovering: bool,
     watches: watches::Watches,
-    js: Engine,
+    engine: Engine,
+    /// Compiles wasm deployments, once the first one installs.
+    wasm: Option<crate::engine::Runtime>,
     readers: readers::Readers,
     sources: BTreeMap<DeploymentId, Arc<readers::Source>>,
     reads: VecDeque<queries::Waiting>,
@@ -111,7 +114,8 @@ impl Actor {
         let (committer, initial) = Committer::new(store, events.clone())?;
         let crate::commit::Initial { snapshot, deployments, jobs: scheduled, stored, retiring } = initial;
         let work = readiness::Work::new(stored);
-        let mut js = Engine::new()?;
+        let mut engine = Engine::new()?;
+        let mut wasm = None;
         let mut versions = BTreeMap::new();
         let mut installed = Vec::new();
         let mut unready = BTreeSet::new();
@@ -123,9 +127,10 @@ impl Actor {
                 unready.insert(id.clone());
             }
             let env = effects.env(&deployment);
-            js.register_with_env(id.clone(), deployment.source.clone(), Limits::default(), env.clone())?;
+            let code = Code::of(&deployment, &mut wasm)?;
+            engine.register(id.clone(), &code, Limits::default(), env.clone())?;
             let secrets = effects.secrets.clone();
-            let source = readers::Source { code: deployment.source.clone(), limits: Limits::default(), env, secrets };
+            let source = readers::Source { code, limits: Limits::default(), env, secrets };
             sources.insert(id.clone(), Arc::new(source));
             installed.push(id.clone());
             versions.insert(id, Some(Arc::new(deployment)));
@@ -141,7 +146,8 @@ impl Actor {
             actions: actions::Actions::new(events, uuid::Uuid::new_v4().to_string(), effects, action_bytes),
             recovering: false,
             watches: watches::Watches::new(snapshot.revision),
-            js,
+            engine,
+            wasm,
             readers,
             sources,
             reads: VecDeque::new(),
@@ -322,12 +328,13 @@ impl Actor {
                 } else if self.versions.len() >= MAX_DEPLOYMENTS {
                     Err(Error::Busy)
                 } else {
-                    self.js.register(id.clone(), source.clone(), limits).map_err(Error::from).map(|()| {
-                        let env = chunk_js::Json::empty();
+                    let code = Code::Js(source);
+                    let env = chunk_js::Json::empty();
+                    self.engine.register(id.clone(), &code, limits, env.clone()).map(|()| {
                         self.sources.insert(
                             id.clone(),
                             Arc::new(readers::Source {
-                                code: source,
+                                code,
                                 limits,
                                 env,
                                 secrets: self.actions.effects.secrets.clone(),
@@ -441,7 +448,7 @@ impl Actor {
         };
         let contract = self.versions.get(&call.deployment).cloned().flatten();
         let target = Target { call, function: function.as_ref(), contract, secrets: &self.actions.effects.secrets };
-        evaluate(&mut self.js, target, mode, view, cancellation, context)
+        evaluate(&mut self.engine, target, mode, view, cancellation, context)
     }
 
     pub fn activity(&self) -> chunk_service::Activity {

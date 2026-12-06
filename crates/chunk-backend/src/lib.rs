@@ -19,6 +19,7 @@ mod actor;
 mod commands;
 mod commit;
 mod effects;
+mod engine;
 mod evaluate;
 mod hooks;
 mod limits;

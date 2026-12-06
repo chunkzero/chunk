@@ -548,12 +548,14 @@ dependencies = [
 name = "chunk-backend"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bytes",
  "chunk-build",
  "chunk-contract",
  "chunk-js",
  "chunk-service",
  "chunk-store",
+ "chunk-wasm",
  "reqwest 0.12.28",
  "rusqlite",
  "serde",

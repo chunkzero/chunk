@@ -1,11 +1,12 @@
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use chunk_contract::{Deployment, Function, validate_wire_value};
-use chunk_js::{Cancellation, Engine, Execution, Invocation, Mode};
+use chunk_js::{Cancellation, Execution, Invocation, Mode, transaction::MESSAGE_BYTES};
 use sha2::{Digest, Sha256};
 
 use crate::{
     Error, Result,
+    engine::Engine,
     reads::{Dependencies, Host, View},
     service::Call,
 };
@@ -22,7 +23,7 @@ pub(crate) struct Target<'a> {
 /// Runs one transaction against `view`, returning what it read even when it fails.
 /// `context` fixes the time, seed and operation of a mutation across retries.
 pub(crate) fn evaluate(
-    js: &mut Engine,
+    engine: &mut Engine,
     target: Target<'_>,
     mode: Mode,
     view: Arc<View>,
@@ -30,7 +31,7 @@ pub(crate) fn evaluate(
     context: Option<(i64, u64, String)>,
 ) -> (Result<Execution>, Dependencies) {
     let Target { call, function, contract, secrets } = target;
-    let trace = Rc::new(RefCell::new(Dependencies::default()));
+    let trace = Arc::new(Mutex::new(Dependencies::default()));
     let operation = context.as_ref().map(|(_, _, operation)| operation.clone());
     let (timestamp, seed) = context.map_or_else(
         || {
@@ -41,7 +42,7 @@ pub(crate) fn evaluate(
         |(timestamp, seed, _)| (timestamp, seed),
     );
     let host = Host { operation, view, trace: trace.clone(), contract, budget: crate::reads::read_budget() };
-    let execution = js
+    let execution = engine
         .execute(
             &call.deployment,
             Invocation {
@@ -54,6 +55,7 @@ pub(crate) fn evaluate(
             },
             Box::new(host),
             cancellation,
+            MESSAGE_BYTES,
         )
         .map_err(Error::from)
         .and_then(|mut execution| {
@@ -76,6 +78,6 @@ pub(crate) fn evaluate(
             execution.value = serde_json::to_string(&value)?;
             Ok(execution)
         });
-    let dependencies = std::mem::take(&mut *trace.borrow_mut());
+    let dependencies = std::mem::take(&mut *trace.lock().unwrap_or_else(PoisonError::into_inner));
     (execution, dependencies)
 }

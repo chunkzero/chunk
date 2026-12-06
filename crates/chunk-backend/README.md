@@ -1,10 +1,11 @@
 # chunk-backend
 
 The backend is the sync engine inside core. It runs a project's TypeScript queries, mutations, actions, hooks and
-commands on embedded V8 ([`chunk-js`](../chunk-js/README.md)) over the environment's SQLite store
-([`chunk-store`](../chunk-store/src/lib.rs)), keeps reactive subscriptions up to date, and runs scheduled jobs. Its only
-ingress is core's `chunk.sync.v1` service in the [environment process](../chunk-environment/README.md), which
-authenticates callers and supplies their identity; internal functions can't be called from there.
+commands on embedded V8 ([`chunk-js`](../chunk-js/README.md)) or, for [wasm deployments](#webassembly-guests), on
+[chunk-wasm](../chunk-wasm/README.md) over the environment's SQLite store ([`chunk-store`](../chunk-store/src/lib.rs)),
+keeps reactive subscriptions up to date, and runs scheduled jobs. Its only ingress is core's `chunk.sync.v1` service in
+the [environment process](../chunk-environment/README.md), which authenticates callers and supplies their identity;
+internal functions can't be called from there.
 
 ## Embedding
 
@@ -136,6 +137,45 @@ permission and parsing input against the declared command. Commands run like act
 platform effects (messages, player moves, session method calls), which the returned `CommandEffects` hands to core to
 perform. A retry under the same ID joins the running command and never replays it.
 
+## WebAssembly guests
+
+A deployment whose `runtime_profile` is `wasm_v1` carries a [chunk-wasm](../chunk-wasm/README.md) module, base64-encoded
+in `source`, and runs on chunk-wasm instead of V8. The module compiles once, when the deployment installs, and each call
+gets a fresh instance with the V8 call's deadline, a memory limit of the V8 heap plus scriptc's 16 MiB shadow stack, and
+the same size, read, write, effect and log limits. The guest's top-level code runs at the start of every call, under its
+capabilities. Both engines share these capabilities' logic in `chunk_js::transaction`.
+
+The guest invokes the export a function's contract names, with its JSON arguments, and reaches the backend through
+`chunk.call(op, request)`. Each request and reply is one JSON value. A refused op replies with the error body
+`{"name": "Error" | "RangeError" | "TypeError" | "SyntaxError", "message": "…"}`, which the guest throws.
+
+| Op           | Serves             | Request                                                                                                             | Reply                                  |
+| ------------ | ------------------ | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| `read`       | queries, mutations | `{"kind":"get",table,id}`, `scan` with `table,start,end`, or `index` with `query`                                   | the document or `null`; `[[id, doc]]`  |
+| `write`      | mutations          | `{"kind":"put",key:{table,id},value}` or `{"kind":"delete",key:{table,id}}`                                         | `null`                                 |
+| `schedule`   | mutations          | `{"kind":"run_at",at,function,arguments}`, `cancel` with `id`, or `retry` with `id,at,acknowledge_possible_effects` | the job ID for `run_at`, else `null`   |
+| `caller`     | all                | `null`                                                                                                              | the caller                             |
+| `env`        | all                | `null`                                                                                                              | the variables, as `ctx.env` holds them |
+| `secrets`    | all                | `null`                                                                                                              | the secrets' names                     |
+| `secret`     | all                | `{name}`                                                                                                            | the secret's value or `null`           |
+| `invocation` | all                | `null`                                                                                                              | the action's `invocationId` or `null`  |
+| `log`        | all                | `{level,message}`, `level` one of `debug`, `info`, `log`, `warn`, `error`                                           | `null`                                 |
+| `digest`     | all                | `{algorithm,data}`, `data` in base64                                                                                | the digest in base64                   |
+| `query`      | actions            | `{function,arguments}`                                                                                              | the query's result                     |
+| `mutation`   | actions            | `{function,arguments}`                                                                                              | the mutation's result                  |
+| `fetch`      | actions            | `{url,method,headers,body}`                                                                                         | the fetch's outcome                    |
+| `sleep`      | actions            | `{milliseconds}`                                                                                                    | `null`                                 |
+| `platform`   | actions            | a command's effect, or an action's move                                                                             | the effect's result                    |
+
+Reading the caller makes a query's result per caller. Only actions and commands see secrets; elsewhere `secrets` is `[]`
+and `secret` is `null`. An op another kind of function doesn't serve is refused. The guest blocks on each op, so an
+action has one effect pending at a time.
+
+Time and randomness come through WASI. The realtime clock is the invocation's timestamp, and reading it makes a query's
+result change with every commit. The monotonic clock, which scriptc's runtime reads as it starts, stays at zero.
+`random_get` draws from the invocation's seed. What the guest writes to stdout and stderr is logged like `log` at `info`
+and `error`, within the same limits, and dropped past them.
+
 ## System tables
 
 `Backend::system` returns a `System` for core's own state, such as [control](../chunk-control/README.md)'s.
@@ -144,5 +184,6 @@ queued app commits. Apps can't read or write them. `System::lock_scope` holds a 
 
 ## Testing
 
-`cargo test -p chunk-backend -p chunk-store -p chunk-js`. The `bench-support` feature exposes phase timings for
+`cargo test -p chunk-backend -p chunk-store -p chunk-js`. The wasm engine's tests compile a guest with scriptc and skip
+when its toolchain isn't cached. The `bench-support` feature exposes phase timings for
 [`chunk-bench`](../chunk-bench/README.md).

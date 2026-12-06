@@ -1,13 +1,12 @@
 use std::{
     collections::{BTreeMap, VecDeque},
-    rc::Rc,
     sync::{Arc, Weak},
     thread::JoinHandle,
     time::{Duration, Instant},
 };
 
 use chunk_contract::{Deployment, Function, FunctionKind, validate_wire_value};
-use chunk_js::{ActionInvocation, Cancellation, DeploymentId, Engine, Json, Limits, Mode};
+use chunk_js::{ActionInvocation, Cancellation, DeploymentId, Json, Limits, Mode};
 use sha2::{Digest, Sha256};
 use tokio::sync::{Semaphore, mpsc, watch};
 
@@ -299,10 +298,10 @@ impl Drop for Actions {
     }
 }
 
-/// Runs an action of `deployment` on an engine of its own and checks its result against `result`. What its JavaScript
-/// wrote to `console`, and the message of an error it threw, have `secrets` redacted.
+/// Runs an action of `deployment`, whose code is `code`, on an engine of its own and checks its result against
+/// `result`. What it logged, and the message of an error it threw, have `secrets` redacted.
 fn run_action(
-    deployment: &Deployment,
+    (deployment, code): (&Deployment, &crate::engine::Code),
     result: &chunk_contract::Schema,
     secrets: &crate::Secrets,
     invocation: ActionInvocation,
@@ -311,10 +310,8 @@ fn run_action(
     cancellation: &Cancellation,
 ) -> Result<Arc<str>> {
     let run = || -> Result<Arc<str>> {
-        let mut engine = Engine::new()?;
         let deployment_id = DeploymentId::new(&deployment.id)?;
-        engine.register(deployment_id.clone(), deployment.source.clone(), Limits::default())?;
-        let execution = engine.execute_action(&deployment_id, invocation, Rc::new(host), cancellation)?;
+        let execution = crate::engine::action(&deployment_id, code, invocation, Arc::new(host), cancellation)?;
         for log in execution.logs {
             console!(
                 log.level.as_str(),
@@ -417,6 +414,7 @@ impl Actor {
         }
         let (deployment, function, writable) =
             self.action_contract(&mut call, &purpose, durable_identity.is_some(), request_cancellation)?;
+        let code = self.sources.get(&call.deployment).ok_or(Error::Unknown)?.code.clone();
         let operation_prefix = durable_identity.clone().unwrap_or_else(|| format!("action/{id}"));
         let bytes = ENTRY_BYTES + id.incarnation.len() + operation_prefix.len() + call.bytes() + purpose.bytes();
         self.actions.admit(&id, durable_identity.is_some(), bytes)?;
@@ -449,7 +447,7 @@ impl Actor {
             .spawn(move || {
                 let run = || {
                     run_action(
-                        &deployment,
+                        (&deployment, &code),
                         &function.result,
                         &secrets,
                         invocation,

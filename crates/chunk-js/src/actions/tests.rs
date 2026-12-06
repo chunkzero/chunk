@@ -3,7 +3,7 @@ use crate::{DeploymentId, Engine, Error, Limits};
 
 struct Host;
 impl ActionHost for Host {
-    fn call(&self, _: u32, _: Mode, _: String, _: Json) -> Pin<Box<dyn Future<Output = Result<String, String>>>> {
+    fn call(&self, _: u32, _: Mode, _: String, _: Json) -> HostFuture<String> {
         Box::pin(async { Err("unexpected transaction".into()) })
     }
 }
@@ -31,7 +31,7 @@ fn action_deadline_expires_a_sleep_without_retaining_its_runtime() {
             deadline: Instant::now() + Duration::from_millis(50),
             env: Json::empty(),
         },
-        Rc::new(Host),
+        std::sync::Arc::new(Host),
         &Cancellation::default(),
     );
     assert!(matches!(result, Err(Error::Deadline)), "{result:?}");
