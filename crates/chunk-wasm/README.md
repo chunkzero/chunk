@@ -12,13 +12,13 @@ and checks it against the ABI, returning a `Module`. A module with the same SHA-
 alive. Compiling a 1 MB module takes hundreds of milliseconds, so load off the async executor.
 
 `Module::call(host, function, args, deadline)` instantiates the module and runs its `_initialize` and `chunk_init`
-exports, if any. It then dispatches `function` with JSON `args` and returns the guest's JSON result.
-`Module::describe(host, deadline)` runs `chunk_describe` the same way, without inputs, for builds that read what a
-module declares. Calls need a Tokio runtime with time enabled. A call fails with a `CallError` that says why:
-`Deadline`, `OutOfMemory`, `Trap`, `Abi` (the guest broke the protocol), `MessageTooLarge`, `Host` (the embedder
-returned `HostError::Fatal`), `Instantiate` (for example, the pool is full) or `Failed` (the guest reported an error
-body). The instance is always dropped after the call, so a failure never affects later calls. Dropping the call future
-cancels it.
+exports, if any, then calls `Host::started`, so the embedder can serve initialization differently from the call. It then
+dispatches `function` with JSON `args` and returns the guest's JSON result. `Module::describe(host, deadline)` runs
+`chunk_describe` the same way, without inputs, for builds that read what a module declares. Calls need a Tokio runtime
+with time enabled. A call fails with a `CallError` that says why: `Deadline`, `OutOfMemory`, `Trap`, `Abi` (the guest
+broke the protocol), `MessageTooLarge`, `Host` (the embedder returned `HostError::Fatal`), `Instantiate` (for example,
+the pool is full) or `Failed` (the guest reported an error body). The instance is always dropped after the call, so a
+failure never affects later calls. Dropping the call future cancels it.
 
 The embedder implements `Host` for each call: `call(op, request)` serves `chunk.call`; `log` receives stdout and stderr;
 `time` and `random` answer the WASI clock and random functions, so mutations can be deterministic. `call` receives the

@@ -22,6 +22,9 @@ pub(crate) enum Capabilities {
 }
 
 pub(crate) struct State {
+    /// Whether the module's initialization has finished. Until then the guest sees what a build's describe sees: the
+    /// clock and random bytes at zero and no op but `log`.
+    pub started: bool,
     pub profile: Profile,
     pub caller: Json,
     pub env: Json,
@@ -48,7 +51,10 @@ impl Guest {
             return Served::Ready(Err(Refusal::Type("Host requests must be UTF-8")));
         };
         let mut state = self.state();
-        let State { profile, caller, env, capabilities } = &mut *state;
+        if !state.started && op != "log" {
+            return Served::Ready(Err(Refusal::Error("Declarations can't reach the backend".into())));
+        }
+        let State { profile, caller, env, capabilities, .. } = &mut *state;
         Served::Ready(match (op, capabilities) {
             ("caller", capabilities) => {
                 if let Capabilities::Transaction(transaction) = capabilities {
@@ -109,6 +115,10 @@ impl chunk_wasm::Host for Guest {
         }
     }
 
+    fn started(&mut self) {
+        self.state().started = true;
+    }
+
     fn log(&mut self, stream: LogStream, bytes: &[u8]) {
         let text = String::from_utf8_lossy(bytes);
         let level = if stream == LogStream::Stderr { "error" } else { "info" };
@@ -123,6 +133,9 @@ impl chunk_wasm::Host for Guest {
             return 0;
         }
         let mut state = self.state();
+        if !state.started {
+            return 0;
+        }
         if let Capabilities::Transaction(transaction) = &mut state.capabilities {
             transaction.read_time();
         }
@@ -131,6 +144,10 @@ impl chunk_wasm::Host for Guest {
 
     fn random(&mut self, bytes: &mut [u8]) {
         let mut state = self.state();
+        if !state.started {
+            bytes.fill(0);
+            return;
+        }
         for chunk in bytes.chunks_mut(8) {
             chunk.copy_from_slice(&state.profile.next_random().to_le_bytes()[..chunk.len()]);
         }

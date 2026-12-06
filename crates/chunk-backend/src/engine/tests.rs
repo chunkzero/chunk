@@ -1,5 +1,5 @@
 use std::{
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -13,13 +13,20 @@ use tokio::{
     net::TcpListener,
 };
 
-use super::{Engine, compile};
-use crate::engine::{ActionHost, ActionInvocation, Cancellation, DeploymentId, HostFuture, Json, Limits, Mode};
+use super::{
+    Engine, compile,
+    guest::{Capabilities, Guest, State},
+    transaction::{Profile, Transaction},
+};
+use crate::engine::{
+    ActionHost, ActionInvocation, Cancellation, DeploymentId, HostFuture, Json, Key, Limits, Mode, ReadHost,
+};
 use crate::{
     ActionEffects, Backend, Call,
     evaluate::{Target, evaluate},
     reads::View,
 };
+use chunk_wasm::{Clock, Host as _, HostError};
 
 const SOURCE: &str = r"
 function counter(ctx) { return ctx.db.get('counters', 'a')?.value ?? 0; }
@@ -35,6 +42,11 @@ export function env(ctx) { return JSON.stringify(ctx.env); }
 export function secretEnv(ctx) { return ctx.env.GREETING + ' ' + ctx.env.TOKEN; }
 ";
 
+const STARTUP: &str = r"
+const born = Date.now();
+export function startup() { return JSON.stringify({born, now: Date.now()}); }
+";
+
 fn wasm() -> Vec<u8> {
     crate::tests::module(SOURCE)
 }
@@ -48,6 +60,7 @@ fn deployment(wasm: &[u8]) -> Deployment {
         ("nap", FunctionKind::Action, Schema::Null, Schema::Null),
         ("env", FunctionKind::Query, Schema::Null, Schema::String),
         ("secretEnv", FunctionKind::Action, Schema::Null, Schema::String),
+        ("startup", FunctionKind::Query, Schema::Null, Schema::String),
     ];
     let env = EnvManifest {
         vars: [("GREETING".into(), "hello".into())].into(),
@@ -202,4 +215,52 @@ async fn queries_see_variables_and_actions_also_see_secrets() {
     assert_eq!(text(&query.json), r#"{"GREETING":"hello"}"#);
     let action = act(&backend, call("secretEnv", Value::Null)).await.unwrap();
     assert_eq!(text(&action), "hello s3cret");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn top_level_code_sees_the_clock_at_zero_and_handlers_see_the_invocations() {
+    let wasm = &crate::tests::module(STARTUP);
+    let directory = tempfile::tempdir().unwrap();
+    let backend = backend(&directory, wasm).await;
+    let query = backend.query(call("startup", Value::Null)).await.unwrap();
+    let seen: Value = serde_json::from_str(&text(&query.json)).unwrap();
+    assert_eq!(seen["born"], 0);
+    assert!(seen["now"].as_i64().unwrap() > 0);
+}
+
+#[tokio::test]
+async fn a_guest_reaches_only_log_until_its_module_has_started() {
+    struct NoReads;
+    impl ReadHost for NoReads {
+        fn get(&mut self, _: &Key) -> Result<Option<Value>, String> {
+            Err("no reads".into())
+        }
+
+        fn scan(&mut self, _: &str, _: Option<&str>, _: Option<&str>) -> Result<Vec<(String, Value)>, String> {
+            Err("no reads".into())
+        }
+    }
+    let state = State {
+        started: false,
+        profile: Profile::new(5000, 7).unwrap(),
+        caller: Json::empty(),
+        env: Json::empty(),
+        capabilities: Capabilities::Transaction(Transaction::new(
+            Box::new(NoReads),
+            Mode::Query,
+            Cancellation::default(),
+        )),
+    };
+    let mut guest = Guest(Arc::new(Mutex::new(state)));
+    let refused = guest.call("env", b"null", 1024).await.unwrap_err();
+    assert!(matches!(refused, HostError::Reject(body) if body.starts_with(br#"{"name":"Error""#)));
+    assert!(guest.call("log", br#"{"level":"info","message":"hi"}"#, 1024).await.is_ok());
+    assert_eq!(guest.time(Clock::Realtime), 0);
+    let mut bytes = [1; 8];
+    guest.random(&mut bytes);
+    assert_eq!(bytes, [0; 8]);
+
+    guest.started();
+    assert!(guest.call("env", b"null", 1024).await.is_ok());
+    assert_eq!(guest.time(Clock::Realtime), 5_000_000_000);
 }

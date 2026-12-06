@@ -24,6 +24,9 @@ pub trait Host: Send + 'static {
         max_reply: usize,
     ) -> impl Future<Output = Result<Vec<u8>, HostError>> + Send;
 
+    /// Called once the module's initialization has finished, before the call's export runs.
+    fn started(&mut self) {}
+
     /// Receives bytes the guest wrote to stdout or stderr.
     fn log(&mut self, stream: LogStream, bytes: &[u8]);
 

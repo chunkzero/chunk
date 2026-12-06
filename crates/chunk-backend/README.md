@@ -143,7 +143,8 @@ compiles from the project's TypeScript with scriptc. Its JSON form leaves the mo
 `backend.wasm` and the store in its own column. The module compiles once, when the deployment installs, and each call
 gets a fresh instance with the call's deadline, a memory limit of 32 MiB of heap plus scriptc's 16 MiB shadow stack, and
 the size, read, write, effect and log limits in `engine::transaction`. The guest's top-level code runs at the start of
-every call, under its capabilities.
+every call, in the environment a build's describe gives it: the clock and random bytes at zero and no op but `log`. The
+invocation's clock, seed and capabilities apply once the function starts.
 
 The guest invokes the export a function's contract names, with its JSON arguments, and reaches the backend through
 `chunk.call(op, request)`. Each request and reply is one JSON value. A refused op replies with the error body

@@ -573,7 +573,7 @@ impl Backend {
     /// Rejects incompatible metadata, invalid JS, pending commits or retention limits.
     pub async fn install(&self, deployment: Deployment) -> Result<()> {
         deployment.validate().map_err(Error::Invalid)?;
-        let bytes = serde_json::to_vec(&deployment)?.len();
+        let bytes = serde_json::to_vec(&deployment)?.len() + deployment.module.len();
         self.submit_sized(bytes, |reply| Command::Install { deployment: Arc::new(deployment), reply }).await
     }
 

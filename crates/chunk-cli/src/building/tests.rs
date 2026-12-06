@@ -98,6 +98,7 @@ async fn project_build_packages_only_after_the_requested_gradle_task_finishes() 
     assert_eq!(archive.parent().unwrap(), fixture.root.join("dist"));
     assert!(archive.is_file());
     assert!(built.release.directory.join("backend.json").is_file());
+    chunk_build::read_backend(&built.release.directory).unwrap().validate().unwrap();
     assert_eq!(built.java.version, 25);
     assert_eq!(built.java.executable, fixture.root.join("jdk/bin/java"));
     let explicit = prepare(&Options {

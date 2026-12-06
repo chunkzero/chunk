@@ -124,6 +124,7 @@ impl<H: Host> Module<H> {
         if !store.data().pending.is_empty() {
             return Err(CallError::Abi("initialization left a message unread".into()));
         }
+        store.data_mut().host.started();
         store.data_mut().pending.extend(inputs);
         let function = instance
             .get_typed_func::<(), f64>(&mut store, export)

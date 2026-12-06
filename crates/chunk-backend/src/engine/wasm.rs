@@ -54,6 +54,7 @@ pub(super) fn transaction(
     }
     let Invocation { export, arguments, caller, mode, timestamp, seed } = invocation;
     let state = State {
+        started: false,
         profile: Profile::new(timestamp, seed)?,
         caller,
         env: env.clone(),
@@ -84,6 +85,7 @@ pub(super) fn action(
     let duration = action_duration(deadline)?;
     let executor = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let state = State {
+        started: false,
         profile: Profile::new(timestamp, seed)?,
         caller,
         env,
