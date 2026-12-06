@@ -98,6 +98,8 @@ fn deliver<H>(
     if bytes.len() <= capacity(out_cap) {
         write(caller, memory, out, &bytes)
     } else {
+        // Queue a compact copy so a host buffer with spare capacity isn't retained.
+        let bytes = if bytes.capacity() > bytes.len() { bytes.as_slice().to_vec() } else { bytes };
         caller.data_mut().pending.push_back(bytes);
         Ok(())
     }

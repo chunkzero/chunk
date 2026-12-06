@@ -5,9 +5,9 @@ use std::time::Duration;
 pub struct Config {
     /// Largest linear memory an instance may have, in bytes.
     pub max_memory: usize,
-    /// Largest message in either direction, in bytes: a host reply, a request
-    /// or the guest's output. Bounds what one call retains outside linear
-    /// memory.
+    /// Largest message in either direction, in bytes: the call's function
+    /// name or arguments, a host reply, a request or the guest's output.
+    /// Bounds what one call retains outside linear memory.
     pub max_message_bytes: usize,
     /// Most tables a module may define.
     pub max_tables: u32,

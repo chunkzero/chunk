@@ -30,7 +30,8 @@ pub trait Host: Send + 'static {
     /// Answers WASI `clock_time_get`, in nanoseconds.
     fn time(&mut self, clock: Clock) -> u64;
 
-    /// Answers WASI `random_get`.
+    /// Answers WASI `random_get`, filling at most 64 KiB in place; larger
+    /// requests get `EINVAL` without reaching the host.
     fn random(&mut self, bytes: &mut [u8]);
 }
 

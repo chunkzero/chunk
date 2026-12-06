@@ -39,6 +39,14 @@ async fn a_reply_over_the_message_limit_fails_the_call() {
 }
 
 #[tokio::test]
+async fn arguments_over_the_message_limit_fail_the_call() {
+    let config = Config { max_message_bytes: 4096, ..Config::default() };
+    let (_runtime, module) = load(&config, PROXY);
+    let result = module.call(TestHost::default(), "echo", &[b'x'; 5000], in_ms(1_000)).await;
+    assert!(matches!(result, Err(CallError::MessageTooLarge)), "{result:?}");
+}
+
+#[tokio::test]
 async fn a_reply_that_arrives_after_the_deadline_fails_the_call() {
     let (_runtime, module) = load(&Config::default(), PROXY);
     let result = module.call(TestHost::default(), "stall", b"{}", in_ms(30)).await;

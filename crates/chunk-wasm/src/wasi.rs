@@ -40,6 +40,9 @@ const MAX_WRITE: usize = 1 << 20;
 /// Most iovecs one `fd_write` takes, as in POSIX `IOV_MAX`.
 const IOV_MAX: u32 = 1024;
 
+/// Most bytes one `random_get` fills, as in Web Crypto's `getRandomValues`.
+const MAX_RANDOM: usize = 1 << 16;
+
 const FILETYPE_CHARACTER_DEVICE: u8 = 2;
 const RIGHT_FD_READ: u64 = 1 << 1;
 const RIGHT_FD_WRITE: u64 = 1 << 6;
@@ -81,10 +84,15 @@ pub(crate) fn add_to_linker<H: Host>(linker: &mut Linker<State<H>>) -> wasmtime:
         },
     )?;
     linker.func_wrap(MODULE, "random_get", |mut caller: Caller<'_, State<H>>, ptr: i32, len: i32| -> Result {
+        let start = ptr.cast_unsigned() as usize;
+        let len = len.cast_unsigned() as usize;
+        if len > MAX_RANDOM {
+            return Ok(INVAL);
+        }
         let memory = memory(&mut caller)?;
-        let mut bytes = read(&caller, memory, ptr, len)?;
-        caller.data_mut().host.random(&mut bytes);
-        write(&mut caller, memory, ptr, &bytes)?;
+        let (data, state) = memory.data_and_store_mut(&mut caller);
+        let bytes = data.get_mut(start..start + len).ok_or_else(|| Fault::abi("guest buffer is out of bounds"))?;
+        state.host.random(bytes);
         Ok(SUCCESS)
     })?;
     add_fds(linker)

@@ -30,7 +30,8 @@ it must not block, and deep or heavy work belongs on a spawned task that it awai
   to the executor, so busy guests share a thread fairly. An epoch never wakes a parked fiber, so every `chunk.call`
   future is also raced against the deadline. The deadline is checked before the host is invoked, after its future
   resolves and before a result is accepted, so a call that finishes late still fails with `Deadline`.
-- **Messages.** `max_message_bytes` (16 MiB by default) bounds each host reply, request and guest output. Host replies
+- **Messages.** `max_message_bytes` (16 MiB by default) bounds the call's function name and arguments, and each host
+  reply, request and guest output. Host replies
   live outside linear memory, so the limit is passed to `Host::call`, and a longer reply or request fails the call with
   `MessageTooLarge` before it is retained.
 - **Memory and tables.** A `ResourceLimiter` traps any growth beyond `max_memory` (64 MiB by default) or
@@ -97,7 +98,7 @@ Only imports under `chunk` and `wasi_snapshot_preview1` link. Within preview 1:
 | `fd_fdstat_get`                   | fds 0–2 are character devices; other fds are `EBADF`.                     |
 | `fd_prestat_get`                  | `EBADF`: there are no preopened directories.                              |
 | `clock_time_get`, `clock_res_get` | Realtime and monotonic come from `Host::time`; other clocks are `EINVAL`. |
-| `random_get`                      | Filled by `Host::random`.                                                 |
+| `random_get`                      | Filled by `Host::random`, at most 64 KiB per call; larger gets `EINVAL`.  |
 | `args_*`, `environ_*`             | Empty.                                                                    |
 | `proc_exit`                       | Traps the call.                                                           |
 | `sched_yield`                     | Returns success.                                                          |

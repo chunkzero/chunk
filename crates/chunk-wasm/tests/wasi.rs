@@ -69,6 +69,25 @@ async fn fd_write_rejects_more_iovecs_than_iov_max() {
     assert!(host.logs.lock().unwrap().is_empty());
 }
 
+/// Calls `random_get(0, 65537)` and outputs the 4-byte errno.
+const TOO_MUCH_RANDOM: &str = r#"
+(module
+  (import "wasi_snapshot_preview1" "random_get" (func $random (param i32 i32) (result i32)))
+  (import "chunk" "output" (func $output (param i32 i32) (result f64)))
+  (memory (export "memory") 2)
+  (func (export "chunk_invoke") (result f64)
+    (i32.store (i32.const 0) (call $random (i32.const 4) (i32.const 65537)))
+    (drop (call $output (i32.const 0) (i32.const 4)))
+    (f64.const 0)))
+"#;
+
+#[tokio::test]
+async fn random_get_rejects_more_than_64_kib() {
+    let (_runtime, module) = load(&Config::default(), TOO_MUCH_RANDOM);
+    let out = module.call(TestHost::default(), "random", b"{}", in_ms(1_000)).await.unwrap();
+    assert_eq!(out, 28u32.to_le_bytes(), "EINVAL");
+}
+
 #[test]
 fn an_unsupported_function_imported_twice_links() {
     let runtime = Runtime::<TestHost>::new(&Config::default()).unwrap();

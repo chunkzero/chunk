@@ -69,6 +69,10 @@ impl<H: Host> Module<H> {
             return Err(CallError::Deadline);
         }
         let module = &self.inner;
+        let limit = module.shared.limits.message;
+        if function.len() > limit || args.len() > limit {
+            return Err(CallError::MessageTooLarge);
+        }
         let state = State {
             host,
             deadline,
