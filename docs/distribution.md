@@ -3,9 +3,9 @@
 How the chunk SDK is packaged, installed and published. A release of the SDK has two parts that share one version:
 
 - **The CLI archives**, `chunk-<version>-<os>-<arch>.tar.gz` with `.sha256` checksums for `linux-x64`, `linux-arm64`,
-  `darwin-x64`, `darwin-arm64` and `windows-x64`, attached to a GitHub release. Each holds the `chunk` executable, the
-  native TypeScript compiler it type-checks projects with (under `toolchain/`), and the license. The CLI embeds the
-  TypeScript SDK, the project templates, the Gradle wrapper and the version pins that `chunk create` writes.
+  `darwin-x64`, `darwin-arm64` and `windows-x64`, attached to a GitHub release. Each holds the `chunk` executable and
+  the license. The CLI type-checks projects in process and embeds the TypeScript SDK, the project templates, the Gradle
+  wrapper and the version pins that `chunk create` writes.
 - **The JVM artifacts**, published to `https://maven.chunkzero.com` (nightlies to
   `https://maven.chunkzero.com/nightlies`) under `com.chunkzero.chunk`: `proto`, `backend-api`, `backend-client`,
   `backend-client-kotlin`, `runtime`, `multistom`, `multistom-kotlin`, `minestom`, the Gradle plugin and its two plugin
@@ -55,8 +55,6 @@ chunkzero = "https://github.com/chunkzero/mise-chunkzero"
 # or the newest nightly:
 "chunkzero:chunk-nightly" = { version = "latest", prerelease = true }
 ```
-
-Keep the installed directory intact: the CLI finds its TypeScript compiler next to its executable.
 
 `scripts/install.sh VERSION [ARCHIVE]` installs a Linux x64 archive from the GitHub release, or a local `ARCHIVE` with
 the `ARCHIVE.sha256` beside it, verifying both the checksum and the CLI's version, to `~/.local/share/chunk/VERSION` and

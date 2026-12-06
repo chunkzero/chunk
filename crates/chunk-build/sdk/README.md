@@ -36,7 +36,7 @@ A project's backend sources are:
 
 For example, `export const stats` in `server/players.ts` is `shared/players/stats`. `.mts` files work too.
 
-`chunk build` type-checks these sources with the native TypeScript compiler shipped with the CLI, bundles them with
+`chunk build` type-checks these sources in process with tsrs, the Rust port of TypeScript 7.1, bundles them with
 Rolldown into one ES module, and runs that module in chunk's bounded JavaScript engine to extract the contract: tables,
 functions, hooks, commands, destinations and session methods. Imports of Node built-ins are rejected. Handlers run on
 embedded V8 with the globals in [`web.d.ts`](src/web.d.ts) (`TextEncoder`, `URL`, `crypto`, `console` and a few more),

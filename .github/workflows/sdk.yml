@@ -10,7 +10,6 @@ on:
       - scripts/package-sdk.py
       - scripts/check-sdk.py
       - scripts/install.sh
-      - scripts/install-typescript.mjs
       - scripts/rust-notices.py
       - scripts/publish-maven.py
       - scripts/test-publish-maven.py

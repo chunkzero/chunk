@@ -6,9 +6,8 @@ to a platform: a [self-hosted install](../../deploy/compose/README.md) or Chunk 
 release packaging from [`chunk-build`](../chunk-build/README.md) and runs core and the gateway in-process through
 [`chunk-environment`](../chunk-environment/README.md).
 
-From a checkout, `just toolchain` builds `target/debug/chunk` and installs the pinned native TypeScript compiler beside
-it; `chunk --help` and `chunk <command> --help` list every option. [`docs/distribution.md`](../../docs/distribution.md)
-covers the packaged SDK.
+From a checkout, `just toolchain` builds `target/debug/chunk`; `chunk --help` and `chunk <command> --help` list every
+option. [`docs/distribution.md`](../../docs/distribution.md) covers the packaged SDK.
 
 ## Commands
 

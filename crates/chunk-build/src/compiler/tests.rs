@@ -308,17 +308,7 @@ fn session_contracts_compile_from_authored_refs_before_jvm_outputs_exist() {
 }
 
 fn check_editor(project: &Path) {
-    let result = std::process::Command::new(typecheck::executable().unwrap())
-        .args(["--pretty", "false", "--project"])
-        .arg(project.join("tsconfig.json"))
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr)
-    );
+    typecheck::check_project(&project.join("tsconfig.json")).unwrap_or_else(|error| panic!("{error}"));
 }
 
 mod authoring;

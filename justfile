@@ -38,6 +38,7 @@ typecheck:
 
 # Run the test suites.
 test: toolchain
+    pnpm install --frozen-lockfile
     pnpm test
     cargo test --workspace
     cargo test -p chunk-proxy --no-default-features
@@ -70,11 +71,9 @@ local *args: toolchain
 players *args:
     cargo run -p chunk-cli -- players --control-file examples/local/.chunk/local/control.json {{ args }}
 
-# Build the development CLI and install its pinned native TypeScript toolchain.
+# Build the development CLI.
 toolchain:
     cargo build -p chunk-cli
-    pnpm install --frozen-lockfile
-    node scripts/install-typescript.mjs
 
 # Build a CLI SDK archive for this platform and separate JVM publications.
 package-cli:

@@ -65,7 +65,6 @@ def main():
         notices = subprocess.run([sys.executable, "-X", "utf8", "scripts/rust-notices.py"], cwd=repository, check=True,
                                  stdout=subprocess.PIPE, text=True, encoding="utf-8").stdout
         (root / "THIRD_PARTY_LICENSES").write_text(notices, encoding="utf-8", newline="\n")
-        subprocess.run(["node", "scripts/install-typescript.mjs", str(root)], cwd=repository, check=True)
         if not args.no_maven:
             subprocess.run([
                 str(repository / "gradlew"), "publishSdk", f"-Pchunk.sdkRepository={staged_maven}",

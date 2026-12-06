@@ -21,6 +21,9 @@ compiler = [
   "dep:rolldown_common",
   "dep:sha1",
   "dep:tokio",
+  "dep:tsrs_core",
+  "dep:tsrs_execute",
+  "dep:tsrs_vfs",
   "dep:chunk-js",
   "dep:toml",
 ]
@@ -47,6 +50,9 @@ sha1 = { version = "0.10", optional = true }
 sha2 = "0.10"
 tempfile = "3"
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"], optional = true }
+tsrs_core = { version = "=7.1.0-rc.1", optional = true }
+tsrs_execute = { version = "=7.1.0-rc.1", optional = true }
+tsrs_vfs = { version = "=7.1.0-rc.1", optional = true }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 tar = { version = "0.4", default-features = false }
 zip = { version = "8", default-features = false, features = ["deflate-flate2"] }

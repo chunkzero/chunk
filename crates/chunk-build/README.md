@@ -83,7 +83,7 @@ with their project-relative `source`. `inspect`, `gen`, `build` and `dev` need `
 ## Backend compilation
 
 Compilation prepares the SDK, type-checks the backend (`server/`, each app's `server/`, and the discovered `app.ts` and
-`scope.ts` modules) with the pinned native TypeScript 7.0.2, and bundles it with Rolldown. It then evaluates the
+`scope.ts` modules) in process with tsrs (TypeScript 7.1), and bundles it with Rolldown. It then evaluates the
 declarations in the bounded JavaScript engine to extract the contract; project code never runs under Node, and Node
 built-ins, remote imports and native modules are unsupported. The default export of `server/schema/index.ts` defines the
 database schema. Exported functions get paths from their file and export name, such as `shared/profile/get` for `get` in
@@ -104,8 +104,8 @@ The package defaults to `com.chunkzero.chunk.generated`. Each output directory h
 record: regeneration removes files it generated before, keeps other files, and refuses to overwrite handwritten or
 edited generated files. The Gradle plugin runs `chunk gen` before compiling apps, so builds keep clients current.
 
-The TypeScript compiler is looked up at `toolchain/typescript/7.0.2/tsc` beside the CLI (`just toolchain` installs it
-into `target/debug`); `CHUNK_TYPESCRIPT` points at another installation of the same version.
+The backend is type-checked in process by [tsrs](https://github.com/oxc-project/tsrs), the Rust port of TypeScript 7.1,
+so no TypeScript installation is needed.
 
 ## Releases
 
