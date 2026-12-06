@@ -1,6 +1,6 @@
 use super::{Commands, Output, Tasks, run, scope::Origin};
 use crate::server::transport::invalid_data;
-use chunk_proto::sync::v1::{CommandArguments, SuggestArguments};
+use chunk_proto::minecraft::v1::{CommandArguments, SuggestArguments};
 use chunk_protocol::{
     Decode, Packet, VarInt,
     commands::{CommandSuggestions, PlainText, SignedCommand, SystemMessage},

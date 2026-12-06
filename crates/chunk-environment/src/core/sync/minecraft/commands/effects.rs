@@ -2,13 +2,14 @@
 //! moves and session methods, and holds chat, action bar and title effects on the command's topic for its gateway.
 //! What core makes of an effect's request is charged against the backend's request memory until core is done with it.
 
-use super::super::super::runs::Run;
+use super::super::runs::Run;
 use chunk_backend::{ActionHandle, Backend, CommandEffect, CommandEffects, RequestCharge};
 use chunk_contract::{Effect, EffectDestination};
 use chunk_control::{ArrivedClaim, Control, MoveRequest, MoveSource};
 use chunk_proto::{
     control::v1::SessionDemand,
-    sync::v1::{self as sync, CommandTitle, JvmMethodPhase, command_effect},
+    minecraft::v1::{self as minecraft, CommandTitle, command_effect},
+    sync::v1::JvmMethodPhase,
 };
 use std::{sync::Arc, time::Duration};
 use tokio::task::JoinSet;
@@ -91,7 +92,7 @@ impl Performer {
                 return self.session(sessions, effect, charge, method.name, arguments, true);
             }
         };
-        self.run.publish(effect, sync::CommandEffect { effect: Some(packet) }, charge);
+        self.run.publish(effect, minecraft::CommandEffect { effect: Some(packet) }, charge);
     }
 
     /// Queues the player's move from their `current` claim, which the gateway carries out as control's move.

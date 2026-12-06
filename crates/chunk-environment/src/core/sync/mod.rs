@@ -6,9 +6,9 @@ mod auth;
 mod caller;
 mod errors;
 mod liveness;
+mod minecraft;
 mod moves;
 mod platform;
-mod runs;
 mod streams;
 mod topics;
 mod transport;
@@ -92,7 +92,7 @@ pub(crate) struct SyncService {
     app: app::App,
     streams: streams::StreamKey,
     fences: streams::Fences,
-    runs: Arc<runs::Runs>,
+    runs: Arc<minecraft::Runs>,
     /// The release archives and asset blobs remote runners download.
     archives: platform::ArchiveReads,
     /// The AOT caches remote runners use and upload.
@@ -139,6 +139,9 @@ impl SyncService {
         }
         if let Some(method) = request.method.strip_prefix("chunk:").map(str::to_owned) {
             return platform::call(self, principal, &method, request).await;
+        }
+        if let Some(method) = request.method.strip_prefix("minecraft:").map(str::to_owned) {
+            return minecraft::call(self, principal, &method, request).await;
         }
         let outcome = self.call_app(principal, request).await?;
         Ok((position(self.epoch, outcome.revision), outcome.json.as_bytes().to_vec()))

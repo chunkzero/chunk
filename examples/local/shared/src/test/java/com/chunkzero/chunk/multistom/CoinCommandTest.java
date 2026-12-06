@@ -152,8 +152,8 @@ class CoinCommandTest {
                                         .setGeneration(at(generation))
                                         .setPlayer(
                                                 PlayerIdentity.newBuilder()
-                                                        .setUuid(uuid.toString())
-                                                        .setUsername("player"))
+                                                        .setPlayerId(uuid.toString())
+                                                        .setDisplayName("player"))
                                         .build()));
                 var managed = manager.get(destination);
                 try {

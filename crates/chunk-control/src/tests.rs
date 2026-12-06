@@ -155,7 +155,7 @@ fn request(operation: &str, player: &str) -> ClaimRequest {
         operation_id: operation.into(),
         proxy_id: "proxy-1".into(),
         connection_id: format!("connection-{operation}"),
-        identity: Some(Identity { uuid: player.into(), username: "player".into(), properties: Vec::new() }),
+        identity: Some(Identity { player_id: player.into(), display_name: "player".into(), ..Default::default() }),
         demand: Some(SessionDemand {
             key: "lobby".into(),
             session_type: "bridge/default".into(),
@@ -243,7 +243,6 @@ async fn recovery_reconciles_lost_activation_and_retains_unreachable_ownership()
     assert_eq!(current.phase, ClaimPhase::Arrived as i32);
     assert_eq!(current.claim, assignment.claim);
     assert!(recovered.claim(request("competing", &uuid)).await.is_err());
-    assert!(recovered.claim(request("alias", &uuid.to_uppercase())).await.is_err());
     fixture.runtime.available.store(false, Ordering::Release);
     assert!(recovered.cancel(first.clone()).await.is_err());
     assert!(recovered.claim(request("still-competing", &uuid)).await.is_err());

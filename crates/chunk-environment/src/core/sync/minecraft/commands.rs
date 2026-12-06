@@ -1,17 +1,15 @@
-//! A gateway's commands: `chunk:commands`, `chunk:suggest`, `chunk:command` and `chunk:effect`. Core derives a new
-//! command's scope from its player's arrived claim, and the command runs through the backend's action admission, then
-//! on until it finishes or nothing follows its `command/<op>` topic. Permission and suggestion queries, and the
-//! command's handler, see the gateway caller of its player. Each call's request is charged against the backend's
-//! request memory before it waits for anything, until what it holds drops or the backend takes the charge over.
-
+//! A gateway's commands: `minecraft:commands`, `minecraft:suggest`, `minecraft:command` and `minecraft:effect`. Core
+//! derives a new command's scope from its player's arrived claim, and the command runs through the backend's action
+//! admission, then on until it finishes or nothing follows its `minecraft/command/<op>` topic. Permission and
+//! suggestion queries, and the command's handler, see the gateway caller of its player. Each call's request is charged
+//! against the backend's request memory before it waits for anything, until what it holds drops or the backend takes
+//! the charge over.
 mod effects;
 
 use super::{
-    super::{
-        SyncService, app, errors,
-        runs::{Run, Runs, closed_before_start, outcome},
-    },
+    super::{SyncService, app, errors},
     decode,
+    runs::{Run, Runs, closed_before_start, outcome},
 };
 use chunk_backend::{
     ActionHandle, ActionId, ActionStatus, Backend, CommandEffects, CommandIdentity, CommandRequest, CommandScope,
@@ -20,9 +18,12 @@ use chunk_backend::{
 use chunk_contract::DomainManifest;
 use chunk_control::{ArrivedClaim, Control};
 use chunk_js::{DeploymentId, Json};
-use chunk_proto::sync::v1::{
-    CallRequest, CommandArguments, CommandStarted, CommandsResult, EffectArguments, EffectResult, Error,
-    SuggestArguments, SuggestResult, error::Code,
+use chunk_proto::{
+    minecraft::v1::{
+        CommandArguments, CommandStarted, CommandsResult, EffectArguments, EffectResult, SuggestArguments,
+        SuggestResult,
+    },
+    sync::v1::{CallRequest, Error, error::Code},
 };
 use prost::Message;
 use std::sync::Arc;
@@ -60,7 +61,7 @@ pub(super) async fn call(
     let result = match method {
         Method::Commands => {
             if !request.arguments.is_empty() {
-                return Err(errors::invalid("chunk:commands takes no arguments"));
+                return Err(errors::invalid("minecraft:commands takes no arguments"));
             }
             app::reject_reserved(&request.operation_id)?;
             let player = player(&request)?;
@@ -82,7 +83,7 @@ pub(super) async fn call(
         Method::Command => start(service, gateway, credential, request, charge).await?.encode_to_vec(),
         Method::Effect => {
             if request.caller.is_some() || !request.operation_id.is_empty() {
-                return Err(errors::invalid("chunk:effect takes no caller or operation ID"));
+                return Err(errors::invalid("minecraft:effect takes no caller or operation ID"));
             }
             let EffectArguments { operation_id, sequence, failed } = decode(&request.arguments)?;
             app::prepared(&operation_id)?;
@@ -299,7 +300,7 @@ async fn origin(control: &Control, backend: &Backend, gateway: &str, player: &st
     let scope = CommandScope {
         proxy_id: gateway.to_owned(),
         player_uuid: player.to_owned(),
-        username: claim.request.identity.as_ref().map(|identity| identity.username.clone()).unwrap_or_default(),
+        username: claim.request.identity.as_ref().map(|identity| identity.display_name.clone()).unwrap_or_default(),
         session_id: claim.session.clone(),
         app: claim.scope.app.clone(),
         session_type: claim.session_type.clone(),

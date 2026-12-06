@@ -151,7 +151,7 @@ fn claim(name: &str) -> Claim {
     Claim {
         operation_id: name.into(),
         connection_id: "connection".into(),
-        player: PlayerIdentity { uuid: "alice".into(), username: "Alice".into(), ..Default::default() },
+        player: PlayerIdentity { player_id: "alice".into(), display_name: "Alice".into(), ..Default::default() },
         ..Default::default()
     }
 }

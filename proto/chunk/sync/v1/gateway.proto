@@ -1,3 +1,7 @@
+// The gateway contract: how a gateway admits, moves and releases the players it holds claims for, whatever the game or
+// client protocol. Adapters add their own methods and messages, such as chunk.minecraft.v1 for Minecraft's, which core
+// carries under the adapter's name.
+//
 // Payloads of the `gateway/<id>` topic: the claims gateway `<id>` holds, from the players it admitted or is moving
 // until each is released. Only that gateway's credential may subscribe, with GatewayArguments as its arguments and no
 // deployment or caller, and the topic is fenced. Each entry's key is a claim's operation ID and its value a
@@ -122,7 +126,7 @@ message ClaimArguments {
 }
 
 // A player the gateway authenticated and routed. The claim control makes from it, with the gateway's ID, the operation
-// ID and every profile property, encodes in at most 65,536 bytes rather than the protocol's 1 MiB of arguments.
+// ID and every claim, encodes in at most 65,536 bytes rather than the protocol's 1 MiB of arguments.
 message GatewayLogin {
   // Names the player's connection to this gateway, in 1 to 128 bytes; its moves keep it.
   string connection_id = 1;
@@ -138,24 +142,19 @@ message GatewayLogin {
   string reconnect_session = 5;
 }
 
-// A player as their login authenticated them.
+// A player as their login authenticated them. Core treats it as opaque: a gateway's adapter chooses the ID and the
+// claims, and the JVM's adapter reads them.
 message PlayerIdentity {
-  // The player's UUID, lowercase and hyphenated.
-  string uuid = 1;
-  // The player's name: 1 to 16 letters, digits or underscores.
-  string username = 2;
-  // The profile's properties, such as its skin, which the JVM receives.
-  repeated PlayerProperty properties = 3;
-}
-
-// A property of a player's profile.
-message PlayerProperty {
-  // The property's name.
-  string name = 1;
-  // The property's value.
-  string value = 2;
-  // The value's signature, when the session service signed it.
-  optional string signature = 3;
+  // Identifies the player, in 1 to 128 bytes. It is stable across the player's logins and names them in rosters,
+  // reconnects and the operator's `players` topic. Core compares IDs byte for byte, so an adapter sends one spelling
+  // of each. The Minecraft adapter uses the profile's UUID, lowercase and hyphenated.
+  string player_id = 1;
+  // The name shown for the player, in at most 64 bytes; empty when they have none. The Minecraft adapter uses the
+  // profile's name.
+  string display_name = 2;
+  // What the adapter knows about the player beyond their ID, by claim name, each prefixed with its adapter's name and
+  // a colon. Core stores and delivers it without reading it. The Minecraft adapter sends `minecraft:profile`.
+  map<string, bytes> claims = 3;
 }
 
 // The result of `chunk:claim`.
@@ -174,35 +173,20 @@ message ClaimAssignment {
   Position generation = 1;
   // The session the player joins.
   string session = 2;
-  // The Minecraft protocol version the destination JVM speaks.
-  int32 protocol = 3;
   // The destination JVM's player endpoint, which the gateway connects the player to.
-  string endpoint = 4;
+  string endpoint = 3;
   // The 32-byte secret that presents the player to the JVM at login.
-  bytes capability = 5;
+  bytes capability = 4;
   // The deployment of the release the session runs, which the gateway's hooks and commands for the player follow.
-  string deployment = 6;
+  string deployment = 5;
   // The session's destination, which a login whose player returned to a session of another deployment than the one
   // that routed it is admitted to there.
-  SessionDemand destination = 7;
-  // The resource packs the session's app declares, in the order the client stacks them. Before the player configures
-  // for the session, the gateway removes the packs the player holds that are not here and sends the ones they lack.
-  repeated ResourcePack packs = 8;
+  SessionDemand destination = 6;
   // How long core keeps the claim from when it answered unless the player is activated in the session, in milliseconds.
-  uint64 expires_in_ms = 9;
-}
-
-// A resource pack, as the client's `add_resource_pack` takes it.
-message ResourcePack {
-  // The pack's 16-byte UUID, the same across asset revisions.
-  bytes id = 1;
-  string url = 2;
-  // The lowercase hex SHA-1 the client checks the download against.
-  string sha1 = 3;
-  // Disconnect a player who declines or fails to load it.
-  bool required = 4;
-  // Plain text the client shows when asking the player to accept it; empty for none.
-  string prompt = 5;
+  uint64 expires_in_ms = 7;
+  // What the gateway's adapter needs to join the player beyond the above, opaque to core: a message of the adapter's
+  // package. The Minecraft adapter's is chunk.minecraft.v1.Assignment. Empty for an adapter that needs none.
+  bytes adapter = 8;
 }
 
 // Why control refused a claim.
@@ -242,7 +226,7 @@ message WithdrawResult {
 
 // Arguments of `chunk:reconnect`.
 message ReconnectArguments {
-  // The UUID of the player logging in, lowercase and hyphenated.
+  // The ID of the player logging in, as in PlayerIdentity.player_id.
   string player = 1;
 }
 
@@ -278,132 +262,4 @@ message ManifestResult {
   string deployment = 1;
   // The deployment's domain manifest as JSON, with its scopes, apps, hooks and commands. Empty when it declares none.
   bytes manifest_json = 2;
-}
-
-// Commands. A gateway runs the commands of the deployment its player's session runs, for a player whose claim it holds
-// and that has arrived. Only a gateway may call these, and each call names its current `gateway/<id>` stream in
-// `CallRequest.stream`, as the claim methods do. `chunk:commands` and `chunk:suggest` name the player in their caller,
-// and none takes a deployment: core derives a command's scope from control's state, the session the player's claim is
-// delivered to, the deployment its host runs and the domain of the session's app. Permission and suggestion queries,
-// and a command's handler, see the caller `{"kind":"gateway","player":"<uuid>"}`.
-// - `chunk:commands` takes no arguments and returns CommandsResult.
-// - `chunk:suggest` takes SuggestArguments and returns SuggestResult.
-// - `chunk:command` starts a command as an effectful call under an operation ID `chunk:prepare` issued. It takes
-//   CommandArguments and a caller naming the player, and returns CommandStarted once the backend admitted the command,
-//   which then belongs to the calling gateway credential. It resolves the operation ID first: under an unused one it
-//   derives the command's scope from the player's current claim, and a rejection leaves the ID unused, though one a
-//   subscription reserved keeps the command, input and player its first start named. A retry under an ID whose command
-//   started returns CommandStarted again without consulting the player's claim or deployment; one by another
-//   credential gets DENIED, and one that changes the command, input or player, or under an ID that ran an action or
-//   hook, gets OPERATION_MISMATCH. At most 4 retries and subscriptions wait while the backend admits the
-//   command; later ones get UNAVAILABLE, as does a waiting retry whose command was rejected. A start under an ID whose
-//   subscription closed before the command started gets STOPPED.
-// - `chunk:effect` acknowledges one effect from a `command/<op>` topic. It takes EffectArguments and no caller or
-//   operation ID, and returns EffectResult. The command's effect resolves with the acknowledgment.
-//
-// The `command/<op>` topic carries the command started under `<op>` to the gateway credential that owns it, and any
-// other credential gets DENIED. A subscription takes a CommandSubscription as its arguments and no deployment or
-// caller. One under an unused ID reserves it for the subscribing gateway credential: it sends an empty snapshot at
-// once, then nothing until the command starts, through a later start if one is rejected. Closing a subscription before
-// its command started cancels the command, including a start waiting for admission, which gets STOPPED, and core
-// refuses a later start under the ID with STOPPED for at least 60 seconds. A subscription waiting for a start counts as
-// one of the calls that may wait for it. One subscription follows a command at a time, and a newer one ends the older
-// with STOPPED. Every update is a snapshot without a position. Each entry's key is a pending effect's sequence number
-// in decimal and its value a CommandEffect, which waits for the gateway to render it to its player and acknowledge it.
-// At most 8 effects are pending at once; the command's later ones fail until the gateway acknowledges some. A command
-// finishes once its handler returned and the session methods it called or sent settled, bounded by their deadline. Then
-// its pending effects fail and the final snapshot holds one entry, keyed `outcome`, whose value is a CommandOutcome,
-// after which the stream ends. A subscription after the command finished gets that final snapshot while core retains
-// the outcome. The topic anchors the command's lifetime: core cancels a running command once its subscription closes,
-// as the gateway closes it at session cutover, or at disconnect for a command that follows its player, or at its
-// deadline. Cancelling stops the handler and fails its pending and later effects, including session methods core hasn't
-// called yet; a move already queued stays. A command no subscription opens for within 5 seconds of starting is
-// cancelled, as is one whose subscription ended because the gateway stream it names was superseded, unless the gateway
-// follows the command again from its new stream within 5 seconds. Such a stream ends with STOPPED.
-
-// Arguments of a `command/<op>` subscription.
-message CommandSubscription {
-  // The gateway's current `gateway/<id>` stream.
-  string stream = 1;
-}
-
-// The result of `chunk:commands`.
-message CommandsResult {
-  // The commands the player's session sees, as JSON: a map from command ID to its descriptor in the domain manifest.
-  bytes commands_json = 1;
-  // The IDs of the commands the player may run.
-  repeated string allowed = 2;
-}
-
-// Arguments of `chunk:suggest`.
-message SuggestArguments {
-  // The command the input selects.
-  string command_id = 1;
-  // One of the command's declared suggestion queries.
-  string query = 2;
-  // The command input typed so far, without its leading slash.
-  string input = 3;
-  // The cursor's position in `input`, in UTF-16 code units.
-  uint32 cursor = 4;
-}
-
-// The result of `chunk:suggest`.
-message SuggestResult {
-  // At most 64 suggestions.
-  repeated string values = 1;
-}
-
-// Arguments of `chunk:command`.
-message CommandArguments {
-  // The command to run.
-  string command_id = 1;
-  // The command input, without its leading slash, which core parses again.
-  string input = 2;
-}
-
-// The result of `chunk:command`: the command started, and its effects and outcome follow on its `command/<op>` topic.
-message CommandStarted {}
-
-// How a command finished, the final entry on its `command/<op>` topic.
-message CommandOutcome {
-  oneof outcome {
-    // What the command's handler returned, as JSON.
-    bytes result_json = 1;
-    // Why the command failed, or that it was cancelled.
-    Error error = 2;
-  }
-}
-
-// An effect the gateway renders to the player a command runs for.
-message CommandEffect {
-  oneof effect {
-    // A chat message.
-    string message = 1;
-    // An action bar message.
-    string action_bar = 2;
-    // A title.
-    CommandTitle title = 3;
-  }
-}
-
-// A title, with an optional subtitle.
-message CommandTitle {
-  string title = 1;
-  optional string subtitle = 2;
-}
-
-// Arguments of `chunk:effect`.
-message EffectArguments {
-  // The operation ID of the command the effect belongs to.
-  string operation_id = 1;
-  // The effect's sequence number, its key on the command's topic.
-  uint32 sequence = 2;
-  // The gateway couldn't render the effect.
-  bool failed = 3;
-}
-
-// The result of `chunk:effect`.
-message EffectResult {
-  // No such effect is pending, as when it was already acknowledged or its command finished, so nothing changed.
-  bool unknown = 1;
 }

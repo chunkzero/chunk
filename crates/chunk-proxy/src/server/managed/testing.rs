@@ -39,7 +39,7 @@ async fn arrived(
     let login = Claim {
         operation_id: uuid::Uuid::new_v4().to_string(),
         connection_id: platform.connection_id(),
-        player: PlayerIdentity { uuid: uuid.into(), username: username.into(), properties: vec![] },
+        player: PlayerIdentity { player_id: uuid.into(), display_name: username.into(), ..Default::default() },
         demand,
         ..Claim::default()
     };

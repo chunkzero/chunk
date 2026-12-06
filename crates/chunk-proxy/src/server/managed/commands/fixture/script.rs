@@ -6,9 +6,12 @@
 //! is cancelled unless followed within [`GRACE`].
 
 use super::Service;
-use chunk_proto::sync::v1::{
-    self as sync, CallRequest, CommandArguments, CommandEffect, CommandOutcome, CommandStarted, CommandSubscription,
-    CommandsResult, EffectArguments, EffectResult, SuggestResult, Update, command_effect, command_outcome, error::Code,
+use chunk_proto::{
+    minecraft::v1::{
+        CommandArguments, CommandEffect, CommandOutcome, CommandStarted, CommandSubscription, CommandsResult,
+        EffectArguments, EffectResult, SuggestResult, command_effect, command_outcome,
+    },
+    sync::v1::{self as sync, CallRequest, Update, error::Code},
 };
 use prost::Message;
 use std::{
@@ -71,7 +74,7 @@ impl Service {
     pub(super) async fn command(&self, call: &CallRequest) -> Result<Vec<u8>, sync::Error> {
         let player = call.caller.as_ref().map(|caller| caller.player.as_str());
         match call.method.as_str() {
-            "chunk:commands" => {
+            "minecraft:commands" => {
                 assert_eq!(player, Some("player"));
                 if self.catalog_unavailable.load(Ordering::SeqCst) {
                     return Err(sync::Error { code: Code::Unavailable.into(), message: "commit pending".into() });
@@ -81,11 +84,11 @@ impl Service {
                 let commands_json = serde_json::to_vec(&self.commands).unwrap();
                 Ok(CommandsResult { commands_json, allowed }.encode_to_vec())
             }
-            "chunk:suggest" => {
+            "minecraft:suggest" => {
                 assert_eq!(player, Some("player"));
                 Ok(SuggestResult { values: vec!["alpha".into(), "alpine".into(), "beta".into()] }.encode_to_vec())
             }
-            "chunk:command" => {
+            "minecraft:command" => {
                 assert_eq!(player, Some("player"));
                 assert!(call.operation_id.starts_with("prep:"));
                 let input = CommandArguments::decode(call.arguments.as_slice()).unwrap().input;
@@ -104,7 +107,7 @@ impl Service {
                 }
                 Ok(CommandStarted {}.encode_to_vec())
             }
-            "chunk:effect" => {
+            "minecraft:effect" => {
                 assert!(call.caller.is_none() && call.operation_id.is_empty());
                 let EffectArguments { operation_id, sequence, failed } =
                     EffectArguments::decode(call.arguments.as_slice()).unwrap();

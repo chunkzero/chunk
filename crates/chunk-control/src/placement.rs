@@ -216,10 +216,9 @@ fn validate(request: &ClaimRequest) -> Result<()> {
         || request.proxy_id.len() > 128
         || request.connection_id.is_empty()
         || request.connection_id.len() > 128
-        || identity.username.is_empty()
-        || identity.username.len() > 16
-        || !identity.username.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-        || uuid::Uuid::parse_str(&identity.uuid).ok().is_none_or(|uuid| uuid.to_string() != identity.uuid)
+        || identity.player_id.is_empty()
+        || identity.player_id.len() > 128
+        || identity.display_name.len() > 64
         || demand.key.is_empty()
         || demand.key.len() > 128
     {
@@ -275,7 +274,7 @@ pub(crate) struct Owner {
 /// Checks that `request` may take ownership of its player: a login needs an unowned player, a move needs its exact
 /// arrived source with no other move pending.
 pub(crate) fn owner(state: &State, request: &ClaimRequest) -> Result<Owner> {
-    let player = &request.identity.as_ref().ok_or(Error::Invalid("identity"))?.uuid;
+    let player = &request.identity.as_ref().ok_or(Error::Invalid("identity"))?.player_id;
     let Some(source) = &request.source else {
         if state.players.get(player).is_some_and(|p| p.current.is_some() || p.pending.is_some()) {
             return Err(Error::Invalid(crate::ALREADY_OWNED));

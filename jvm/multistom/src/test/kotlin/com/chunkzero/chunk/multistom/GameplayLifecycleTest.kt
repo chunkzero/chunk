@@ -124,7 +124,7 @@ class GameplayLifecycleTest {
                 .newBuilder()
                 .setSession(session)
                 .setGeneration(Position.newBuilder().setEpoch(1).setRevision(generation))
-                .setPlayer(PlayerIdentity.newBuilder().setUuid(uuid).setUsername("test"))
+                .setPlayer(PlayerIdentity.newBuilder().setPlayerId(uuid).setDisplayName("test"))
                 .build()
 
             fun apply() =

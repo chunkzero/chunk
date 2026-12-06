@@ -2,9 +2,10 @@ package com.chunkzero.chunk.runtime;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import chunk.minecraft.v1.Gateway.PlayerProperty;
+import chunk.minecraft.v1.Gateway.Profile;
 import chunk.sync.v1.CoreOuterClass.Position;
 import chunk.sync.v1.Gateway.PlayerIdentity;
-import chunk.sync.v1.Gateway.PlayerProperty;
 import chunk.sync.v1.Jvm.JvmDelivery;
 import chunk.sync.v1.Jvm.JvmDeliveryPhase;
 import chunk.sync.v1.Jvm.JvmSession;
@@ -185,13 +186,18 @@ class ChunkLoginTest {
                 .setGeneration(Position.newBuilder().setEpoch(1).setRevision(revision))
                 .setPlayer(
                         PlayerIdentity.newBuilder()
-                                .setUuid(uuid.toString())
-                                .setUsername("player")
-                                .addProperties(
-                                        PlayerProperty.newBuilder()
-                                                .setName("textures")
-                                                .setValue("value")
-                                                .setSignature("signature")))
+                                .setPlayerId(uuid.toString())
+                                .setDisplayName("player")
+                                .putClaims(
+                                        "minecraft:profile",
+                                        Profile.newBuilder()
+                                                .addProperties(
+                                                        PlayerProperty.newBuilder()
+                                                                .setName("textures")
+                                                                .setValue("value")
+                                                                .setSignature("signature"))
+                                                .build()
+                                                .toByteString()))
                 .build();
     }
 

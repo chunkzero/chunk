@@ -276,7 +276,11 @@ fn claim() -> Claim {
     Claim {
         operation_id: "claim".into(),
         connection_id: "connection".into(),
-        player: sync::PlayerIdentity { uuid: "player".into(), username: "Player".into(), ..Default::default() },
+        player: sync::PlayerIdentity {
+            player_id: "player".into(),
+            display_name: "Player".into(),
+            ..Default::default()
+        },
         demand: sync::SessionDemand {
             key: "lobby".into(),
             session_type: "lobby/default".into(),

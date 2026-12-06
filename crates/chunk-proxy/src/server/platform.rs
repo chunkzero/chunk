@@ -171,10 +171,10 @@ impl Platform {
 
     async fn legacy_approve_move(&self, claim: &Claim) -> io::Result<()> {
         let (identity, demand) = (&claim.player, &claim.demand);
-        let player = Some(identity.uuid.as_str());
-        self.admit(&json!({"uuid": identity.uuid, "username": identity.username}), player).await?;
+        let player = Some(identity.player_id.as_str());
+        self.admit(&json!({"uuid": identity.player_id, "username": identity.display_name}), player).await?;
         let route: Route = self.hook("move", &json!({
-            "uuid": identity.uuid, "username": identity.username,
+            "uuid": identity.player_id, "username": identity.display_name,
             "destination": {"key": demand.key, "session_type": demand.session_type, "machine_profile": demand.machine_profile}
         }), player).await?;
         if route.key != demand.key

@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use chunk_proto::sync::v1::ResourcePack;
+use chunk_proto::minecraft::v1::ResourcePack;
 use chunk_protocol::{
     Encode, McString, Packet, Uuid,
     commands::PlainText,

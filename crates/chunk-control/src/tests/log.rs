@@ -8,11 +8,7 @@ async fn reopens_state_larger_than_the_default_scan_budget() {
     let fixture = Fixture::new();
     let control = fixture.control().await;
     let mut first = request("claim-0", &uuid::Uuid::new_v4().to_string());
-    first.identity.as_mut().unwrap().properties.push(chunk_proto::control::v1::Property {
-        name: "textures".into(),
-        value: "a".repeat(60 * 1024),
-        signature: None,
-    });
+    first.identity.as_mut().unwrap().claims.insert("minecraft:profile".into(), vec![b'a'; 60 * 1024]);
     control.claim(first.clone()).await.unwrap();
     control.cancel(first.clone()).await.unwrap();
 
@@ -26,7 +22,7 @@ async fn reopens_state_larger_than_the_default_scan_budget() {
                 request.operation_id = format!("claim-{index}");
                 request.connection_id = format!("connection-{index}");
                 let player = uuid::Uuid::new_v4().to_string();
-                request.identity.as_mut().unwrap().uuid.clone_from(&player);
+                request.identity.as_mut().unwrap().player_id.clone_from(&player);
                 assert!(request.encoded_len() <= 65_536);
                 state.claims.insert(
                     request.operation_id.clone(),
@@ -128,7 +124,7 @@ async fn generations_from_a_lost_tail_stay_fenced_after_a_restore_reuses_their_r
     assert!(state.claims.contains_key("kept") && !state.claims.contains_key("lost"));
     assert!(control.authority.feed().after(Generation { epoch: 1, revision: state.revision }).is_none());
     let (position, restored) = (state.position(), state.revision);
-    let lost_player = lost.identity.as_ref().unwrap().uuid.clone();
+    let lost_player = lost.identity.as_ref().unwrap().player_id.clone();
     let relogin = request("relogin", &lost_player);
     assert!(matches!(control.claim(relogin.clone()).await, Err(Error::Busy)));
     control.reconcile_all().await.unwrap();

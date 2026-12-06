@@ -22,9 +22,9 @@ fn login() -> ClaimRequest {
         proxy_id: "proxy".into(),
         connection_id: "connection".into(),
         identity: Some(Identity {
-            uuid: "00000000-0000-0000-0000-000000000001".into(),
-            username: "player".into(),
-            properties: vec![],
+            player_id: "00000000-0000-0000-0000-000000000001".into(),
+            display_name: "player".into(),
+            ..Default::default()
         }),
         demand: Some(SessionDemand {
             key: "lobby".into(),

@@ -164,7 +164,7 @@ impl Platform {
             if event == HookEvent::PlayerDisconnect {
                 payload["reason"] = "connection closed".into();
             }
-            let player = held.then(|| claim.player.uuid.clone());
+            let player = held.then(|| claim.player.player_id.clone());
             for (id, hook) in &manifest.hooks {
                 if hook.event == event && hook.domain == scope {
                     calls.push((id.clone(), event, payload.clone(), player.clone(), hook.follow_player));

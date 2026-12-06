@@ -1,6 +1,6 @@
 use super::{Tasks, scope::Origin};
 use crate::server::transport::invalid_data;
-use chunk_proto::sync::v1::{CommandEffect, command_effect::Effect};
+use chunk_proto::minecraft::v1::{CommandEffect, command_effect::Effect};
 use chunk_protocol::{
     commands::{ActionBar, PlainText, SubtitleText, SystemMessage, TitleText},
     encode_packet,

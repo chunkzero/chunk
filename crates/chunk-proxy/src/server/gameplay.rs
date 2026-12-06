@@ -1,6 +1,12 @@
 use std::{io, net::SocketAddr};
 
-use chunk_proto::sync::v1::{PlayerIdentity, PlayerProperty, PlayerSetup};
+use chunk_proto::{
+    minecraft::{
+        PROFILE_CLAIM,
+        v1::{PlayerProperty, Profile},
+    },
+    sync::v1::{PlayerIdentity, PlayerSetup},
+};
 use chunk_protocol::{
     McString, RemainingBytes, VarInt, decode_packet,
     versions::v26_2::{
@@ -18,19 +24,20 @@ use super::{
 };
 
 pub(super) fn identity(profile: &LoginSuccess) -> PlayerIdentity {
+    let properties = profile
+        .properties
+        .as_slice()
+        .iter()
+        .map(|p| PlayerProperty {
+            name: p.name.as_str().into(),
+            value: p.value.as_str().into(),
+            signature: p.signature.as_ref().map(|s| s.as_str().into()),
+        })
+        .collect();
     PlayerIdentity {
-        uuid: uuid::Uuid::from_bytes(profile.uuid.0).to_string(),
-        username: profile.username.as_str().into(),
-        properties: profile
-            .properties
-            .as_slice()
-            .iter()
-            .map(|p| PlayerProperty {
-                name: p.name.as_str().into(),
-                value: p.value.as_str().into(),
-                signature: p.signature.as_ref().map(|s| s.as_str().into()),
-            })
-            .collect(),
+        player_id: uuid::Uuid::from_bytes(profile.uuid.0).to_string(),
+        display_name: profile.username.as_str().into(),
+        claims: [(PROFILE_CLAIM.to_owned(), Profile { properties }.encode_to_vec())].into(),
     }
 }
 

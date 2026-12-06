@@ -53,7 +53,7 @@ pub fn login() -> ClaimRequest {
         operation_id: "login".into(),
         proxy_id: "proxy".into(),
         connection_id: "connection".into(),
-        identity: Some(Identity { uuid: PLAYER.into(), username: "player".into(), properties: vec![] }),
+        identity: Some(Identity { player_id: PLAYER.into(), display_name: "player".into(), ..Default::default() }),
         demand: Some(demand("lobby")),
         source: None,
         deployment: String::new(),

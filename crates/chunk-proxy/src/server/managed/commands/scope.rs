@@ -28,7 +28,7 @@ impl Origin {
             claim: claim.clone(),
             identity: identity.clone(),
             id: uuid::Uuid::new_v4().to_string(),
-            player: claim.player.uuid.clone(),
+            player: claim.player.player_id.clone(),
             domain,
             cancellation: CancellationToken::new(),
         }

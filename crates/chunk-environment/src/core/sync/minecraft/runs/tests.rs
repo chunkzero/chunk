@@ -15,7 +15,7 @@ fn follow(runs: &Arc<Runs>, backend: &Backend) -> Subscription {
     runs.follow(OPERATION, None, "gateway", &stream, CancellationToken::new(), charge).unwrap().1
 }
 
-/// Starts `say` with `input` under [`OPERATION`] as `chunk:command` does, returning its run and whether this start
+/// Starts `say` with `input` under [`OPERATION`] as `minecraft:command` does, returning its run and whether this start
 /// admits it.
 fn begin(runs: &Runs, input: &str) -> Result<(Arc<Run>, bool), Error> {
     let request = CommandRequest::new("say", input, "player");

@@ -51,7 +51,7 @@ async fn a_follow_player_commands_move_cuts_the_player_over_and_its_later_effect
     let effect = CommandEffect::decode(&value[..]).unwrap().effect;
     assert_eq!(effect, Some(command_effect::Effect::Message("followed".into())));
     let ack = EffectArguments { operation_id: operation, sequence: key.parse().unwrap(), failed: false };
-    assert!(!decoded::<EffectResult>(&gateway.call("", "chunk:effect", &ack).await).unknown);
+    assert!(!decoded::<EffectResult>(&gateway.call("", "minecraft:effect", &ack).await).unknown);
     assert_eq!(returned(&outcome(&mut effects).await), b"null");
     Arrived { fixture, updates, gateway, jvm }.stop().await;
 }

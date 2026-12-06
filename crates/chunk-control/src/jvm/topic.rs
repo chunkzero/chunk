@@ -153,13 +153,11 @@ fn deliveries(state: &State, host: &str) -> Result<BTreeMap<String, sync::JvmDel
             continue;
         }
         let identity = ClaimRequest::decode(claim.request.as_slice())?.identity.unwrap_or_default();
-        let properties = identity.properties.into_iter().map(|property| sync::PlayerProperty {
-            name: property.name,
-            value: property.value,
-            signature: property.signature,
-        });
-        let player =
-            sync::PlayerIdentity { uuid: identity.uuid, username: identity.username, properties: properties.collect() };
+        let player = sync::PlayerIdentity {
+            player_id: identity.player_id,
+            display_name: identity.display_name,
+            claims: identity.claims,
+        };
         let delivery = sync::JvmDelivery {
             session: claim.session.clone(),
             generation: crate::gateway::position(claim.generation),

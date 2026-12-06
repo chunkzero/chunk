@@ -147,7 +147,7 @@ pub(crate) fn queue(state: &mut State, request: MoveRequest) -> Result<ClaimRequ
     // Trusted unbound retries can recover the source after arrival in the destination.
     if let Some(intent) = state.moves.get(&request.operation_id) {
         let previous = ClaimRequest::decode(intent.request.as_slice())?;
-        if previous.identity.as_ref().map(|i| &i.uuid) != Some(&request.player_id)
+        if previous.identity.as_ref().map(|i| &i.player_id) != Some(&request.player_id)
             || previous.demand.as_ref() != Some(&request.demand)
             || request.source.as_ref().is_some_and(|expected| {
                 previous.source.as_ref() != Some(&expected.claim) || previous.connection_id != expected.connection_id

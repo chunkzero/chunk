@@ -1,6 +1,6 @@
 use super::{Tasks, effects, scope::Origin};
 use crate::server::{platform::CommandUpdate, transport::invalid_data};
-use chunk_proto::sync::v1::{CommandArguments, CommandEffect, CommandOutcome, command_outcome};
+use chunk_proto::minecraft::v1::{CommandArguments, CommandEffect, CommandOutcome, command_outcome};
 use std::{
     collections::{BTreeMap, BTreeSet},
     convert::Infallible,

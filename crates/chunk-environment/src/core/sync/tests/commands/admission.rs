@@ -198,7 +198,7 @@ async fn a_suggestion_is_charged_for_its_input_before_it_waits_for_the_backend()
     let idle = backend.request_bytes();
     let input = format!("say {}", "x".repeat(512 * 1024));
     let arguments = SuggestArguments { command_id: SAY.into(), query: "choices".into(), input, cursor: 5 };
-    let suggest = tokio::spawn(async move { gateway.call("", "chunk:suggest", &arguments).await });
+    let suggest = tokio::spawn(async move { gateway.call("", "minecraft:suggest", &arguments).await });
     until(|| backend.request_bytes() >= idle + 512 * 1024).await;
     assert!(!spin.is_finished(), "the suggestion was charged only once the backend was free");
     suggest.await.unwrap();
@@ -294,7 +294,7 @@ async fn reservations_closed_before_their_commands_started_stay_charged_until_fo
         assert!(next(&mut topic).await.upserts.is_empty());
     }
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let records = idle + 32 * crate::core::sync::runs::RECORD;
+    let records = idle + 32 * crate::core::sync::minecraft::RECORD;
     assert!(backend.request_bytes() >= records, "closed reservations were released at once");
 
     tokio::time::pause();

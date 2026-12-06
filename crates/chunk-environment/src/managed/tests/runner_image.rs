@@ -60,9 +60,9 @@ fn login(player: u8) -> ClaimRequest {
         proxy_id: "proxy".into(),
         connection_id: format!("connection-{player}"),
         identity: Some(Identity {
-            uuid: format!("00000000-0000-0000-0000-{player:012}"),
-            username: format!("player{player}"),
-            properties: vec![],
+            player_id: format!("00000000-0000-0000-0000-{player:012}"),
+            display_name: format!("player{player}"),
+            ..Default::default()
         }),
         demand: Some(SessionDemand {
             key: "lobby".into(),

@@ -641,8 +641,10 @@ public final class ChunkSessions implements AutoCloseable {
     private void prepare(String operation, JvmDelivery delivery) {
         if (closed || !link.acceptsWork()) throw new IllegalStateException("Not accepting work");
         var identity = delivery.getPlayer();
-        if (!USERNAME.matcher(identity.getUsername()).matches()
-                || !UUID.fromString(identity.getUuid()).toString().equals(identity.getUuid()))
+        if (!USERNAME.matcher(identity.getDisplayName()).matches()
+                || !UUID.fromString(identity.getPlayerId())
+                        .toString()
+                        .equals(identity.getPlayerId()))
             throw new IllegalArgumentException("Invalid player identity");
         if (deliveries.size() >= MAX_DELIVERIES)
             throw new IllegalStateException("Process delivery capacity reached");

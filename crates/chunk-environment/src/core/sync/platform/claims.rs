@@ -3,7 +3,7 @@
 //! claim, which must be the calling gateway's.
 
 use super::{
-    super::{SyncService, app},
+    super::{SyncService, app, minecraft},
     decode, errors,
 };
 use chunk_control::{
@@ -13,8 +13,8 @@ use chunk_proto::{
     control::v1 as control,
     sync::v1::{
         AbandonMoveArguments, ActivateResult, CallRequest, ClaimArguments, ClaimAssignment, ClaimRefusal, ClaimResult,
-        DepartResult, Error, GatewayLogin, Position, ReconnectArguments, ReservationResult, ResourcePack,
-        SessionDemand, WithdrawResult, claim_result::Outcome, error::Code,
+        DepartResult, Error, GatewayLogin, Position, ReconnectArguments, ReservationResult, SessionDemand,
+        WithdrawResult, claim_result::Outcome, error::Code,
     },
 };
 use prost::Message;
@@ -196,17 +196,9 @@ fn held(service: &SyncService, gateway: &str, operation: &str) -> Result<Option<
 
 fn login_request(gateway: &str, operation: &str, login: GatewayLogin) -> control::ClaimRequest {
     let identity = login.player.map(|player| control::Identity {
-        uuid: player.uuid,
-        username: player.username,
-        properties: player
-            .properties
-            .into_iter()
-            .map(|property| control::Property {
-                name: property.name,
-                value: property.value,
-                signature: property.signature,
-            })
-            .collect(),
+        player_id: player.player_id,
+        display_name: player.display_name,
+        claims: player.claims,
     });
     let demand = login.demand.map(|demand| control::SessionDemand {
         key: demand.key,
@@ -240,32 +232,17 @@ fn assigned(service: &SyncService, assignment: control::Assignment) -> Result<Cl
         machine_profile: demand.machine_profile,
     });
     let session_type = destination.as_ref().map_or("", |destination| destination.session_type.as_str());
+    let adapter = minecraft::encode_assignment(service, configuration.protocol, &deployment, session_type)?;
     Ok(ClaimAssignment {
         generation: Some(Position { epoch: generation.epoch, revision: generation.revision }),
         session: session.id,
-        protocol: configuration.protocol,
         endpoint: preparation.endpoint,
         capability: preparation.capability,
-        packs: packs(service, &deployment, session_type)?,
         deployment,
         destination,
         expires_in_ms: assignment.expires_at_ms.saturating_sub(now_ms()),
+        adapter,
     })
-}
-
-/// The resource packs the app of `session_type` declares, as `deployment` pins them.
-fn packs(service: &SyncService, deployment: &str, session_type: &str) -> Result<Vec<ResourcePack>, Error> {
-    let app = session_type.split_once('/').map_or(session_type, |(app, _)| app);
-    let release = service.control.release(deployment).map_err(|failure| errors::operation(&failure))?;
-    let packs = release.map(|release| release.assets.packs(app)).unwrap_or_default();
-    let packs = packs.into_iter().map(|pack| ResourcePack {
-        id: pack.id.to_vec(),
-        url: pack.url,
-        sha1: pack.sha1,
-        required: pack.required,
-        prompt: pack.prompt.unwrap_or_default(),
-    });
-    Ok(packs.collect())
 }
 
 fn now_ms() -> u64 {
