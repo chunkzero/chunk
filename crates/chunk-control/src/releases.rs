@@ -58,12 +58,14 @@ impl Control {
                 }
                 Some(_) => {}
                 None => {
-                    let release = ReleaseState { release: Arc::new(release), retired: false, drain: None };
+                    let release =
+                        ReleaseState { release: Arc::new(release), retired: false, drain: None, idle_since_ms: None };
                     state.releases.insert(name.clone(), release);
                 }
             }
             if let Some(release) = state.releases.get_mut(&name) {
                 release.drain = None;
+                release.idle_since_ms = None;
             }
             state::modify(
                 &mut state.releases,
@@ -74,7 +76,10 @@ impl Control {
             state.stopping.remove(&name);
             state.current = Some(name);
             Ok(())
-        })
+        })?;
+        // The pool pass fills the new release's pools and stops the warm hosts of the others.
+        self.wake_capacity();
+        Ok(())
     }
 
     /// The deployments asked to stop at once, rather than drain, which stay so across a restart and a restore until

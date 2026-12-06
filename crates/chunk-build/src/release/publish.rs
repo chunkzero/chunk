@@ -81,7 +81,13 @@ pub fn publish_release(inputs: &ReleaseInputs, dist: &Path) -> io::Result<Releas
             let reconnect = requirements.reconnect.unwrap_or(true);
             sessions.insert(
                 id.clone(),
-                SessionDeclaration { machine_profile: machine_profile.into(), capacity, reconnect },
+                SessionDeclaration {
+                    machine_profile: machine_profile.into(),
+                    capacity,
+                    reconnect,
+                    warm: 0,
+                    one_session: false,
+                },
             );
         }
         insert(&mut files, jar.clone(), bytes)?;

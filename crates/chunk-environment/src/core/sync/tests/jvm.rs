@@ -42,7 +42,7 @@ impl Launches {
 
 #[tonic::async_trait]
 impl chunk_control::Host for Launches {
-    async fn ensure(&self, id: &str, _: &chunk_control::Release, _: &str, _: &str) -> chunk_control::Result<Progress> {
+    async fn ensure(&self, id: &str, _: &chunk_control::HostLaunch<'_>) -> chunk_control::Result<Progress> {
         let host = self.0.lock().unwrap().host.get_or_insert_with(|| id.into()).clone();
         if self.stopped(id) {
             return Ok(Progress::Failed("released".into()));

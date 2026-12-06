@@ -47,13 +47,33 @@ pub enum Progress {
     Failed(String),
 }
 
+/// A startup cache, such as a JVM AOT cache, that runtimes of one release's app and profile can start from. It is
+/// the reference the host's provider stores the cache under; control never reads the cache itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StartupCache(pub String);
+
+/// What one host runs.
+pub struct HostLaunch<'a> {
+    pub release: &'a Release,
+    pub app: &'a str,
+    pub profile: &'a str,
+    /// The startup cache an earlier runtime of this release's app and profile reported through
+    /// [`Host::startup_cache`], which the runtime may start from.
+    pub startup_cache: Option<StartupCache>,
+}
+
 /// Host effects use a stable ID allocated by the durable control authority. Each ID is one capacity request: one JVM
 /// lifetime, never relaunched.
 #[tonic::async_trait]
 pub trait Host: Send + Sync {
-    /// Starts providing `id`'s runtime of `release`'s `app` if it has not started yet, and reports its progress without
+    /// Starts providing `id`'s runtime of `launch` if it has not started yet, and reports its progress without
     /// waiting. Repeated calls with the same ID never start a second runtime.
-    async fn ensure(&self, id: &str, release: &Release, app: &str, profile: &str) -> Result<Progress>;
+    async fn ensure(&self, id: &str, launch: &HostLaunch<'_>) -> Result<Progress>;
+    /// The startup cache `id`'s runtime produced, once it has one. Control passes the latest one reported for a
+    /// release's app and profile to later launches of them.
+    fn startup_cache(&self, _id: &str) -> Option<StartupCache> {
+        None
+    }
     /// Stops `id`'s runtime, or confirms it never started. `true` only with affirmative evidence that no process for
     /// `id` runs; `false` asks the caller to try again.
     async fn release(&self, id: &str) -> Result<bool>;

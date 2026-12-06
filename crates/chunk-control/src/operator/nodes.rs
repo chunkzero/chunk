@@ -211,6 +211,8 @@ fn nodes(
             health: status.health,
             observed_at_ms: status.observed_at_ms,
             consecutive_failures: status.consecutive_failures,
+            warm_pool: status.warm_pool.unwrap_or_default(),
+            one_session: status.one_session,
         };
         nodes.insert(status.host, node);
     }

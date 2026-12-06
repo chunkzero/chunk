@@ -719,6 +719,7 @@ mod gateway;
 mod launch;
 mod log;
 mod moves;
+mod pools;
 mod recovery;
 mod releases;
 mod retention;

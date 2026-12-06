@@ -8,7 +8,7 @@ use tokio::{sync::Semaphore, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    Control, Result,
+    Control, HostLaunch, Result,
     host::Progress,
     placement::runs_host,
     state::{self, Capacity, HostState, Phase, State},
@@ -31,6 +31,9 @@ impl Control {
                 }
                 () = self.capacity.notified() => {}
                 _ = timer.tick() => {}
+            }
+            if let Err(error) = self.tend_pools() {
+                tracing::debug!(%error, "warm pools will be tended again");
             }
             let Ok(state) = self.state() else {
                 continue;
@@ -65,13 +68,22 @@ impl Control {
         let Some(host) = state.hosts.get(id).filter(|host| called(host)) else {
             return Ok(());
         };
+        if let Some(cache) = self.host.startup_cache(id) {
+            self.startup_caches.record(host, cache);
+        }
         match host.capacity {
             // An exit nothing asked for; only the host's affirmative evidence releases ready capacity.
-            Capacity::Ready if self.host.stopped(id) => self.update(|state| released(state, id, Capacity::Ready)),
+            Capacity::Ready if self.host.stopped(id) => {
+                self.backoff.failed(host, crate::now_ms());
+                self.update(|state| released(state, id, Capacity::Ready))
+            }
             // Retired capacity that never became ready is released without starting it.
             from @ (Capacity::Releasing | Capacity::Requested) if from == Capacity::Releasing || host.retired => {
                 if !self.release_host(id).await? {
                     return Ok(());
+                }
+                if let Some(cache) = self.host.startup_cache(id) {
+                    self.startup_caches.record(host, cache);
                 }
                 self.update(|state| released(state, id, from))
             }
@@ -83,7 +95,15 @@ impl Control {
 
     async fn ensure(&self, state: &State, id: &str, host: &HostState) -> Result<()> {
         let progress = match state.host_release(id) {
-            Ok(release) => self.host.ensure(id, release, &host.app, &host.profile).await?,
+            Ok(release) => {
+                let launch = HostLaunch {
+                    release,
+                    app: &host.app,
+                    profile: &host.profile,
+                    startup_cache: self.startup_caches.get(host),
+                };
+                self.host.ensure(id, &launch).await?
+            }
             Err(_) => Progress::Failed("unknown release".into()),
         };
         let failure = match progress {
@@ -93,6 +113,7 @@ impl Control {
             Progress::Failed(reason) => Some(reason),
         };
         let Some(reason) = failure else {
+            self.backoff.ready(host);
             return self.update(|state| {
                 if let Some(host) = state.hosts.get_mut(id).filter(|host| host.capacity == Capacity::Requested) {
                     host.capacity = Capacity::Ready;
@@ -101,6 +122,7 @@ impl Control {
             });
         };
         tracing::warn!(host = id, reason, "host cannot provide its capacity; releasing it");
+        self.backoff.failed(host, crate::now_ms());
         self.update(|state| {
             stop(state, id, Some(reason));
             Ok(())

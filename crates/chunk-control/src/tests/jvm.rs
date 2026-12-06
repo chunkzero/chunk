@@ -18,7 +18,7 @@ use prost::Message;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    Control, Error, Host, JvmIdentity, Progress, Registration, Release, Result, RuntimeConnection, jvm::Topic,
+    Control, Error, Host, HostLaunch, JvmIdentity, Progress, Registration, Result, RuntimeConnection, jvm::Topic,
 };
 
 /// The credential of every host's JVM.
@@ -308,7 +308,8 @@ impl Host for FakeHost {
         })
     }
 
-    async fn ensure(&self, id: &str, release: &Release, _: &str, _: &str) -> Result<Progress> {
+    async fn ensure(&self, id: &str, launch: &HostLaunch<'_>) -> Result<Progress> {
+        let release = launch.release;
         self.ids.lock().unwrap().insert(id.into());
         self.deployments.lock().unwrap().insert(id.into(), release.deployment.deployment.clone());
         if self.stopped(id) {

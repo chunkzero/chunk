@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::Result;
 use chunk_control::{
-    Control, Host, JvmIdentity, Progress, Registration, Release, RuntimeConnection, jvm::Topic, operator::Players,
+    Control, Host, JvmIdentity, Progress, Registration, RuntimeConnection, jvm::Topic, operator::Players,
 };
 use chunk_proto::sync::v1::{
     self as sync, ClaimPhase, JvmDelivery, JvmDeliveryPhase, JvmDeliveryStatus, JvmHealth, JvmRegistration, JvmReport,
@@ -73,7 +73,7 @@ impl SyntheticHost {
 
 #[tonic::async_trait]
 impl Host for SyntheticHost {
-    async fn ensure(&self, id: &str, _: &Release, _: &str, _: &str) -> chunk_control::Result<Progress> {
+    async fn ensure(&self, id: &str, _: &chunk_control::HostLaunch<'_>) -> chunk_control::Result<Progress> {
         if self.stopped(id) {
             return Ok(Progress::Failed("synthetic runtime stopped".into()));
         }

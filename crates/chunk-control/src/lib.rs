@@ -1,6 +1,7 @@
 //! Durable local placement and player ownership, independent of gameplay data.
 
 mod assets;
+mod caches;
 mod callers;
 mod capacity;
 mod delivery;
@@ -18,6 +19,7 @@ mod nodes;
 mod operations;
 pub mod operator;
 mod placement;
+mod pools;
 mod process;
 mod reconcile;
 mod recovery;
@@ -44,7 +46,10 @@ use chunk_proto::control::v1::DeploymentRef;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex as AsyncMutex;
 
-pub use host::{Host, JvmIdentity, MachineProfile, ProcessHostConfig, Progress, Registration, RuntimeConnection};
+pub use host::{
+    Host, HostLaunch, JvmIdentity, MachineProfile, ProcessHostConfig, Progress, Registration, RuntimeConnection,
+    StartupCache,
+};
 pub use launches::{Launch, recorded_launches};
 pub use machines::MachineKind;
 pub use moves::{MoveRequest, MoveSource};
@@ -248,6 +253,9 @@ pub struct Control {
     capacity: tokio::sync::Notify,
     /// Login claims reserved since control opened.
     logins: std::sync::atomic::AtomicU64,
+    /// Recent launch failures of each warm pool.
+    backoff: pools::Backoff,
+    startup_caches: caches::StartupCaches,
 }
 
 impl Control {
@@ -280,6 +288,8 @@ impl Control {
             draining: std::sync::atomic::AtomicBool::new(false),
             capacity: tokio::sync::Notify::new(),
             logins: std::sync::atomic::AtomicU64::new(0),
+            backoff: pools::Backoff::default(),
+            startup_caches: caches::StartupCaches::default(),
         }))
     }
 

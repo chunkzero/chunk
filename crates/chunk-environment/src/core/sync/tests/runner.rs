@@ -25,7 +25,7 @@ struct Remote(Mutex<Option<(String, Registration)>>);
 
 #[tonic::async_trait]
 impl chunk_control::Host for Remote {
-    async fn ensure(&self, _: &str, _: &chunk_control::Release, _: &str, _: &str) -> chunk_control::Result<Progress> {
+    async fn ensure(&self, _: &str, _: &chunk_control::HostLaunch<'_>) -> chunk_control::Result<Progress> {
         Ok(Progress::Pending)
     }
     async fn release(&self, _: &str) -> chunk_control::Result<bool> {

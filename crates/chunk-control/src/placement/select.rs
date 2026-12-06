@@ -25,7 +25,8 @@ pub(crate) fn admit_move(state: &State, name: &str, release: &Release, demand: &
     Ok(())
 }
 
-/// Reuses a compatible session of release `name` with room, or creates one on a compatible host or a new host.
+/// Reuses a compatible session of release `name` with room, or creates one: for a shared session type on a host with
+/// a free session slot, then on a warm host of the session type's pool, then on a new host.
 pub(super) fn select_session(
     state: &mut State,
     name: &str,
@@ -57,7 +58,12 @@ pub(crate) fn select_room(
     if state.sessions.len() >= 256 || (creation.capacity as usize) < slots {
         return Err(Error::Capacity);
     }
-    let host = place_host(state, name, release, &spec.app, &creation, unavailable)?;
+    let host = place_host(state, name, release, &demand.session_type, &creation, unavailable)?;
+    if state.releases.get(name).is_some_and(|release| release.idle_since_ms.is_some())
+        && let Some(release) = state.releases.get_mut(name)
+    {
+        release.idle_since_ms = None;
+    }
     let id = uuid::Uuid::new_v4().to_string();
     state.sessions.insert(
         id.clone(),
@@ -128,17 +134,22 @@ fn place_host(
     state: &mut State,
     name: &str,
     release: &Release,
-    app: &str,
+    session_type: &str,
     creation: &Creation,
     unavailable: &BTreeSet<String>,
 ) -> Result<String> {
+    let app = &release.session_types.get(session_type).ok_or(Error::Invalid("unknown session type"))?.app;
+    let one_session = crate::pools::declared(release, session_type).1;
     let limit = release.profiles.get(creation.profile).ok_or(Error::Invalid("missing profile"))?.max_sessions;
     let existing = state.hosts.iter().find(|(id, host)| {
         let sessions: Vec<_> = state.sessions.values().filter(|s| s.host == **id && !s.finished).collect();
-        !host.retired
+        !one_session
+            && !host.retired
+            && host.warm.is_none()
+            && !host.one_session
             && host.release == name
             && !unavailable.contains(*id)
-            && host.app == app
+            && host.app == *app
             && host.profile == creation.profile
             && sessions.len() < usize::from(limit)
             && sessions.iter().map(|s| s.capacity).sum::<u32>() + creation.capacity <= 128
@@ -147,11 +158,18 @@ fn place_host(
         state.hosts.get_mut(&id).ok_or(Error::Invalid("missing host"))?.idle_since_ms = None;
         return Ok(id);
     }
-    if state.hosts.values().filter(|h| !h.retired && h.release == name).count() >= usize::from(release.max_processes) {
+    if let Some(id) = crate::pools::take(state, name, session_type, creation.profile, unavailable) {
+        return Ok(id);
+    }
+    let full = |state: &State| {
+        state.hosts.values().filter(|h| !h.retired && h.release == name).count() >= usize::from(release.max_processes)
+    };
+    if full(state) && (!crate::pools::evict(state, name) || full(state)) {
         return Err(Error::Capacity);
     }
     let id = uuid::Uuid::new_v4().to_string();
-    state.hosts.insert(id.clone(), HostState::requested(name, app, creation.profile));
+    let host = HostState { one_session, ..HostState::requested(name, app, creation.profile) };
+    state.hosts.insert(id.clone(), host);
     Ok(id)
 }
 
