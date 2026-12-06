@@ -22,8 +22,8 @@ never share state with transactional runtimes. Only actions get `runQuery`, `run
 secret capabilities the host grants.
 
 The `transaction` module and `ActionScope` hold these capabilities' logic free of V8 types: buffered writes merged into
-reads, scheduled intents, controlled time and randomness, logs, digests and an action's effect budget. The backend's wasm
-engine serves its guests with the same code, which is why `ActionHost` and its futures are `Send`.
+reads, scheduled intents, controlled time and randomness, logs, digests and an action's effect budget. The backend's
+wasm engine serves its guests with the same code, which is why `ActionHost` and its futures are `Send`.
 
 ## What code can do
 
