@@ -72,7 +72,7 @@ pub struct SessionType {
 }
 
 pub const DEFAULT_IDLE_NODE_TIMEOUT_SECONDS: u32 = 60;
-/// The most JVMs one release may run at once.
+/// The highest `max_processes` a release may declare.
 pub const MAX_PROCESSES: u16 = 256;
 
 /// Control's reply to a login routed with a release that no longer accepts logins. Nothing was reserved, so the proxy
@@ -133,7 +133,8 @@ pub struct Release {
     pub release_id: String,
     pub profiles: BTreeMap<String, MachineProfile>,
     pub session_types: BTreeMap<String, SessionType>,
-    /// JVMs this release may run at once.
+    /// Hosts this release may have launched at once; a host retired while holding players doesn't count until its
+    /// process exits.
     pub max_processes: u16,
     /// Seconds a node may run without unfinished sessions before it is stopped; zero keeps idle nodes.
     pub idle_node_timeout_seconds: u32,
