@@ -45,6 +45,7 @@ impl Control {
             .map_err(|_| Error::Unresolved("health observations poisoned"))?
             .retain(|id, _| retained.contains(id));
         self.startup_caches.retain(|deployment| state.releases.contains_key(deployment));
+        self.backoff.retain(|deployment| state.releases.contains_key(deployment));
         let keep = |id: &str| retained.contains(id) || self.host.connection(id).is_some();
         self.jvms.retain(keep);
         self.links.retain(keep);

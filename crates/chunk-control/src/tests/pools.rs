@@ -24,6 +24,15 @@ async fn ready(control: &Control, deployment: &str, count: usize) -> BTreeSet<St
     warm(control, deployment).into_keys().collect()
 }
 
+/// Adds a `bridge/match` session type without a pool, which no existing host has room for.
+fn with_match_type(fixture: &mut Fixture) {
+    let declaration = fixture.release.apps["bridge"].sessions["default"].clone();
+    let app = fixture.release.apps.get_mut("bridge").unwrap();
+    app.sessions.insert("match".into(), chunk_contract::SessionDeclaration { warm: 0, ..declaration });
+    let match_type = SessionType { app: "bridge".into(), machine_profile: "local".into(), capacity: 2 };
+    fixture.release.session_types.insert("bridge/match".into(), match_type);
+}
+
 fn host_of(control: &Control, operation: &str) -> String {
     let state = control.state().unwrap();
     state.sessions[&state.claims[operation].session].host.clone()
@@ -118,14 +127,48 @@ async fn a_warm_host_that_exits_is_replaced_after_its_pool_backs_off() {
 }
 
 #[tokio::test]
+async fn a_healthy_warm_host_does_not_end_its_failing_siblings_backoff() {
+    let mut fixture = Fixture::new();
+    pooled(&mut fixture, 2, false, 3);
+    let control = fixture.control().await;
+    let dead = ready(&control, "build", 2).await.pop_first().unwrap();
+    let exited = std::time::Instant::now();
+    fixture.host.terminated.lock().unwrap().insert(dead.clone());
+    eventually(|| control.state().unwrap().released(&dead)).await;
+    ready(&control, "build", 2).await;
+    assert!(exited.elapsed() >= Duration::from_secs(1), "the pool launched again before its backoff");
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn a_replacement_host_waits_for_its_predecessors_release() {
+    let mut fixture = Fixture::new();
+    pooled(&mut fixture, 1, false, 1);
+    with_match_type(&mut fixture);
+    let control = fixture.control().await;
+    let pool = ready(&control, "build", 1).await;
+
+    fixture.host.unconfirmed.store(true, Ordering::Release);
+    let claim = tokio::spawn({
+        let control = control.clone();
+        async move { control.claim(login("match", "match", "bridge/match")).await }
+    });
+    eventually(|| pool.iter().all(|id| control.state().unwrap().hosts[id].retired)).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let launched = fixture.host.ids.lock().unwrap().clone();
+    assert_eq!(launched, pool, "a host launched while the one it replaces was still stopping");
+
+    fixture.host.unconfirmed.store(false, Ordering::Release);
+    claim.await.unwrap().unwrap();
+    assert!(!pool.contains(&host_of(&control, "match")));
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn warm_hosts_count_against_the_process_limit_and_give_way_to_a_cold_placement() {
     let mut fixture = Fixture::new();
     pooled(&mut fixture, 2, false, 2);
-    let declaration = fixture.release.apps["bridge"].sessions["default"].clone();
-    let app = fixture.release.apps.get_mut("bridge").unwrap();
-    app.sessions.insert("match".into(), chunk_contract::SessionDeclaration { warm: 0, ..declaration });
-    let match_type = SessionType { app: "bridge".into(), machine_profile: "local".into(), capacity: 2 };
-    fixture.release.session_types.insert("bridge/match".into(), match_type);
+    with_match_type(&mut fixture);
     let control = fixture.control().await;
     let pool = ready(&control, "build", 2).await;
 

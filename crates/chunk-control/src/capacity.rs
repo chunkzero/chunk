@@ -75,7 +75,7 @@ impl Control {
             // An exit nothing asked for; only the host's affirmative evidence releases ready capacity.
             Capacity::Ready if self.host.stopped(id) => {
                 self.backoff.failed(host, crate::now_ms());
-                self.update(|state| released(state, id, Capacity::Ready))
+                self.confirm_released(id, Capacity::Ready)
             }
             // Retired capacity that never became ready is released without starting it.
             from @ (Capacity::Releasing | Capacity::Requested) if from == Capacity::Releasing || host.retired => {
@@ -85,12 +85,21 @@ impl Control {
                 if let Some(cache) = self.host.startup_cache(id) {
                     self.startup_caches.record(host, cache);
                 }
-                self.update(|state| released(state, id, from))
+                self.confirm_released(id, from)
             }
             // A retired host never starts again under its ID; its drain releases it.
             _ if host.retired => Ok(()),
+            // Hosts still stopping hold their JVMs, so a launch waits for their release.
+            Capacity::Requested if over_limit(&state, id, host) => Ok(()),
             _ => self.ensure(&state, id, host).await,
         }
+    }
+
+    /// Commits that `id`'s runtime exited while its capacity was `from`, and runs a pass for what waited on it.
+    fn confirm_released(&self, id: &str, from: Capacity) -> Result<()> {
+        self.update(|state| released(state, id, from))?;
+        self.wake_capacity();
+        Ok(())
     }
 
     async fn ensure(&self, state: &State, id: &str, host: &HostState) -> Result<()> {
@@ -113,10 +122,10 @@ impl Control {
             Progress::Failed(reason) => Some(reason),
         };
         let Some(reason) = failure else {
-            self.backoff.ready(host);
             return self.update(|state| {
                 if let Some(host) = state.hosts.get_mut(id).filter(|host| host.capacity == Capacity::Requested) {
                     host.capacity = Capacity::Ready;
+                    self.backoff.ready(host);
                 }
                 Ok(())
             });
@@ -130,6 +139,16 @@ impl Control {
         self.wake_capacity();
         Ok(())
     }
+}
+
+/// Whether `host`'s release has more hosts than its process limit allows, counting the hosts stopping but not yet
+/// released as well as those it keeps. A retired host still draining its players doesn't count.
+fn over_limit(state: &State, id: &str, host: &HostState) -> bool {
+    let held = state
+        .hosts
+        .values()
+        .filter(|other| other.release == host.release && (!other.retired || other.capacity == Capacity::Releasing));
+    state.host_release(id).is_ok_and(|release| held.count() > usize::from(release.max_processes))
 }
 
 /// Whether `host`'s capacity intent needs a host call.

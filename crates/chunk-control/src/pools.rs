@@ -201,6 +201,11 @@ impl Backoff {
         }
     }
 
+    /// Forgets the failures of deployments `known` rejects.
+    pub fn retain(&self, known: impl Fn(&str) -> bool) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).retain(|(deployment, _), _| known(deployment));
+    }
+
     fn waiting(&self, deployment: &str, session_type: &str, now: u64) -> bool {
         let pools = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         pools.get(&(deployment.to_owned(), session_type.to_owned())).is_some_and(|failures| now < failures.until_ms)
