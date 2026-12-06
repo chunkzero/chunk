@@ -5,10 +5,11 @@
 //! command whose subscription closed before it started stays in its place for [`CLOSED`], refusing a start, charged by
 //! that subscription's charge until then.
 
-use super::errors;
+use super::super::errors;
 use chunk_backend::{Backend, CommandRequest, RequestCharge};
-use chunk_proto::sync::v1::{
-    CommandEffect, CommandOutcome, Entry, Error, Update, command_outcome, entry::State, error::Code,
+use chunk_proto::{
+    minecraft::v1::{CommandEffect, CommandOutcome, command_outcome},
+    sync::v1::{Entry, Error, Update, entry::State, error::Code},
 };
 use chunk_service::same_secret;
 use prost::Message;
@@ -40,10 +41,10 @@ const GRACE: Duration = Duration::from_secs(5);
 const CLOSED: Duration = Duration::from_secs(60);
 /// Request memory a command whose subscription closed before it started holds besides its operation ID and owner: its
 /// run, its place in the runs, and the task that forgets it.
-pub(super) const RECORD: usize = 1024;
+pub(in super::super) const RECORD: usize = 1024;
 
 /// A command's outcome as its topic's final entry holds it, charged for as long as core holds it.
-pub(super) struct Outcome {
+pub(in super::super) struct Outcome {
     value: CommandOutcome,
     _charge: RequestCharge,
 }
@@ -60,7 +61,7 @@ pub(super) fn outcome(backend: &Backend, result: chunk_backend::Result<Arc<str>>
 }
 
 #[derive(Default)]
-pub(super) struct Runs(Mutex<HashMap<String, Arc<Run>>>);
+pub(in super::super) struct Runs(Mutex<HashMap<String, Arc<Run>>>);
 
 impl Runs {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Run>>> {
@@ -128,8 +129,9 @@ impl Runs {
     }
 }
 
-pub(super) struct Run {
-    /// The gateway credential whose `chunk:command` started the command, or whose subscription reserved its place.
+pub(in super::super) struct Run {
+    /// The gateway credential whose `minecraft:command` started the command, or whose subscription reserved its
+    /// place.
     owner: String,
     state: watch::Sender<Pending>,
     /// Calls and subscriptions waiting for the command to start.
@@ -148,10 +150,10 @@ enum Phase {
     Finished(Result<Outcome, Error>),
 }
 
-pub(super) struct Pending {
+pub(in super::super) struct Pending {
     phase: Phase,
-    /// What the first `chunk:command` under the command's ID asked for, unless none arrived or the run only reports a
-    /// finished command.
+    /// What the first `minecraft:command` under the command's ID asked for, unless none arrived or the run only
+    /// reports a finished command.
     request: Option<CommandRequest>,
     effects: BTreeMap<u32, Held>,
     /// The subscription following the command, numbered by `opened`; a newer one supersedes it.
@@ -303,7 +305,7 @@ impl Run {
 
 /// The subscription following a command. Once it drops, the command is cancelled: one yet to start is closed, which
 /// refuses its start until it's forgotten [`CLOSED`] later, and the finished one leaves the runs.
-pub(super) struct Subscription {
+pub(in super::super) struct Subscription {
     runs: Arc<Runs>,
     operation: String,
     run: Arc<Run>,

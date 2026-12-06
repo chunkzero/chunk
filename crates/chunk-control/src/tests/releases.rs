@@ -52,7 +52,7 @@ async fn new_logins_and_moves_use_the_current_release_while_earlier_sessions_sta
     let destination = control
         .move_player(MoveRequest {
             operation_id: "move".into(),
-            player_id: first.identity.clone().unwrap().uuid,
+            player_id: first.identity.clone().unwrap().player_id,
             demand: SessionDemand { key: "arena".into(), ..first.demand.clone().unwrap() },
             source: None,
         })

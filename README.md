@@ -18,7 +18,8 @@ Players connect to a gateway (`chunk-proxy`), which authenticates them, owns enc
 player to a session in a gameplay JVM over a native Minecraft connection. Each environment has one core: the backend
 (`chunk-backend`), which runs the TypeScript functions on embedded V8 over SQLite, and control (`chunk-control`), which
 places sessions and launches JVMs. Gateways, JVMs and the CLI reach core over the `chunk.sync.v1` gRPC protocol, whose
-contracts live in `proto/`. `chunk dev` runs all of it on one machine. When self-hosted, the
+contracts live in `proto/`. It is game-agnostic; what the Minecraft gateway adds (profiles, resource packs, commands) is
+`chunk.minecraft.v1`. `chunk dev` runs all of it on one machine. When self-hosted, the
 [edge](crates/chunk-edge/README.md) accepts every player connection and routes it by hostname to an environment's
 gateway, and the [management service](packages/management/README.md) stores releases, deploys them, and reconciles each
 environment's machines through a provider. It can suspend idle environments, which the edge wakes when a player logs in.

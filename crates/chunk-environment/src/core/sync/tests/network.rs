@@ -5,7 +5,7 @@ use super::{
     *,
 };
 use chunk_control::MachineKind;
-use chunk_proto::sync::v1::{CommandStarted, GatewayDeployment};
+use chunk_proto::{minecraft::v1::CommandStarted, sync::v1::GatewayDeployment};
 use tonic::transport::server::TcpConnectInfo;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -9,7 +9,8 @@ to start.
 The gateway runs in the [environment process](../chunk-environment/README.md), next to core or alone on a gateway
 machine, which configures it through `CHUNK_BIND`, `CHUNK_MOTD`, `CHUNK_MAX_CONNECTIONS`,
 `CHUNK_CONNECTION_TIMEOUT_SECONDS`, `CHUNK_TRUSTED_EDGES` and `CHUNK_OFFLINE_LOGINS`, and in `chunk dev`, which uses its
-own flags. It reaches core over the `chunk.sync.v1` `Core` service with the credential core minted for it.
+own flags. It reaches core over the `chunk.sync.v1` `Core` service with the credential core minted for it, and uses the
+Minecraft messages of `chunk.minecraft.v1` (profile, resource packs, commands) that service carries.
 
 ## Logins
 

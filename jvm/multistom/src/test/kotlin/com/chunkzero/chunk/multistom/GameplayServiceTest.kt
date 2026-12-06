@@ -1,8 +1,9 @@
 package com.chunkzero.chunk.multistom
 
+import chunk.minecraft.v1.Gateway.PlayerProperty
+import chunk.minecraft.v1.Gateway.Profile
 import chunk.sync.v1.CoreOuterClass.Position
 import chunk.sync.v1.Gateway.PlayerIdentity
-import chunk.sync.v1.Gateway.PlayerProperty
 import chunk.sync.v1.Jvm.JvmDelivery
 import chunk.sync.v1.Jvm.JvmDeliveryPhase
 import chunk.sync.v1.Jvm.JvmSession
@@ -75,14 +76,20 @@ class GameplayServiceTest {
                     .setPlayer(
                         PlayerIdentity
                             .newBuilder()
-                            .setUuid(uuid.toString())
-                            .setUsername("player")
-                            .addProperties(
-                                PlayerProperty
+                            .setPlayerId(uuid.toString())
+                            .setDisplayName("player")
+                            .putClaims(
+                                "minecraft:profile",
+                                Profile
                                     .newBuilder()
-                                    .setName("textures")
-                                    .setValue("value")
-                                    .setSignature("signature"),
+                                    .addProperties(
+                                        PlayerProperty
+                                            .newBuilder()
+                                            .setName("textures")
+                                            .setValue("value")
+                                            .setSignature("signature"),
+                                    ).build()
+                                    .toByteString(),
                             ),
                     ).build()
 

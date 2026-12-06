@@ -1,7 +1,6 @@
 //! Platform methods, named `chunk:<name>`, whose arguments and results are protobuf messages.
 
 mod claims;
-mod commands;
 mod jvm;
 mod operator;
 mod runner;
@@ -28,9 +27,6 @@ pub(super) async fn call(
     method: &str,
     request: CallRequest,
 ) -> Result<(Option<Position>, Vec<u8>), Error> {
-    if let Some(method) = commands::Method::parse(method) {
-        return commands(service, principal, method, request).await;
-    }
     let request = &request;
     match method {
         "prepare" => return Ok((None, prepare(service, request).await?.encode_to_vec())),
@@ -63,23 +59,6 @@ pub(super) async fn call(
     let result = claims::call(service, id, method, request).await?;
     let generation = *service.control.subscribe().borrow();
     Ok((position(generation.epoch, Revision(generation.revision)), result))
-}
-
-/// Runs command method `method` for `principal`, which must be a gateway naming its current stream.
-async fn commands(
-    service: &SyncService,
-    principal: &Principal,
-    method: commands::Method,
-    request: CallRequest,
-) -> Result<(Option<Position>, Vec<u8>), Error> {
-    let Class::Gateway { id } = &principal.class else {
-        return Err(errors::denied("only a gateway runs commands"));
-    };
-    if !request.deployment.is_empty() {
-        return Err(errors::invalid("a command method takes no deployment"));
-    }
-    service.fences.check(&request.stream, &principal.credential)?;
-    Ok((None, commands::call(service, id, &principal.credential, method, request).await?))
 }
 
 /// Issues the operation ID of one effectful call.

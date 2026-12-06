@@ -123,8 +123,8 @@ async fn route(platform: &Platform) -> io::Result<SessionDemand> {
             operation_id: uuid::Uuid::new_v4().to_string(),
             connection_id: "test".into(),
             player: chunk_proto::sync::v1::PlayerIdentity {
-                uuid: "uuid".into(),
-                username: "Alex".into(),
+                player_id: "uuid".into(),
+                display_name: "Alex".into(),
                 ..Default::default()
             },
             ..Default::default()

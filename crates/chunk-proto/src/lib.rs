@@ -14,3 +14,15 @@ pub mod sync {
         tonic::include_proto!("chunk.sync.v1");
     }
 }
+
+pub mod minecraft {
+    //! The Minecraft adapter's messages, which core carries without reading.
+
+    /// The claim of a player's identity that holds their [`v1::Profile`].
+    pub const PROFILE_CLAIM: &str = "minecraft:profile";
+
+    #[allow(clippy::all, clippy::pedantic)]
+    pub mod v1 {
+        tonic::include_proto!("chunk.minecraft.v1");
+    }
+}

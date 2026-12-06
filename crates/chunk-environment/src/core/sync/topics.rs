@@ -1,13 +1,12 @@
 //! Subscription topics, by name.
 
-mod command;
 mod deployment;
 mod gateway;
 mod jvm;
 mod operator;
 mod queries;
 
-use super::{SyncService, auth::Principal, caller::Grant, errors, streams::Sender};
+use super::{SyncService, auth::Principal, caller::Grant, errors, minecraft, streams::Sender};
 use chunk_proto::sync::v1::{Error, SubscribeRequest, Update};
 use chunk_store::Revision;
 use tokio::sync::watch;
@@ -15,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 pub(super) enum Topic {
     Queries(queries::Queries),
-    Command(command::Command),
+    Command(minecraft::Command),
     Gateway(gateway::Gateway),
     Deployment(deployment::Deployment),
     Jvm(jvm::Jvm),
@@ -54,8 +53,8 @@ impl Topic {
                 };
                 Ok(Self::Queries(queries::Queries::new(keys, group, context)))
             }
-            topic if topic.starts_with("command/") => {
-                command::open(service, principal, request).await.map(Self::Command)
+            topic if topic.starts_with(minecraft::COMMAND_TOPIC) => {
+                minecraft::open_command(service, principal, request).await.map(Self::Command)
             }
             topic if topic.starts_with("gateway/") => gateway::open(service, principal, request).map(Self::Gateway),
             "deployment" => deployment::open(service, principal, request).map(Self::Deployment),

@@ -135,7 +135,7 @@ fn retried(state: &State, roster: &Roster, request: &RosterMove) -> Result<Vec<C
         .map(|member| {
             let intent = state.moves.get(&member.operation_id).ok_or(Error::Invalid("missing roster move"))?;
             let destination = ClaimRequest::decode(intent.request.as_slice())?;
-            if destination.identity.as_ref().map(|identity| &identity.uuid) != Some(&member.player_id)
+            if destination.identity.as_ref().map(|identity| &identity.player_id) != Some(&member.player_id)
                 || destination.demand.as_ref() != Some(&request.demand)
                 || destination.source.as_ref() != Some(&member.expected_source)
                 || destination.connection_id != member.expected_connection_id

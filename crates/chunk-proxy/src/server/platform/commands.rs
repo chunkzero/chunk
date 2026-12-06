@@ -1,13 +1,16 @@
 //! A player's commands, which core runs: the catalog and suggestions their session sees, and commands started under a
-//! prepared operation ID, whose `command/<op>` topic carries the effects this gateway renders, then the outcome.
+//! prepared operation ID, whose `minecraft/command/<op>` topic carries the effects this gateway renders, then the
+//! outcome.
 
 use std::{collections::BTreeMap, io, sync::Arc, time::Duration};
 
 use bytes::Bytes;
-use chunk_proto::sync::v1::{
-    CallRequest, Caller, CommandArguments, CommandEffect, CommandOutcome, CommandStarted, CommandSubscription,
-    CommandsResult, EffectArguments, EffectResult, SubscribeRequest, SuggestArguments, SuggestResult, Update,
-    entry::State, error::Code,
+use chunk_proto::{
+    minecraft::v1::{
+        CommandArguments, CommandEffect, CommandOutcome, CommandStarted, CommandSubscription, CommandsResult,
+        EffectArguments, EffectResult, SuggestArguments, SuggestResult,
+    },
+    sync::v1::{CallRequest, Caller, SubscribeRequest, Update, entry::State, error::Code},
 };
 use prost::Message;
 use tonic::Streaming;
@@ -74,11 +77,16 @@ impl Platform {
     /// Acknowledges effect `sequence` of the command under `operation`, once rendered or `failed`.
     pub(in crate::server) async fn acknowledge(&self, operation: &str, sequence: u32, failed: bool) -> io::Result<()> {
         let arguments = EffectArguments { operation_id: operation.to_owned(), sequence, failed };
-        let _: (EffectResult, _) = self.call("effect", "", &arguments, RPC_TIMEOUT).await?;
+        let message = CallRequest {
+            method: "minecraft:effect".into(),
+            arguments: arguments.encode_to_vec(),
+            ..CallRequest::default()
+        };
+        let _: (EffectResult, _) = self.fenced(message, RPC_TIMEOUT).await?;
         Ok(())
     }
 
-    /// Calls platform method `chunk:<method>` under `operation` with `player` as its caller.
+    /// Calls platform method `minecraft:<method>` under `operation` with `player` as its caller.
     async fn player_call<R: Message + Default>(
         &self,
         method: &str,
@@ -89,7 +97,7 @@ impl Platform {
     ) -> io::Result<R> {
         let message = CallRequest {
             operation_id: operation,
-            method: format!("chunk:{method}"),
+            method: format!("minecraft:{method}"),
             arguments: arguments.encode_to_vec(),
             caller: Some(Caller { player: player.to_owned(), ..Caller::default() }),
             ..CallRequest::default()
@@ -106,8 +114,8 @@ pub(in crate::server) enum CommandUpdate {
     Outcome(CommandOutcome),
 }
 
-/// A command's `command/<op>` topic, followed from the gateway's current stream, and from its next one within core's
-/// grace period whenever that stream is superseded.
+/// A command's `minecraft/command/<op>` topic, followed from the gateway's current stream, and from its next one within
+/// core's grace period whenever that stream is superseded.
 pub(in crate::server) struct CommandTopic {
     sync: Arc<Connection>,
     operation: String,
@@ -120,7 +128,7 @@ impl CommandTopic {
     async fn open(sync: Arc<Connection>, operation: String, stale: Option<&str>) -> io::Result<Self> {
         let stream = sync.stream(stale).await?;
         let request = SubscribeRequest {
-            topic: format!("command/{operation}"),
+            topic: format!("minecraft/command/{operation}"),
             arguments: CommandSubscription { stream: stream.clone() }.encode_to_vec(),
             ..SubscribeRequest::default()
         };

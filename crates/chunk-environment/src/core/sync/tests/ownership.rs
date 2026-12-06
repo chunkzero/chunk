@@ -197,7 +197,7 @@ async fn a_later_gateway_process_withdraws_the_claims_earlier_ones_left_before_s
         ..MoveRequest::default()
     };
     control.claim(control.move_player(request).unwrap()).await.unwrap();
-    let identity = Identity { uuid: STRAY.into(), username: "stray".into(), properties: vec![] };
+    let identity = Identity { player_id: STRAY.into(), display_name: "stray".into(), ..Default::default() };
     let stray = ClaimRequest {
         operation_id: "stray".into(),
         connection_id: "earlier/stray".into(),

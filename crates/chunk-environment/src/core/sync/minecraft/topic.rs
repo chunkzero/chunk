@@ -1,27 +1,34 @@
-//! The `command/<op>` topic: the packet effects the command started under prepared operation ID `<op>` waits for its
-//! gateway to render, sent as snapshots, then its outcome. Only the gateway credential that started the command may
-//! follow it, on its current gateway stream, through one subscription at a time, running or finished, and the command
-//! is cancelled once nothing follows it. A subscription under an unused ID reserves it for its gateway credential: it
-//! sends an empty snapshot at once, then waits for the command to start, and closing it first cancels the command. The
-//! subscription's request is charged against the backend's request memory, with room for the record of a command it
-//! closes before it started, until its topic ends or that record is forgotten. Each snapshot is charged against the
-//! send budget from the moment it's pending, a charge the stream's messages then take over; one the budget has no
-//! room for yet is charged by the stream as it sends it, which retries until the stream's deadline.
+//! The `minecraft/command/<op>` topic: the packet effects the command started under prepared operation ID `<op>`
+//! waits for its gateway to render, sent as snapshots, then its outcome. Only the gateway credential that started
+//! the command may follow it, on its current gateway stream, through one subscription at a time, running or
+//! finished, and the command is cancelled once nothing follows it. A subscription under an unused ID reserves it
+//! for its gateway credential: it sends an empty snapshot at once, then waits for the command to start, and closing
+//! it first cancels the command. The subscription's request is charged against the backend's request memory, with
+//! room for the record of a command it closes before it started, until its topic ends or that record is forgotten.
+//! Each snapshot is charged against the send budget from the moment it's pending, a charge the stream's messages
+//! then take over; one the budget has no room for yet is charged by the stream as it sends it, which retries until
+//! the stream's deadline.
 
 use super::super::{
     SyncService,
     auth::{Class, Principal},
     caller::Grant,
     errors,
-    runs::{Pending, RECORD, Run, Subscription, outcome},
     streams::Sender,
 };
+use super::runs::{Pending, RECORD, Run, Subscription, outcome};
 use chunk_backend::{ActionStatus, Backend, CommandIdentity};
-use chunk_proto::sync::v1::{CommandSubscription, Error, SubscribeRequest, Update, error::Code};
+use chunk_proto::{
+    minecraft::v1::CommandSubscription,
+    sync::v1::{Error, SubscribeRequest, Update, error::Code},
+};
 use prost::Message;
 use std::sync::Arc;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
+
+/// The topic name up to the operation ID.
+pub(in super::super) const PREFIX: &str = "minecraft/command/";
 
 pub(in super::super) struct Command {
     pending: watch::Receiver<Pending>,
@@ -33,7 +40,7 @@ pub(in super::super) struct Command {
     backend: Backend,
 }
 
-pub(super) async fn open(
+pub(in super::super) async fn open(
     service: &SyncService,
     principal: Principal,
     request: &SubscribeRequest,
@@ -41,7 +48,7 @@ pub(super) async fn open(
     let backend = service.app.backend();
     let charge = backend.charge_request(request.encoded_len() + RECORD + principal.credential.len());
     let charge = charge.map_err(|failure| errors::backend(&failure))?;
-    let operation = request.topic.strip_prefix("command/").unwrap_or_default();
+    let operation = request.topic.strip_prefix(PREFIX).unwrap_or_default();
     if !matches!(principal.class, Class::Gateway { .. }) {
         return Err(errors::denied("only a gateway follows its commands"));
     }

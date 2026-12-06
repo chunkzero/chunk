@@ -12,11 +12,15 @@ mod tests;
 
 use std::{io, time::Duration};
 
-use chunk_proto::sync::v1::{
-    AbandonMoveArguments, ActivateResult, ClaimArguments, ClaimAssignment, ClaimPhase, ClaimRefusal, ClaimResult,
-    GatewayLogin, PlayerSetup, Position, ReconnectArguments, ReservationResult, ResourcePack, SessionDemand,
-    WithdrawResult, claim_result::Outcome,
+use chunk_proto::{
+    minecraft::v1::{self as minecraft, ResourcePack},
+    sync::v1::{
+        AbandonMoveArguments, ActivateResult, ClaimArguments, ClaimAssignment, ClaimPhase, ClaimRefusal, ClaimResult,
+        GatewayLogin, PlayerSetup, Position, ReconnectArguments, ReservationResult, SessionDemand, WithdrawResult,
+        claim_result::Outcome,
+    },
 };
+use prost::Message;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::{Notify, oneshot},
@@ -112,16 +116,17 @@ impl Assignment {
     fn new(assigned: ClaimAssignment, claim: &Claim) -> io::Result<Self> {
         let delivery =
             assigned.generation.as_ref().map(generation).ok_or_else(|| invalid_data("missing generation"))?;
+        let adapter = minecraft::Assignment::decode(assigned.adapter.as_slice()).map_err(invalid_data)?;
         Ok(Self {
             identity: ClaimIdentity { operation_id: claim.operation_id.clone(), delivery_generation: delivery },
             #[cfg(feature = "test-support")]
             session: assigned.session,
-            protocol: assigned.protocol,
+            protocol: adapter.protocol,
             deployment: assigned.deployment,
             destination: assigned.destination.unwrap_or_default(),
             endpoint: assigned.endpoint,
             setup: PlayerSetup { operation_id: claim.operation_id.clone(), capability: assigned.capability },
-            packs: assigned.packs,
+            packs: adapter.packs,
             expires: Instant::now() + Duration::from_millis(assigned.expires_in_ms),
         })
     }
@@ -248,7 +253,7 @@ pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         lifecycle.arrived(&guard.claim)?;
         commands.arrived();
         rerouted = false;
-        tracing::info!(operation = %guard.claim.operation_id, player = %guard.claim.player.uuid, "player arrived in managed session");
+        tracing::info!(operation = %guard.claim.operation_id, player = %guard.claim.player.player_id, "player arrived in managed session");
         let next = live_move(
             &mut authenticated.transport,
             &mut internal,
@@ -335,7 +340,7 @@ where
 /// activating. A move is first recorded as failed.
 async fn reroute(mut retired: ClaimGuard, current: &Retarget) -> io::Result<(ClaimGuard, Assignment)> {
     let operation = retired.claim.operation_id.clone();
-    tracing::warn!(%operation, player = %retired.claim.player.uuid, "session retired before activation; routing its player again");
+    tracing::warn!(%operation, player = %retired.claim.player.player_id, "session retired before activation; routing its player again");
     if retired.claim.source.is_some() {
         retired.failure = Some("destination session retired".into());
         if let Err(error) = retired.cancel().await {
@@ -402,7 +407,7 @@ async fn reconnect(platform: &Platform, login: &Claim) -> io::Result<Reconnect> 
     if login.decline_reconnect {
         return Ok(Reconnect::None);
     }
-    let arguments = ReconnectArguments { player: login.player.uuid.clone() };
+    let arguments = ReconnectArguments { player: login.player.player_id.clone() };
     let (target, _): (ReservationResult, _) =
         platform.call("reconnect", &login.operation_id, &arguments, RPC_TIMEOUT).await?;
     let Some(destination) = target.destination.filter(|_| !target.deployment.is_empty()) else {

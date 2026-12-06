@@ -1,13 +1,14 @@
 // The sync protocol: the one contract between an environment's core and everything that dials it (gateways, JVMs and
 // the CLI). Call runs one method; Subscribe follows one topic.
 //
-// Names. Methods and topics are strings. A method is an app function path from the deployment's contract, or a
-// platform method named `chunk:<name>`; function paths never contain `:`. Topics are `queries`, which follows app
-// queries; `gateway/<id>`, `deployment` and `command/<op>` in gateway.proto; `jvm/<host>` in jvm.proto; and `nodes`
-// and `players` in operator.proto.
+// Names. Methods and topics are strings. A method is an app function path from the deployment's contract, a platform
+// method named `chunk:<name>`, or an adapter's method named `<adapter>:<name>`; function paths never contain `:`.
+// Topics are `queries`, which follows app queries; `gateway/<id>` and `deployment` in gateway.proto; `jvm/<host>` in
+// jvm.proto; `nodes` and `players` in operator.proto; and an adapter's, named `<adapter>/<name>`. The Minecraft
+// adapter's methods and topics are in chunk.minecraft.v1.
 //
 // Encoding. `arguments`, `result` and entry values are UTF-8 JSON for app functions and query topics, and protobuf
-// messages declared by each `chunk:*` method or platform topic otherwise.
+// messages declared by each `chunk:*` or adapter method and each platform or adapter topic otherwise.
 //
 // Operations. Methods that write require an operation ID; reads, and idempotent `chunk:register`, `chunk:report`,
 // `chunk:launch` and `chunk:archive`, ignore it, except a reserved `prep:` ID (see PrepareResult) or `operator:` ID

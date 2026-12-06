@@ -37,9 +37,9 @@ fn login(index: u64) -> (String, ClaimArguments) {
     let login = GatewayLogin {
         connection_id: format!("connection-{index:08}"),
         player: Some(PlayerIdentity {
-            uuid: uuid::Uuid::from_u128(u128::from(index) + 1).to_string(),
-            username: "bench".into(),
-            properties: vec![],
+            player_id: uuid::Uuid::from_u128(u128::from(index) + 1).to_string(),
+            display_name: "bench".into(),
+            ..Default::default()
         }),
         demand: Some(SessionDemand {
             key: "lobby".into(),

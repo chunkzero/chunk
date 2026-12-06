@@ -110,7 +110,7 @@ impl Service {
                 self.publish();
                 WithdrawResult::default().encode_to_vec()
             }
-            "chunk:commands" | "chunk:suggest" | "chunk:command" | "chunk:effect" => {
+            "minecraft:commands" | "minecraft:suggest" | "minecraft:command" | "minecraft:effect" => {
                 return Ok(self.command(call).await);
             }
             _ => return Ok(Err(sync::Error { code: Code::Invalid.into(), message: "unused".into() })),
@@ -253,7 +253,7 @@ impl core_server::Core for Service {
     type SubscribeStream = ReceiverStream<Result<Update, Status>>;
     async fn subscribe(&self, request: Request<SubscribeRequest>) -> Result<Response<Self::SubscribeStream>, Status> {
         super::auth(&request, "gateway")?;
-        if let Some(operation) = request.get_ref().topic.strip_prefix("command/") {
+        if let Some(operation) = request.get_ref().topic.strip_prefix("minecraft/command/") {
             if self.reopening.load(Ordering::SeqCst) {
                 self.reopened.notify_one();
                 self.reopen.notified().await;
@@ -300,12 +300,11 @@ fn reservation() -> ClaimAssignment {
     ClaimAssignment {
         generation: Some(sync::Position { epoch: 1, revision: 1 }),
         session: "session".into(),
-        protocol: 0,
         endpoint: "127.0.0.1:1".into(),
         capability: vec![0; 32],
         deployment: "deployment".into(),
         destination: None,
-        packs: vec![],
         expires_in_ms: 60_000,
+        adapter: Vec::new(),
     }
 }

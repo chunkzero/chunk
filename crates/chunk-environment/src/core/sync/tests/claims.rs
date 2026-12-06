@@ -5,9 +5,12 @@ use super::{
     *,
 };
 use chunk_control::MoveRequest;
-use chunk_proto::sync::v1::{
-    AbandonMoveArguments, ActivateResult, ClaimArguments, ClaimPhase, ClaimResult, DepartResult, GatewayClaim,
-    GatewayLogin, PlayerIdentity, ResourcePack, SessionDemand, WithdrawResult, claim_result,
+use chunk_proto::{
+    minecraft::v1::{Assignment, ResourcePack},
+    sync::v1::{
+        AbandonMoveArguments, ActivateResult, ClaimArguments, ClaimPhase, ClaimResult, DepartResult, GatewayClaim,
+        GatewayLogin, PlayerIdentity, SessionDemand, WithdrawResult, claim_result,
+    },
 };
 
 impl Fixture {
@@ -43,9 +46,9 @@ pub(super) fn login(connection: &str) -> ClaimArguments {
         login: Some(GatewayLogin {
             connection_id: connection.into(),
             player: Some(PlayerIdentity {
-                uuid: runtime::PLAYER.into(),
-                username: "player".into(),
-                properties: vec![],
+                player_id: runtime::PLAYER.into(),
+                display_name: "player".into(),
+                ..Default::default()
             }),
             demand: Some(SessionDemand {
                 key: "lobby".into(),
@@ -147,7 +150,8 @@ async fn a_claim_carries_the_resource_packs_of_its_sessions_app() {
         required,
         prompt: prompt.into(),
     };
-    assert_eq!(assignment.packs, [expected("base", 'a', false, ""), expected("ui", 'b', true, "The HUD")]);
+    let adapter = Assignment::decode(assignment.adapter.as_slice()).unwrap();
+    assert_eq!(adapter.packs, [expected("base", 'a', false, ""), expected("ui", 'b', true, "The HUD")]);
     fixture.stop().await;
     jvm.abort();
 }

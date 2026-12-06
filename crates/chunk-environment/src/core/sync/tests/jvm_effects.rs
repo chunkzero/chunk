@@ -462,7 +462,7 @@ async fn a_survivor_serving_players_is_adopted_once_it_closes_those_the_log_lost
     // A retry of the lost operation the JVM first reported already closed is rejected rather than reserved again.
     let mut retry = runtime::login();
     retry.operation_id = "closed".into();
-    retry.identity.as_mut().unwrap().uuid = "00000000-0000-4000-8000-000000000002".into();
+    retry.identity.as_mut().unwrap().player_id = "00000000-0000-4000-8000-000000000002".into();
     let retried = fixture.control.claim(retry).await;
     assert!(matches!(retried, Err(chunk_control::Error::Invalid("claim operation lost in a restore"))), "{retried:?}");
     drop(updates);

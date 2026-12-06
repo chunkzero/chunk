@@ -155,7 +155,7 @@ async fn malformed_or_undeclared_creation_is_rejected_before_reservation_or_laun
     assert!(matches!(
         control.move_player(MoveRequest {
             operation_id: "invalid-move".into(),
-            player_id: source.identity.as_ref().unwrap().uuid.clone(),
+            player_id: source.identity.as_ref().unwrap().player_id.clone(),
             demand: SessionDemand { key: "undeclared".into(), ..source.demand.clone().unwrap() },
             ..Default::default()
         }),

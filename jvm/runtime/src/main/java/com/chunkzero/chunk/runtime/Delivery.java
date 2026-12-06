@@ -1,5 +1,6 @@
 package com.chunkzero.chunk.runtime;
 
+import chunk.minecraft.v1.Gateway.Profile;
 import chunk.sync.v1.CoreOuterClass.Position;
 import chunk.sync.v1.Jvm.JvmDelivery;
 import chunk.sync.v1.Jvm.JvmDeliveryPhase;
@@ -8,10 +9,12 @@ import chunk.sync.v1.Jvm.JvmDeliveryStatus;
 import com.chunkzero.chunk.backend.api.Destination;
 import com.chunkzero.chunk.backend.client.OperationId;
 import com.google.protobuf.ByteString;
+import com.google.protobuf.InvalidProtocolBufferException;
 
 import org.jetbrains.annotations.Nullable;
 
 import java.security.SecureRandom;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -24,6 +27,7 @@ import java.util.regex.Pattern;
  */
 public final class Delivery {
     private static final Pattern ACTION = Pattern.compile("[A-Za-z0-9_-]{1,32}");
+    private static final String PROFILE_CLAIM = "minecraft:profile";
 
     private final ChunkSessions owner;
     private final String id;
@@ -49,19 +53,30 @@ public final class Delivery {
         var identity = spec.getPlayer();
         player =
                 new PlayerProfile(
-                        UUID.fromString(identity.getUuid()),
-                        identity.getUsername(),
-                        identity.getPropertiesList().stream()
-                                .map(
-                                        property ->
-                                                new PlayerProfile.Property(
-                                                        property.getName(),
-                                                        property.getValue(),
-                                                        property.hasSignature()
-                                                                ? property.getSignature()
-                                                                : null))
-                                .toList());
+                        UUID.fromString(identity.getPlayerId()),
+                        identity.getDisplayName(),
+                        properties(identity.getClaimsMap().get(PROFILE_CLAIM)));
         new SecureRandom().nextBytes(capability);
+    }
+
+    private static List<PlayerProfile.Property> properties(@Nullable ByteString claim) {
+        if (claim == null) {
+            return List.of();
+        }
+        try {
+            return Profile.parseFrom(claim).getPropertiesList().stream()
+                    .map(
+                            property ->
+                                    new PlayerProfile.Property(
+                                            property.getName(),
+                                            property.getValue(),
+                                            property.hasSignature()
+                                                    ? property.getSignature()
+                                                    : null))
+                    .toList();
+        } catch (InvalidProtocolBufferException e) {
+            throw new IllegalArgumentException("invalid " + PROFILE_CLAIM + " claim", e);
+        }
     }
 
     /** The claim's operation ID, as core names the delivery. */

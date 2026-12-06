@@ -135,7 +135,7 @@ fn player(state: &State, uuid: &str) -> Result<Option<sync::OperatorPlayer>> {
     });
     let host = state.sessions.get(&claim.session).map(|session| session.host.clone()).unwrap_or_default();
     Ok(Some(sync::OperatorPlayer {
-        username: request.identity.map(|identity| identity.username).unwrap_or_default(),
+        username: request.identity.map(|identity| identity.display_name).unwrap_or_default(),
         demand: request.demand.map(demand),
         app: state.hosts.get(&host).map(|host| host.app.clone()).unwrap_or_default(),
         host,

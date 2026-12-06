@@ -331,7 +331,9 @@ class ChunkSessionsTest {
                 .setSession(session)
                 .setGeneration(at(1, revision))
                 .setPlayer(
-                        PlayerIdentity.newBuilder().setUuid(uuid.toString()).setUsername("player"))
+                        PlayerIdentity.newBuilder()
+                                .setPlayerId(uuid.toString())
+                                .setDisplayName("player"))
                 .build();
     }
 

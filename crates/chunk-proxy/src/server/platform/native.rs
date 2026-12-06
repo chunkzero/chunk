@@ -41,7 +41,7 @@ impl Platform {
     pub(in crate::server) async fn route_claim(&self, claim: &Claim) -> io::Result<SessionDemand> {
         tokio::time::timeout(RPC_TIMEOUT, async {
             let Some(manifest) = self.manifest().await? else {
-                return self.legacy_route(&claim.player.uuid, &claim.player.username).await;
+                return self.legacy_route(&claim.player.player_id, &claim.player.display_name).await;
             };
             let mut payload = payload(claim);
             payload["destination"] = Value::Null;
@@ -72,7 +72,7 @@ impl Platform {
         tokio::time::timeout(RPC_TIMEOUT, async {
             let Some(manifest) = self.manifest().await? else {
                 let player = &claim.player;
-                return self.admit(&json!({"uuid": player.uuid, "username": player.username}), None).await;
+                return self.admit(&json!({"uuid": player.player_id, "username": player.display_name}), None).await;
             };
             let mut payload = payload(claim);
             payload["destination"] = demand_json(&claim.demand);
@@ -105,7 +105,7 @@ impl Platform {
             };
             let scopes = ancestors(domain(&manifest, demand)?);
             // The player holds their source claim throughout.
-            let player = Some(destination.player.uuid.as_str());
+            let player = Some(destination.player.player_id.as_str());
             // Entry authorization is fresh for every move, including common ancestors.
             self.run_hooks(&manifest, HookEvent::PlayerLogin, &scopes, &payload, player).await?;
             self.run_hooks(&manifest, HookEvent::PlayerBeforeMove, &scopes, &payload, player).await?;
@@ -194,7 +194,7 @@ fn ancestors(domain: &str) -> Vec<String> {
 
 fn payload(claim: &Claim) -> Value {
     let player = &claim.player;
-    json!({"eventId":claim.operation_id,"player":{"uuid":player.uuid,"username":player.username}})
+    json!({"eventId":claim.operation_id,"player":{"uuid":player.player_id,"username":player.display_name}})
 }
 
 fn demand_json(demand: &SessionDemand) -> Value {

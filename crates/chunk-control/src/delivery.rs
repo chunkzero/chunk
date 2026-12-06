@@ -127,7 +127,7 @@ impl Control {
     /// # Errors
     /// An unresolved withdrawal never authorizes a disconnect notification.
     pub async fn reconcile_departure(&self, request: ClaimRequest) -> Result<bool> {
-        let player = request.identity.as_ref().ok_or(Error::Invalid("missing player identity"))?.uuid.clone();
+        let player = request.identity.as_ref().ok_or(Error::Invalid("missing player identity"))?.player_id.clone();
         let identity = self.cancel(request).await?;
         // A player row exists only while it owns a claim, whether in this membership or a newer one.
         Ok(identity.membership_generation != 0 && !self.state()?.players.contains_key(&player))

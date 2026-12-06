@@ -1,0 +1,45 @@
+// What the Minecraft adapter adds to the claims of the sync protocol (chunk.sync.v1): a player's profile, which rides
+// in the claims of their PlayerIdentity, and what a Minecraft gateway needs to join a claim's player, which rides in
+// ClaimAssignment.adapter. Core stores and delivers both without reading them.
+syntax = "proto3";
+
+package chunk.minecraft.v1;
+
+// The `minecraft:profile` claim of a player's PlayerIdentity: what the session service verified at login, which the
+// JVM receives.
+message Profile {
+  // The profile's properties, such as its skin.
+  repeated PlayerProperty properties = 1;
+}
+
+// A property of a player's profile.
+message PlayerProperty {
+  // The property's name.
+  string name = 1;
+  // The property's value.
+  string value = 2;
+  // The value's signature, when the session service signed it.
+  optional string signature = 3;
+}
+
+// What a Minecraft gateway needs to join a claim's player, in ClaimAssignment.adapter.
+message Assignment {
+  // The Minecraft protocol version the destination JVM speaks.
+  int32 protocol = 1;
+  // The resource packs the session's app declares, in the order the client stacks them. Before the player configures
+  // for the session, the gateway removes the packs the player holds that are not here and sends the ones they lack.
+  repeated ResourcePack packs = 2;
+}
+
+// A resource pack, as the client's `add_resource_pack` takes it.
+message ResourcePack {
+  // The pack's 16-byte UUID, the same across asset revisions.
+  bytes id = 1;
+  string url = 2;
+  // The lowercase hex SHA-1 the client checks the download against.
+  string sha1 = 3;
+  // Disconnect a player who declines or fails to load it.
+  bool required = 4;
+  // Plain text the client shows when asking the player to accept it; empty for none.
+  string prompt = 5;
+}

@@ -1,10 +1,12 @@
-//! A gateway's commands over `chunk:*` calls and the `command/<op>` topic.
+//! A gateway's commands over `minecraft:*` calls and the `minecraft/command/<op>` topic.
 
 use super::*;
-use chunk_proto::sync::v1::{
-    CommandArguments, CommandEffect, CommandOutcome, CommandStarted, CommandSubscription, CommandsResult,
-    EffectArguments, EffectResult, GatewayClaim, PrepareResult, SuggestArguments, SuggestResult, WithdrawResult,
-    command_effect, command_outcome,
+use chunk_proto::{
+    minecraft::v1::{
+        CommandArguments, CommandEffect, CommandOutcome, CommandStarted, CommandSubscription, CommandsResult,
+        EffectArguments, EffectResult, SuggestArguments, SuggestResult, command_effect, command_outcome,
+    },
+    sync::v1::{GatewayClaim, PrepareResult, WithdrawResult},
 };
 
 mod admission;
@@ -90,7 +92,7 @@ impl Gateway {
     async fn start(&self, operation: &str, command: &str, input: &str, player: &str) -> CallResponse {
         let arguments = CommandArguments { command_id: command.into(), input: input.into() };
         let (client, credential, stream) = (self.client.clone(), &self.credential, &self.stream);
-        call(client, credential, stream, operation, "chunk:command", &arguments, player).await
+        call(client, credential, stream, operation, "minecraft:command", &arguments, player).await
     }
 
     /// Starts `say` with `input` under prepared `operation`.
@@ -101,7 +103,7 @@ impl Gateway {
     /// Follows the command under `operation`.
     pub(super) async fn follow(&self, operation: &str) -> Streaming<Update> {
         let topic = SubscribeRequest {
-            topic: format!("command/{operation}"),
+            topic: format!("minecraft/command/{operation}"),
             arguments: CommandSubscription { stream: self.stream.clone() }.encode_to_vec(),
             ..SubscribeRequest::default()
         };
@@ -132,7 +134,7 @@ async fn call(
         operation_id: operation.into(),
         method: method.into(),
         arguments: arguments.encode_to_vec(),
-        caller: (!matches!(method, "chunk:effect" | "chunk:withdraw")).then_some(player),
+        caller: (!matches!(method, "minecraft:effect" | "chunk:withdraw")).then_some(player),
         stream: stream.into(),
         ..CallRequest::default()
     };
@@ -190,7 +192,7 @@ async fn a_gateway_reads_the_commands_and_suggestions_its_arrived_player_sees() 
     let arrived = arrived().await;
     let gateway = &arrived.gateway;
     // `say`'s permission query allows only the player's gateway caller.
-    let CommandsResult { commands_json, allowed } = decoded(&gateway.call("", "chunk:commands", &()).await);
+    let CommandsResult { commands_json, allowed } = decoded(&gateway.call("", "minecraft:commands", &()).await);
     let commands: serde_json::Value = serde_json::from_slice(&commands_json).unwrap();
     assert_eq!(
         (commands[SAY]["name"].as_str(), allowed.as_slice()),
@@ -198,13 +200,13 @@ async fn a_gateway_reads_the_commands_and_suggestions_its_arrived_player_sees() 
     );
     let arguments =
         SuggestArguments { command_id: SAY.into(), query: "choices".into(), input: "say o".into(), cursor: 5 };
-    let suggested = gateway.call("", "chunk:suggest", &arguments).await;
+    let suggested = gateway.call("", "minecraft:suggest", &arguments).await;
     assert_eq!(decoded::<SuggestResult>(&suggested).values, ["one", "two"]);
 
     let cli = Gateway { credential: arrived.fixture.cli.clone(), ..gateway.clone() };
-    assert_eq!(code(&cli.call("", "chunk:commands", &()).await), Code::Denied);
+    assert_eq!(code(&cli.call("", "minecraft:commands", &()).await), Code::Denied);
     let (other, foreign) = arrived.other().await;
-    assert_eq!(code(&other.call("", "chunk:commands", &()).await), Code::Denied);
+    assert_eq!(code(&other.call("", "minecraft:commands", &()).await), Code::Denied);
     drop(foreign);
     arrived.stop().await;
 }
@@ -231,13 +233,13 @@ async fn a_commands_message_waits_on_its_topic_until_the_gateway_acknowledges_it
     // Only the gateway that started the command follows it, acknowledges its effects and retries it.
     let (other, foreign) = arrived.other().await;
     assert_eq!(failure(&next(&mut other.follow(&operation).await).await), Some(Code::Denied));
-    assert_eq!(code(&other.call("", "chunk:effect", &ack).await), Code::Denied);
+    assert_eq!(code(&other.call("", "minecraft:effect", &ack).await), Code::Denied);
     assert_eq!(code(&other.say(&operation, "say hello").await), Code::Denied);
 
-    let acknowledged = gateway.call("", "chunk:effect", &ack).await;
+    let acknowledged = gateway.call("", "minecraft:effect", &ack).await;
     assert!(!decoded::<EffectResult>(&acknowledged).unknown);
     assert_eq!(returned(&outcome(&mut effects).await), b"null");
-    assert!(decoded::<EffectResult>(&gateway.call("", "chunk:effect", &ack).await).unknown);
+    assert!(decoded::<EffectResult>(&gateway.call("", "minecraft:effect", &ack).await).unknown);
 
     // Once it finished, a retry reports it started, and following it again reports its retained outcome.
     decoded::<CommandStarted>(&gateway.say(&operation, "say hello").await);
@@ -471,7 +473,7 @@ async fn another_spelling_of_a_live_commands_operation_id_is_invalid() {
     assert_eq!(code(&gateway.say(&alias, "say wait").await), Code::Invalid);
     assert_eq!(failure(&next(&mut gateway.follow(&alias).await).await), Some(Code::Invalid));
     let ack = EffectArguments { operation_id: alias, sequence: 1, failed: false };
-    assert_eq!(code(&gateway.call("", "chunk:effect", &ack).await), Code::Invalid);
+    assert_eq!(code(&gateway.call("", "minecraft:effect", &ack).await), Code::Invalid);
     assert_eq!(returned(&outcome(&mut gateway.follow(&operation).await).await), b"null");
     arrived.stop().await;
 }

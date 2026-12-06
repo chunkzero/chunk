@@ -93,7 +93,7 @@ class SessionMethodDisconnectTest {
                         .newBuilder()
                         .setSession("lobby")
                         .setGeneration(Position.newBuilder().setEpoch(1).setRevision(1))
-                        .setPlayer(PlayerIdentity.newBuilder().setUuid(uuid.toString()).setUsername("player"))
+                        .setPlayer(PlayerIdentity.newBuilder().setPlayerId(uuid.toString()).setDisplayName("player"))
                         .build(),
                 )
                 val prepared = core.await("first", JvmDeliveryPhase.JVM_DELIVERY_PHASE_PREPARED)

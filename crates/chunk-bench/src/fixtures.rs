@@ -203,7 +203,7 @@ impl Jvm {
                         phase: phase.into(),
                         capability: if prepared { vec![42; 32] } else { Vec::new() },
                     };
-                    let player = wanted.player.map(|player| player.uuid).unwrap_or_default();
+                    let player = wanted.player.map(|player| player.player_id).unwrap_or_default();
                     self.deliveries.insert(operation.into(), Delivery { status: status.clone(), player });
                     report.deliveries.push(status);
                 }
