@@ -324,7 +324,7 @@ pub(super) fn log_line(entry: &LogEntry) -> String {
     if !entry.app_id.is_empty() {
         source = format!("{source}/{}", entry.app_id);
     }
-    let time = entry.time.map(|time| time.to_string()).unwrap_or_default();
+    let time = entry.time.map_or_default(|time| time.to_string());
     format!("{time} {severity:<5} {source} {}", entry.message)
 }
 
@@ -334,7 +334,7 @@ pub(super) fn label(name: &str, prefix: &str) -> String {
 }
 
 pub(super) fn time(time: Option<prost_types::Timestamp>) -> String {
-    time.map(|time| prost_types::Timestamp { nanos: 0, ..time }.to_string()).unwrap_or_default()
+    time.map_or_default(|time| prost_types::Timestamp { nanos: 0, ..time }.to_string())
 }
 
 pub(super) fn request_id() -> String {

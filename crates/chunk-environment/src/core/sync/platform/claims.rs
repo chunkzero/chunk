@@ -257,7 +257,7 @@ fn assigned(service: &SyncService, assignment: control::Assignment) -> Result<Cl
 fn packs(service: &SyncService, deployment: &str, session_type: &str) -> Result<Vec<ResourcePack>, Error> {
     let app = session_type.split_once('/').map_or(session_type, |(app, _)| app);
     let release = service.control.release(deployment).map_err(|failure| errors::operation(&failure))?;
-    let packs = release.map(|release| release.assets.packs(app)).unwrap_or_default();
+    let packs = release.map_or_default(|release| release.assets.packs(app));
     let packs = packs.into_iter().map(|pack| ResourcePack {
         id: pack.id.to_vec(),
         url: pack.url,

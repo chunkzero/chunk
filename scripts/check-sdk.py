@@ -45,14 +45,13 @@ def main():
         version = archive.name.removeprefix("chunk-").removesuffix("-linux-x64.tar.gz")
         prefix = root / "installation"
         environment = dict(os.environ, CHUNK_INSTALL_DIR=str(prefix))
-        environment.pop("CHUNK_TYPESCRIPT", None)
         environment.pop("CHUNK_SOURCE", None)
         subprocess.run(["sh", str(repository / "scripts/install.sh"), version, str(archive)],
                        env=environment, check=True)
         sdk = prefix / "share/chunk" / version
         executable = prefix / "bin/chunk"
-        assert {path.name for path in sdk.iterdir()} == {"chunk", "LICENSE.md", "THIRD_PARTY_LICENSES", "toolchain"}, \
-            "Only the CLI, native TypeScript toolchain, license and third-party notices should be installed"
+        assert {path.name for path in sdk.iterdir()} == {"chunk", "LICENSE.md", "THIRD_PARTY_LICENSES"}, \
+            "Only the CLI, license and third-party notices should be installed"
         notices = (sdk / "THIRD_PARTY_LICENSES").read_text()
         for attribution in ("https://crates.io/crates/deno_core/", "Copyright (c) 2016 Dropbox, Inc.",
                             "Copyright (c) 2023 Boshen", "libdeflate/COPYING", "The Apache Software Foundation",

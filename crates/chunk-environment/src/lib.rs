@@ -196,7 +196,7 @@ async fn run_core(
         }
         None
     };
-    let stopping = managed.as_ref().map(managed::Managed::stopping).unwrap_or_default();
+    let stopping = managed.as_ref().map_or_default(managed::Managed::stopping);
     let renewer = managed.as_ref().map(managed::Managed::renewer);
     let telemetry = managed.as_ref().map(managed::Managed::telemetry);
     tracing::info!("environment ready");

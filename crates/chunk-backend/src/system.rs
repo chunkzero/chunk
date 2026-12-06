@@ -63,7 +63,7 @@ impl Lane {
     }
 
     pub fn take(&self) -> Vec<SystemJob> {
-        self.queue.lock().map(|mut queue| queue.jobs.drain(..).collect()).unwrap_or_default()
+        self.queue.lock().map_or_default(|mut queue| queue.jobs.drain(..).collect())
     }
 
     /// Marks later system writes as unable to commit.

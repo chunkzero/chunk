@@ -105,7 +105,7 @@ def verify_release(project, package, app_ids, kotlin):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("chunk", type=Path, help="Prepared CLI executable with its native TypeScript toolchain")
+    parser.add_argument("chunk", type=Path, help="Prepared CLI executable")
     arguments = parser.parse_args()
     executable = arguments.chunk.resolve(strict=True)
     repository = Path(__file__).resolve().parent.parent

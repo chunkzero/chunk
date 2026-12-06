@@ -41,8 +41,7 @@ pub fn compile(output: &Path) -> Result<PathBuf> {
         fs::write(path, source)?;
     }
     let bundle = output.join("bundle");
-    chunk_build::compile(project.path(), &bundle)
-        .context("compiling the benchmark bundle; native TypeScript must be installed or set in CHUNK_TYPESCRIPT")?;
+    chunk_build::compile(project.path(), &bundle).context("compiling the benchmark bundle")?;
     let mut deployment: Value = serde_json::from_slice(&fs::read(bundle.join("contract.json"))?)?;
     deployment["id"] = "bench".into();
     deployment["source"] = fs::read_to_string(bundle.join("source.mjs"))?.into();

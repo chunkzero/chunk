@@ -205,7 +205,7 @@ fn without_url(error: reqwest::Error) -> Error {
 }
 
 fn upload_refusal(status: StatusCode, body: &[u8]) -> Error {
-    let detail = s3_code(body).map(|code| format!(" ({code})")).unwrap_or_default();
+    let detail = s3_code(body).map_or_default(|code| format!(" ({code})"));
     Status { code: Code::from_http(status), message: format!("upload refused with HTTP {status}{detail}") }.into()
 }
 

@@ -198,7 +198,7 @@ fn delivery(
 /// The destination `session` on `host` serves.
 pub(crate) fn destination(state: &State, session: &str, host: &str) -> SessionDemand {
     let session = &state.sessions[session];
-    let profile = state.hosts.get(host).map(|host| host.profile.clone()).unwrap_or_default();
+    let profile = state.hosts.get(host).map_or_default(|host| host.profile.clone());
     SessionDemand {
         key: session.demand_key.clone(),
         session_type: session.session_type.clone(),

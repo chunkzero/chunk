@@ -169,7 +169,7 @@ impl SyncService {
 }
 
 fn check_names(names: &[&str], caller: Option<&Caller>) -> Result<(), Error> {
-    let caller = caller.map(|caller| [caller.session.as_str(), caller.player.as_str()]).unwrap_or_default();
+    let caller = caller.map_or_default(|caller| [caller.session.as_str(), caller.player.as_str()]);
     if names.iter().chain(&caller).any(|name| name.len() > NAME_BYTES) {
         return Err(errors::invalid("a name exceeds 512 bytes"));
     }

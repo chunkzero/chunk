@@ -1,5 +1,5 @@
 # The edge image. Build from the repository root: `just edge-image`.
-ARG RUST_VERSION=1.98.1
+ARG RUST_VERSION=1.100.1
 
 FROM docker.io/library/rust:${RUST_VERSION}-trixie AS build
 ARG RUST_VERSION

@@ -105,7 +105,7 @@ impl Journal {
     }
 
     pub fn previous(&self, index: usize) -> DatabaseSchema {
-        index.checked_sub(1).map(|index| self.snapshots[index].clone()).unwrap_or_default()
+        index.checked_sub(1).map_or_default(|index| self.snapshots[index].clone())
     }
 
     pub fn source_path(&self, id: &str) -> PathBuf {
@@ -132,7 +132,7 @@ impl Journal {
 
     /// Appends an entry in memory; `push` and the commands that stage several entries write it.
     pub fn append(&mut self, mut entry: Entry, snapshot: DatabaseSchema, source: Option<&str>) {
-        entry.prev = self.entries.last().map(|last| last.hash.clone()).unwrap_or_default();
+        entry.prev = self.entries.last().map_or_default(|last| last.hash.clone());
         entry.hash = hash(&entry, &snapshot, source.unwrap_or_default());
         self.entries.push(entry);
         self.snapshots.push(snapshot);
@@ -266,7 +266,7 @@ impl Journal {
                     entry.id
                 )));
             }
-            let previous = index.checked_sub(1).map(|index| self.entries[index].hash.as_str()).unwrap_or_default();
+            let previous = index.checked_sub(1).map_or_default(|index| self.entries[index].hash.as_str());
             if entry.prev != previous {
                 return Err(io::Error::other(format!(
                     "migration {} was written on a different history than the migrations before it. Remove its files \
@@ -302,7 +302,7 @@ impl Journal {
                 MigrationKind::Finish => migrations
                     .iter()
                     .find(|migration| Some(&migration.id) == entry.finishes.as_ref())
-                    .map(|expand| {
+                    .map_or_default(|expand| {
                         expand
                             .tables
                             .iter()
@@ -316,8 +316,7 @@ impl Journal {
                                 )
                             })
                             .collect()
-                    })
-                    .unwrap_or_default(),
+                    }),
                 MigrationKind::Baseline | MigrationKind::Additive => BTreeMap::new(),
             };
             migrations.push(Migration {

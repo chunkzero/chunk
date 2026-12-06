@@ -66,7 +66,7 @@ pub async fn run(config: Config, ready: oneshot::Sender<Ready>, stop: Cancellati
     .await
     .map_err(io::Error::other)??;
     let result = async {
-        let deployment = bundle.as_ref().map(|bundle| bundle.id.clone()).unwrap_or_default();
+        let deployment = bundle.as_ref().map_or_default(|bundle| bundle.id.clone());
         if let Some(bundle) = bundle {
             backend.deploy(bundle).await.map_err(io::Error::other)?;
         }

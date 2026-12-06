@@ -84,7 +84,7 @@ impl Service {
             "chunk:activate" => {
                 self.activations.fetch_add(1, Ordering::SeqCst);
                 let waits =
-                    self.roster_waits.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |waits| waits.checked_sub(1));
+                    self.roster_waits.try_update(Ordering::SeqCst, Ordering::SeqCst, |waits| waits.checked_sub(1));
                 let retired = self.retiring.swap(false, Ordering::SeqCst)
                     || self.logins.lock().unwrap().retired_operations.contains(&operation);
                 ActivateResult { waiting: waits.is_ok(), retired }.encode_to_vec()

@@ -23,9 +23,6 @@ overrides it). Nothing is pinned unless you pass `--target-cpus 12-13`, which ru
 `--target-threads` to match; pin the generator yourself). Run benchmarks one at a time on a quiet machine, repeat each
 point, and compare only runs with the same build, payload, duration and hardware.
 
-The backend workloads compile the TypeScript app in `backend/`, which needs the pinned TypeScript beside the release
-build: run `node scripts/install-typescript.mjs target/release` once, or set `CHUNK_TYPESCRIPT`.
-
 ## Workloads
 
 | Workload             | One operation                                                                        | Included work                                                                                                          |

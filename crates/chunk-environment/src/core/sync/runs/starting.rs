@@ -67,7 +67,7 @@ impl Runs {
 /// Counts one more of at most [`WAITERS`] calls waiting for a command to start.
 fn enter(waiting: &AtomicUsize) -> Result<(), Error> {
     let entered =
-        waiting.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| (count < WAITERS).then_some(count + 1));
+        waiting.try_update(Ordering::Relaxed, Ordering::Relaxed, |count| (count < WAITERS).then_some(count + 1));
     entered.map(drop).map_err(|_| errors::error(Code::Unavailable, "too many calls wait for this command to start"))
 }
 

@@ -1,5 +1,5 @@
 # The remote JVM runner image. Build from the repository root: `just jvm-image`.
-ARG RUST_VERSION=1.98.1
+ARG RUST_VERSION=1.100.1
 ARG JAVA_VERSION=25
 
 FROM docker.io/library/rust:${RUST_VERSION}-trixie AS build

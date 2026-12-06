@@ -116,7 +116,7 @@ pub(super) fn relevant(root: &Path, ignored: &[PathBuf], path: &Path) -> bool {
         let name = component.as_os_str().to_string_lossy();
         IGNORED.contains(&name.as_ref()) || name.starts_with('.')
     });
-    let name = relative.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
+    let name = relative.file_name().map_or_default(|name| name.to_string_lossy());
     !generated && !name.ends_with('~') && !name.ends_with(".swp") && !name.ends_with(".tmp") && name != "4913"
 }
 

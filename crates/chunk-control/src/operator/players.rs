@@ -133,11 +133,11 @@ fn player(state: &State, uuid: &str) -> Result<Option<sync::OperatorPlayer>> {
                 .get(&destination.operation_id)
                 .is_none_or(|claim| !matches!(claim.phase, Phase::Withdrawing | Phase::Released))
     });
-    let host = state.sessions.get(&claim.session).map(|session| session.host.clone()).unwrap_or_default();
+    let host = state.sessions.get(&claim.session).map_or_default(|session| session.host.clone());
     Ok(Some(sync::OperatorPlayer {
-        username: request.identity.map(|identity| identity.username).unwrap_or_default(),
+        username: request.identity.map_or_default(|identity| identity.username),
         demand: request.demand.map(demand),
-        app: state.hosts.get(&host).map(|host| host.app.clone()).unwrap_or_default(),
+        app: state.hosts.get(&host).map_or_default(|host| host.app.clone()),
         host,
         phase: phase(claim.phase).into(),
         moving: owner.pending.is_some() || queued,

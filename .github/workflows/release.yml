@@ -10,7 +10,6 @@ on:
       - .github/workflows/release.yml
       - scripts/package-sdk.py
       - scripts/rust-notices.py
-      - scripts/install-typescript.mjs
   workflow_dispatch:
     inputs:
       channel:
@@ -90,12 +89,6 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-      - name: Install the pinned TypeScript compiler
-        run: pnpm install --frozen-lockfile --filter chunk-monorepo
       - uses: actions/setup-java@v5
         if: matrix.maven
         with:
