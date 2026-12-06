@@ -231,6 +231,11 @@ pub(crate) fn apply(state: &mut State, host: &str, status: &JvmDeliveryStatus) -
     if phase <= claim.phase {
         return Ok(());
     }
+    // A seat is admitted by its player's arrival, so one arriving past its deadline stays unadmitted for reconciliation
+    // to withdraw.
+    if phase == Phase::Arrived && claim.seating.is_some() && claim.expired(crate::now_ms()) {
+        return Ok(());
+    }
     if phase == Phase::Released {
         release(state, operation)
     } else {

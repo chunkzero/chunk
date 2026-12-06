@@ -398,6 +398,11 @@ impl Claim {
         waiting.then(|| self.deadline_ms())
     }
 
+    /// Whether the claim is still waiting to be admitted past its deadline at `now_ms`.
+    pub fn expired(&self, now_ms: u64) -> bool {
+        self.expires_at_ms().is_some_and(|at| now_ms > at)
+    }
+
     pub fn identity(&self, operation: &str) -> ClaimIdentity {
         ClaimIdentity {
             operation_id: operation.into(),

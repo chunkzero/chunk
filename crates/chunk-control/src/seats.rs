@@ -126,6 +126,7 @@ impl Control {
     /// A seat whose delivery closed or whose claim was released first gets none.
     async fn prepare(&self, seats: &[ClaimRequest]) -> Result<()> {
         let state = self.state()?;
+        retired(&state, seats)?;
         let waiting: Vec<_> = seats
             .iter()
             .filter_map(|seat| Some((seat, state.claims.get(&seat.operation_id)?)))
@@ -134,9 +135,6 @@ impl Control {
         let Some((_, first)) = waiting.first() else {
             return Ok(());
         };
-        if lost(&state, first) {
-            return Err(Error::Invalid(crate::DESTINATION_RETIRED));
-        }
         let host = state.sessions.get(&first.session).ok_or(Error::Invalid("missing session"))?.host.clone();
         let deployment = state.host_release(&host)?.deployment.clone();
         let runtime = self.runtime(&host).await?;
@@ -154,11 +152,8 @@ impl Control {
             if state.released(&host) {
                 return Err(Error::Stopped);
             }
+            retired(state, seats)?;
             for (seat, assignment) in &prepared {
-                let Some(claim) = state.claims.get(&seat.operation_id) else { continue };
-                if lost(state, claim) {
-                    return Err(Error::Invalid(crate::DESTINATION_RETIRED));
-                }
                 let claim = state.claims.get_mut(&seat.operation_id).ok_or(Error::Invalid("unknown claim"))?;
                 if claim.phase == Phase::Reserved && claim.assignment.is_none() {
                     claim.assignment = Some(assignment.encode_to_vec());
@@ -244,10 +239,15 @@ fn reserve(state: &mut State, seats: &[ClaimRequest], unavailable: &BTreeSet<Str
     Ok(())
 }
 
-/// Whether seat `claim` was never prepared and its session retired, so that it can only end.
+/// Rejects with [`crate::DESTINATION_RETIRED`] when a seat of `seats` was never prepared and its session retired.
+fn retired(state: &State, seats: &[ClaimRequest]) -> Result<()> {
+    let retired = seats.iter().any(|seat| state.claims.get(&seat.operation_id).is_some_and(|claim| lost(state, claim)));
+    if retired { Err(Error::Invalid(crate::DESTINATION_RETIRED)) } else { Ok(()) }
+}
+
+/// Whether seat `claim` was never prepared and its session retired, so that it can only end, however it ended.
 fn lost(state: &State, claim: &Claim) -> bool {
     claim.assignment.is_none()
         && !claim.canceled
-        && claim.phase != Phase::Released
         && state.sessions.get(&claim.session).is_none_or(|session| session.retired)
 }

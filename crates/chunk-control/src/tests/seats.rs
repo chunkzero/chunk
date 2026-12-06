@@ -196,3 +196,87 @@ async fn gateways_neither_see_nor_act_on_seats_and_seated_players_do_not_move() 
     assert!(!control.unseat("operator:unknown/0").await.unwrap());
     fixture.close().await;
 }
+
+#[tokio::test]
+async fn a_seating_retried_after_one_seat_was_forgotten_still_matches_its_original_request() {
+    let fixture = Fixture::new();
+    let control = fixture.control().await;
+    let [leaving, staying, other] = players();
+    let original = seating("operator:match", &[&leaving, &staying]);
+    let seated = control.seat(&original).await.unwrap();
+    report(&fixture, &control, "operator:match/0", JvmDeliveryPhase::Closed, ClaimPhase::Released).await;
+    control
+        .update(|state| {
+            state.claims.get_mut("operator:match/0").unwrap().released_at_ms = Some(0);
+            Ok(())
+        })
+        .unwrap();
+    control.reconcile_all().await.unwrap();
+    assert!(control.state().unwrap().claims.contains_key("operator:match/0"));
+
+    let moved = SeatRequest { demand: demand("arena"), ..original.clone() };
+    for changed in [seating("operator:match", &[&other]), seating("operator:match", &[&other, &staying]), moved] {
+        let retried = control.seat(&changed).await;
+        assert!(matches!(retried, Err(Error::Invalid(crate::OPERATION_CHANGED))), "{retried:?}");
+    }
+    let retried = control.seat(&original).await.unwrap();
+    assert_eq!((retried.session, retried.tickets.keys().collect::<Vec<_>>()), (seated.session, vec![&staying]));
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn a_player_arriving_after_their_seats_deadline_is_withdrawn_rather_than_admitted() {
+    let fixture = Fixture::new();
+    let control = fixture.control().await;
+    let [player] = players();
+    control.seat(&seating("operator:match", &[&player])).await.unwrap();
+    let seat = "operator:match/0";
+    report(&fixture, &control, seat, JvmDeliveryPhase::Attached, ClaimPhase::Attached).await;
+    control
+        .update(|state| {
+            state.claims.get_mut(seat).unwrap().assigned_at_ms = Some(0);
+            Ok(())
+        })
+        .unwrap();
+
+    let claim = control.state().unwrap().claims[seat].clone();
+    let host = control.state().unwrap().sessions[&claim.session].host.clone();
+    let stream = control.jvms.stream(&host).unwrap();
+    let generation = wire::Position { epoch: claim.generation.epoch, revision: claim.generation.revision };
+    let arrived = wire::JvmDeliveryStatus {
+        operation_id: seat.into(),
+        generation: Some(generation),
+        phase: JvmDeliveryPhase::Arrived.into(),
+        capability: Vec::new(),
+    };
+    let report = wire::JvmReport { deliveries: vec![arrived], ..wire::JvmReport::default() };
+    control.report_jvm(&host, CREDENTIAL, &stream, &report).unwrap();
+    assert_eq!(phase(&control, seat), ClaimPhase::Attached);
+
+    control.reconcile_all().await.unwrap();
+    assert_eq!(phase(&control, seat), ClaimPhase::Released);
+    assert!(control.state().unwrap().players.is_empty());
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn a_seating_whose_session_closes_its_deliveries_while_control_prepares_them_is_retired() {
+    let fixture = Fixture::new();
+    fixture.runtime.stalled_preparation.store(true, Ordering::Release);
+    let control = fixture.control().await;
+    let [first, second] = players();
+    let request = seating("operator:match", &[&first, &second]);
+    let seating_call = tokio::spawn({
+        let (control, request) = (control.clone(), request.clone());
+        async move { control.seat(&request).await }
+    });
+    eventually(|| fixture.runtime.bindings.lock().unwrap().len() == 2).await;
+    let session = control.state().unwrap().claims["operator:match/0"].session.clone();
+
+    fixture.runtime.finish(&session, &["operator:match/0", "operator:match/1"]);
+    let seated = seating_call.await.unwrap();
+    assert!(matches!(seated, Err(Error::Invalid(crate::DESTINATION_RETIRED))), "{seated:?}");
+    let retried = control.seat(&request).await;
+    assert!(matches!(retried, Err(Error::Invalid(crate::DESTINATION_RETIRED))), "{retried:?}");
+    fixture.close().await;
+}
