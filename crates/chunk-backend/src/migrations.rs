@@ -4,11 +4,11 @@
 
 use std::time::{Duration, Instant};
 
-use chunk_js::{Cancellation, DeploymentId, Engine, Invocation, Key, Mode, ReadHost};
+use chunk_js::{Cancellation, DeploymentId, Invocation, Key, Mode, ReadHost};
 use chunk_store::{Backfill, MAX_DOCUMENT_BYTES};
 use serde_json::{Value, json};
 
-use crate::Error;
+use crate::{Error, engine::Engine};
 
 /// The most JSON one invocation takes or returns: a maximum-size document, plus room for its `_id` and the call's
 /// envelope.
@@ -48,7 +48,7 @@ pub(crate) fn transform(
         seed: 0,
     };
     let execution = engine
-        .execute_sized(id, invocation, Box::new(NoReads), cancellation, INVOCATION_BYTES)
+        .execute(id, invocation, Box::new(NoReads), cancellation, INVOCATION_BYTES)
         .map_err(|error| error.to_string())?;
     let mut rows: Vec<Value> = serde_json::from_str(&execution.value).map_err(|error| error.to_string())?;
     match (rows.pop(), rows.is_empty()) {

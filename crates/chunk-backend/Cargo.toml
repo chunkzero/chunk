@@ -12,6 +12,7 @@ publish = false
 bench-support = []
 
 [dependencies]
+base64 = "0.22"
 bytes = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 uuid = { version = "1", features = ["v4"] }
@@ -20,6 +21,7 @@ chunk-service = { path = "../chunk-service" }
 chunk-contract = { path = "../chunk-contract" }
 chunk-js = { path = "../chunk-js" }
 chunk-store = { path = "../chunk-store" }
+chunk-wasm = { path = "../chunk-wasm" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

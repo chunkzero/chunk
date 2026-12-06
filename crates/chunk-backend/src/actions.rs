@@ -1,6 +1,6 @@
-use std::{future::Future, pin::Pin, sync::Arc};
+use std::sync::Arc;
 
-use chunk_js::{Cancellation, Json, Mode};
+use chunk_js::{Cancellation, HostFuture, Json, Mode};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch};
 
 use crate::{
@@ -126,11 +126,7 @@ impl chunk_js::ActionHost for Host {
         self.secrets.get(name).map(str::to_owned)
     }
 
-    fn platform(
-        &self,
-        sequence: u32,
-        request: Json,
-    ) -> Pin<Box<dyn Future<Output = std::result::Result<String, String>>>> {
+    fn platform(&self, sequence: u32, request: Json) -> HostFuture<String> {
         if let Some(moves) = &self.moves {
             let result = if self.cancellation.is_cancelled() {
                 Err(Error::Cancelled.to_string())
@@ -164,22 +160,12 @@ impl chunk_js::ActionHost for Host {
         })
     }
 
-    fn fetch(
-        &self,
-        sequence: u32,
-        request: chunk_js::HttpRequest,
-    ) -> Pin<Box<dyn Future<Output = std::result::Result<chunk_js::HttpOutcome, String>>>> {
+    fn fetch(&self, sequence: u32, request: chunk_js::HttpRequest) -> HostFuture<chunk_js::HttpOutcome> {
         let effects = self.effects.clone();
         Box::pin(async move { Ok(effects.fetch(sequence, request).await) })
     }
 
-    fn call(
-        &self,
-        sequence: u32,
-        mode: Mode,
-        function: String,
-        arguments: Json,
-    ) -> Pin<Box<dyn Future<Output = std::result::Result<String, String>>>> {
+    fn call(&self, sequence: u32, mode: Mode, function: String, arguments: Json) -> HostFuture<String> {
         let id = self.id.clone();
         let events = self.events.clone();
         let cancellation = self.cancellation.clone();

@@ -11,7 +11,10 @@ const SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RuntimeProfile {
+    /// `source` is a JavaScript module the backend runs on V8.
     TransactionalV1,
+    /// `source` is a chunk-wasm module, base64-encoded.
+    WasmV1,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

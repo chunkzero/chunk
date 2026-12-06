@@ -101,7 +101,7 @@ impl Actor {
             return Err(failed(format!("the write's transforms exceeded {SYNC_DEADLINE:?}")));
         }
         let output = transform(
-            &mut self.js,
+            &mut self.engine,
             &carrier,
             (migration, table, direction),
             &Value::Object(row),
