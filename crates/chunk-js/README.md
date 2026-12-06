@@ -42,7 +42,8 @@ never receives call-site objects. Not available: filesystem, network, process, t
 (every call rejects, including a module importing itself), `Intl` and locale methods, `performance`, weak references,
 WebAssembly, `SharedArrayBuffer` and resizable `ArrayBuffer`s. A promise that can never settle fails the call, and so do
 an unhandled rejection and an error thrown from a `queueMicrotask` callback. A failed call reports V8's message for the
-thrown value and the stack V8 captured with it, at most 16 KiB, without running code on the value.
+thrown value and the stack V8 captured with it, cut at 64 KiB and marked "… (truncated)", without running code on the
+value.
 
 ## Limits
 

@@ -699,8 +699,9 @@ fn error_reports_are_bounded_before_formatting() {
     "#) else {
         panic!("expected a JavaScript error");
     };
-    assert!(message.len() <= 16 * 1024 && message.capacity() <= 16 * 1024, "{} {}", message.len(), message.capacity());
-    assert!(message.starts_with("Error: €€€"), "{}", &message[..20]);
+    let bound = 64 * 1024 + "… (truncated)".len();
+    assert!(message.len() <= bound && message.capacity() <= bound, "{} {}", message.len(), message.capacity());
+    assert!(message.starts_with("Error: €€€") && message.ends_with("… (truncated)"), "{}", &message[..20]);
     assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
 }
 

@@ -1,6 +1,8 @@
 use deno_core::{JsRuntime, op2, v8};
 
-const MESSAGE_BYTES: usize = 16 * 1024;
+/// Matches the longest error message core sends, and is marked the same way when cut.
+const MESSAGE_BYTES: usize = 64 * 1024;
+const TRUNCATED: &str = "… (truncated)";
 const FRAMES: usize = 16;
 
 /// The first application error of a run, which fails it.
@@ -8,34 +10,47 @@ const FRAMES: usize = 16;
 pub(crate) struct Reported(pub Option<String>);
 
 /// The report text, which copies at most [`MESSAGE_BYTES`] out of V8 however long its strings are.
-struct Text(String);
+struct Text {
+    text: String,
+    truncated: bool,
+}
 
 impl Text {
     fn remaining(&self) -> usize {
-        MESSAGE_BYTES - self.0.len()
+        MESSAGE_BYTES - self.text.len()
     }
 
     fn push(&mut self, scope: &mut v8::PinScope, string: v8::Local<v8::String>) {
-        let mut buffer = vec![0; self.remaining()];
+        let remaining = self.remaining();
+        self.truncated |= string.utf8_length(scope) > remaining;
+        let mut buffer = vec![0; remaining];
         let written = string.write_utf8_v2(scope, &mut buffer, v8::WriteFlags::kReplaceInvalidUtf8, None);
-        self.0.push_str(&String::from_utf8_lossy(&buffer[..written]));
+        self.text.push_str(&String::from_utf8_lossy(&buffer[..written]));
     }
 
     fn push_str(&mut self, text: &str) {
-        self.0.push_str(&text[..text.floor_char_boundary(self.remaining())]);
+        self.truncated |= text.len() > self.remaining();
+        self.text.push_str(&text[..text.floor_char_boundary(self.remaining())]);
+    }
+
+    fn finish(mut self) -> String {
+        if self.truncated {
+            self.text.push_str(TRUNCATED);
+        }
+        self.text
     }
 }
 
 /// Formats a thrown value from V8's message and the frames captured with it. Neither runs
 /// JavaScript, so getters, proxies and hooks on the value can't stall or enlarge the result.
 pub(crate) fn describe(scope: &mut v8::PinScope, exception: v8::Local<v8::Value>) -> String {
-    let mut text = Text(String::with_capacity(MESSAGE_BYTES));
+    let mut text = Text { text: String::with_capacity(MESSAGE_BYTES + TRUNCATED.len()), truncated: false };
     let message = v8::Exception::create_message(scope, exception).get(scope);
     text.push(scope, message);
-    if text.0.starts_with("Uncaught ") {
-        text.0.drain(.."Uncaught ".len());
+    if text.text.starts_with("Uncaught ") {
+        text.text.drain(.."Uncaught ".len());
     }
-    let Some(trace) = v8::Exception::get_stack_trace(scope, exception) else { return text.0 };
+    let Some(trace) = v8::Exception::get_stack_trace(scope, exception) else { return text.finish() };
     for index in 0..trace.get_frame_count().min(FRAMES) {
         let Some(frame) = trace.get_frame(scope, index) else { break };
         text.push_str("\n    at ");
@@ -56,7 +71,7 @@ pub(crate) fn describe(scope: &mut v8::PinScope, exception: v8::Local<v8::Value>
             break;
         }
     }
-    text.0
+    text.finish()
 }
 
 /// Fails the run with `error` and ends it. The exception `deno_core` then converts is the
