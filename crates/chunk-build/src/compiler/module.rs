@@ -86,7 +86,9 @@ struct Describe(Logs);
 
 impl Host for Describe {
     fn call(&mut self, op: &str, request: &[u8], _: usize) -> impl Future<Output = Result<Vec<u8>, HostError>> + Send {
-        std::future::ready(if op == "log" {
+        std::future::ready(if std::str::from_utf8(request).is_err() {
+            Err(HostError::Reject(br#"{"name":"TypeError","message":"Host requests must be UTF-8"}"#.to_vec()))
+        } else if op == "log" {
             self.0.serve(request).map(|()| b"null".to_vec()).map_err(|refusal| {
                 HostError::Reject(
                     serde_json::json!({"name": refusal.name(), "message": refusal.to_string()})
@@ -129,9 +131,14 @@ pub(super) fn described(project: &Path, name: &str, wasm: &[u8]) -> io::Result<V
     Ok(description)
 }
 
-/// Runs `wasm`'s `chunk_describe` without host capabilities, within the backend's memory limit and a deadline.
+/// Runs `wasm`'s `chunk_describe` without host capabilities, within an invocation's limits and a deadline.
 fn describe(wasm: &[u8]) -> io::Result<Vec<u8>> {
-    let runtime = Runtime::new(&Config::default()).map_err(error)?;
+    let config = Config {
+        max_memory: chunk_contract::MODULE_MEMORY_BYTES,
+        max_message_bytes: chunk_contract::MODULE_MESSAGE_BYTES,
+        ..Config::default()
+    };
+    let runtime = Runtime::new(&config).map_err(error)?;
     let module = runtime.load(wasm).map_err(error)?;
     let executor = tokio::runtime::Builder::new_current_thread().enable_time().build()?;
     executor.block_on(module.describe(Describe::default(), Instant::now() + DESCRIBE)).map_err(

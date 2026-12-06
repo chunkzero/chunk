@@ -17,17 +17,13 @@ use super::guest::{Capabilities, Guest, State, nanoseconds};
 pub(crate) type Runtime = chunk_wasm::Runtime<Guest>;
 pub(crate) type Module = chunk_wasm::Module<Guest>;
 
-/// scriptc keeps its stack in linear memory, beside the heap.
-const SHADOW_STACK_BYTES: usize = 16 << 20;
-/// The longest message either way: a migration's row, which may be a maximum-size document, with its envelope.
-const MAX_MESSAGE_BYTES: usize = 2 << 20;
 /// The longest error message a failed call reports.
 const ERROR_BYTES: usize = 64 * 1024;
 
 pub(super) fn runtime() -> crate::Result<Runtime> {
     let config = chunk_wasm::Config {
-        max_memory: Limits::default().heap_bytes + SHADOW_STACK_BYTES,
-        max_message_bytes: MAX_MESSAGE_BYTES,
+        max_memory: chunk_contract::MODULE_MEMORY_BYTES,
+        max_message_bytes: chunk_contract::MODULE_MESSAGE_BYTES,
         // Host calls read the store on the call's fiber, so leave them room above the guest's frames.
         async_stack_size: 4 << 20,
         ..chunk_wasm::Config::default()

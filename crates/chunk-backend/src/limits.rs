@@ -19,7 +19,7 @@ pub(crate) const SUBSCRIPTION_BYTES: usize = 256 * 1024 * 1024;
 /// Admitted mutations plus staged writes, results and replaced values.
 pub(crate) const MUTATION_BYTES: usize = 32 * 1024 * 1024;
 /// The heap limit of each function's instance, which each live action reserves from the live-action budget.
-pub const ACTION_HEAP_BYTES: usize = 32 * 1024 * 1024;
+pub const ACTION_HEAP_BYTES: usize = chunk_contract::MODULE_HEAP_BYTES;
 /// The live-action budget is [`action_bytes`], never less than this.
 pub(crate) const ACTION_BYTES: usize = 256 * 1024 * 1024;
 /// Live actions may reserve 1/`ACTION_SHARE` of the machine's memory. Core may share the machine with Minecraft servers,

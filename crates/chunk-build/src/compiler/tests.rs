@@ -64,6 +64,15 @@ fn top_level_logging_past_an_invocations_budget_fails_the_build() {
 }
 
 #[test]
+fn a_top_level_message_past_an_invocations_limit_fails_the_build() {
+    let error = build_error(
+        "import {query,v} from '#chunk'; try { console.log('x'.repeat(3 * 1024 * 1024)); } catch {} \
+         export const quiet=query({args:{},returns:v.null(),handler:()=>null});",
+    );
+    assert!(error.contains("exceeded the call's byte limit"), "{error}");
+}
+
+#[test]
 fn scheduled_internal_actions_compile_from_a_fresh_project_without_generated_references() {
     let project = tempfile::tempdir().unwrap();
     let output = tempfile::tempdir().unwrap();
