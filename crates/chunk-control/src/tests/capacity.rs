@@ -26,12 +26,12 @@ async fn placement_commits_capacity_before_any_host_call_and_cancel_never_launch
     assert!(control.state().unwrap().claims["waiting"].phase == Phase::Withdrawing);
     assert!(fixture.host.ids.lock().unwrap().is_empty());
 
+    // Admission releases the host nothing waits on any more, with its claim, without launching it.
     let (executor, jvm) = (Executor::start(&control), CancellationToken::new());
     let follower = tokio::spawn(follow(control.clone(), fixture.host.clone(), jvm.clone()));
-    eventually(|| control.state().unwrap().hosts[&host].capacity == Capacity::Ready).await;
-    assert_eq!(*fixture.host.ids.lock().unwrap(), BTreeSet::from([host]));
-    eventually(|| control.state().unwrap().claims["waiting"].phase == Phase::Released).await;
-    // A ready host with no open claim keeps nothing in use.
+    eventually(|| control.state().unwrap().released(&host)).await;
+    assert!(control.state().unwrap().claims["waiting"].phase == Phase::Released);
+    assert!(fixture.host.ids.lock().unwrap().is_empty());
     assert!(!control.in_use().unwrap());
     executor.stop().await;
     jvm.cancel();
@@ -59,6 +59,7 @@ async fn a_restart_resumes_requested_and_releasing_capacity() {
             let host = crate::state::HostState {
                 capacity: Capacity::Releasing,
                 retired: true,
+                admitted: true,
                 ..crate::state::HostState::requested("build", "bridge", "local")
             };
             state.hosts.insert(releasing.clone(), host);

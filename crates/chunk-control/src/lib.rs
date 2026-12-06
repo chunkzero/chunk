@@ -1,5 +1,6 @@
 //! Durable local placement and player ownership, independent of gameplay data.
 
+mod admission;
 mod assets;
 mod caches;
 mod callers;

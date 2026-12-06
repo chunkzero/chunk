@@ -183,6 +183,8 @@ pub(super) struct FakeHost {
     pub(super) terminated: Mutex<BTreeSet<String>>,
     /// Cannot confirm that a released runtime exited.
     pub(super) unconfirmed: AtomicBool,
+    /// Hosts whose released runtime it cannot confirm exited.
+    pub(super) lingering: Mutex<BTreeSet<String>>,
     /// Keeps each JVM starting, so claims wait for it.
     pub(super) starting: AtomicBool,
     /// Lost its process handles, as a host restarted with control does, until the JVM re-attaches.
@@ -205,6 +207,7 @@ impl FakeHost {
             registered: Mutex::default(),
             terminated: Mutex::default(),
             unconfirmed: AtomicBool::new(false),
+            lingering: Mutex::default(),
             starting: AtomicBool::new(false),
             forgotten: AtomicBool::new(false),
             missed: Mutex::default(),
@@ -321,7 +324,7 @@ impl Host for FakeHost {
         Ok(self.connection(id).map_or(Progress::Pending, |connection| Progress::Ready(Box::new(connection))))
     }
     async fn release(&self, id: &str) -> Result<bool> {
-        if self.unconfirmed.load(Ordering::Acquire) {
+        if self.unconfirmed.load(Ordering::Acquire) || self.lingering.lock().unwrap().contains(id) {
             return Ok(false);
         }
         self.terminated.lock().unwrap().insert(id.into());

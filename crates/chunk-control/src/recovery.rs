@@ -274,6 +274,7 @@ impl Control {
 fn orphan(identity: &JvmIdentity) -> HostState {
     HostState {
         capacity: Capacity::Ready,
+        admitted: true,
         ..HostState::requested(&identity.deployment, &identity.app, &identity.profile)
     }
 }

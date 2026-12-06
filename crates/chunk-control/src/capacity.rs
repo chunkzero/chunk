@@ -32,8 +32,8 @@ impl Control {
                 () = self.capacity.notified() => {}
                 _ = timer.tick() => {}
             }
-            if let Err(error) = self.tend_pools() {
-                tracing::debug!(%error, "warm pools will be tended again");
+            if let Err(error) = self.plan_capacity() {
+                tracing::debug!(%error, "host admission will be retried");
             }
             let Ok(state) = self.state() else {
                 continue;
@@ -89,8 +89,6 @@ impl Control {
             }
             // A retired host never starts again under its ID; its drain releases it.
             _ if host.retired => Ok(()),
-            // Hosts still stopping hold their JVMs, so a launch waits for their release.
-            Capacity::Requested if over_limit(&state, id, host) => Ok(()),
             _ => self.ensure(&state, id, host).await,
         }
     }
@@ -141,24 +139,15 @@ impl Control {
     }
 }
 
-/// Whether `host`'s release has more hosts than its process limit allows, counting the hosts stopping but not yet
-/// released as well as those it keeps. A retired host still draining its players doesn't count.
-fn over_limit(state: &State, id: &str, host: &HostState) -> bool {
-    let held = state
-        .hosts
-        .values()
-        .filter(|other| other.release == host.release && (!other.retired || other.capacity == Capacity::Releasing));
-    state.host_release(id).is_ok_and(|release| held.count() > usize::from(release.max_processes))
-}
-
-/// Whether `host`'s capacity intent needs a host call.
+/// Whether `host`'s capacity intent needs a host call. A host never admitted needs none: admission either launches it
+/// or releases it without one.
 fn called(host: &HostState) -> bool {
-    host.capacity != Capacity::Released
+    host.admitted && host.capacity != Capacity::Released
 }
 
 /// Records that `id`'s runtime exited while its capacity was `from`: retires the host, finishes its sessions and
 /// releases the claims prepared on them.
-fn released(state: &mut State, id: &str, from: Capacity) -> Result<()> {
+pub(crate) fn released(state: &mut State, id: &str, from: Capacity) -> Result<()> {
     let Some(host) = state.hosts.get_mut(id).filter(|host| host.capacity == from) else {
         return Ok(());
     };

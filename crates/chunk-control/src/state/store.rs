@@ -246,7 +246,7 @@ fn schema() -> DatabaseSchema {
         HOSTS: {
             "release?": string, "app": string, "profile": string, "retired": boolean, "idle_since_ms?": integer,
             "capacity?": {"type": "enum", "values": Capacity::NAMES}, "failure?": string, "warm?": string,
-            "one_session?": boolean,
+            "one_session?": boolean, "admitted?": boolean,
         },
         SESSIONS: {
             "empty_since_ms?": integer, "finish_requested": boolean, "finished": boolean, "host": string,

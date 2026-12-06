@@ -211,6 +211,9 @@ pub(crate) struct HostState {
     /// Whether the host runs one session and stops once it ends.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub one_session: bool,
+    /// Whether admission let the capacity executor launch the host. A host never admitted runs no runtime.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub admitted: bool,
 }
 
 impl HostState {
@@ -225,6 +228,7 @@ impl HostState {
             failure: None,
             warm: None,
             one_session: false,
+            admitted: false,
         }
     }
 }

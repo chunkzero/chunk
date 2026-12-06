@@ -161,10 +161,12 @@ fn place_host(
     if let Some(id) = crate::pools::take(state, name, session_type, creation.profile, unavailable) {
         return Ok(id);
     }
-    let full = |state: &State| {
-        state.hosts.values().filter(|h| !h.retired && h.release == name).count() >= usize::from(release.max_processes)
-    };
-    if full(state) && (!crate::pools::evict(state, name) || full(state)) {
+    let max = usize::from(release.max_processes);
+    // A warm host gives way whenever the release's processes are all held, even by hosts still stopping.
+    if crate::admission::held(state, name) >= max {
+        crate::pools::evict(state, name);
+    }
+    if state.hosts.values().filter(|h| !h.retired && h.release == name).count() >= max {
         return Err(Error::Capacity);
     }
     let id = uuid::Uuid::new_v4().to_string();

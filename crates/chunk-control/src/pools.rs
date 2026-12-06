@@ -9,7 +9,7 @@ use std::{
 };
 
 use crate::{
-    Control, Release, Result,
+    Release,
     capacity::stop,
     state::{Capacity, HostState, State},
 };
@@ -51,14 +51,14 @@ pub(crate) fn take(
     Some(id)
 }
 
-/// Stops one warm host of release `name`, a launching one first, so placement can launch the host it needs within
-/// the release's process limit. Returns whether it stopped one.
+/// Stops one warm host of release `name`, one never admitted first, then a launching one, so placement can launch the
+/// host it needs within the release's process limit. Returns whether it stopped one.
 pub(crate) fn evict(state: &mut State, name: &str) -> bool {
     let Some(id) = state
         .hosts
         .iter()
         .filter(|(_, host)| host.release == name && host.warm.is_some() && !host.retired)
-        .min_by_key(|(_, host)| host.capacity == Capacity::Ready)
+        .min_by_key(|(_, host)| (host.admitted, host.capacity == Capacity::Ready))
         .map(|(id, _)| id.clone())
     else {
         return false;
@@ -70,7 +70,7 @@ pub(crate) fn evict(state: &mut State, name: &str) -> bool {
 /// One pool pass. Stops the taken one-session hosts that no longer run an unfinished session, and the warm hosts no
 /// pool keeps: those of a release that isn't current, those beyond their pool's size, launching ones first, and every
 /// one while the current release's pools are dormant. When `launch`, requests the hosts each pool lacks within the
-/// release's process limit, except for pools `waiting` holds back.
+/// release's process limit, counting the processes of stopping hosts too, except for pools `waiting` holds back.
 pub(crate) fn tend(state: &mut State, now: u64, launch: bool, waiting: impl Fn(&str, &str) -> bool) {
     stop_ended(state);
     let current = state.current.clone().and_then(|name| {
@@ -115,7 +115,7 @@ pub(crate) fn tend(state: &mut State, now: u64, launch: bool, waiting: impl Fn(&
     let Some((name, release)) = current.filter(|_| launch) else {
         return;
     };
-    let mut running = state.hosts.values().filter(|host| !host.retired && host.release == name).count();
+    let mut running = crate::admission::held(state, &name);
     for (session_type, size) in targets {
         let Some(spec) = release.session_types.get(&session_type).filter(|_| !waiting(&name, &session_type)) else {
             continue;
@@ -206,24 +206,8 @@ impl Backoff {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).retain(|(deployment, _), _| known(deployment));
     }
 
-    fn waiting(&self, deployment: &str, session_type: &str, now: u64) -> bool {
+    pub fn waiting(&self, deployment: &str, session_type: &str, now: u64) -> bool {
         let pools = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         pools.get(&(deployment.to_owned(), session_type.to_owned())).is_some_and(|failures| now < failures.until_ms)
-    }
-}
-
-impl Control {
-    /// Runs one pool pass in one commit, once recovery has fenced surviving JVMs. It launches nothing while control
-    /// drains.
-    pub(crate) fn tend_pools(&self) -> Result<()> {
-        if !self.recovery.open()? {
-            return Ok(());
-        }
-        let now = crate::now_ms();
-        self.update(|state| {
-            let launch = !self.draining.load(std::sync::atomic::Ordering::Acquire);
-            tend(state, now, launch, |deployment, session_type| self.backoff.waiting(deployment, session_type, now));
-            Ok(())
-        })
     }
 }
