@@ -7,6 +7,7 @@ use crate::{
     isolate::Runtime,
     model::bounds,
     runtime::{Prepared, Runner},
+    transaction::{Transaction, action_duration, check_action_input, check_input},
 };
 
 /// An immutable deployment identity within one environment.
@@ -139,14 +140,9 @@ impl Engine {
         json_bytes: usize,
     ) -> Result<Execution, Error> {
         let resident = self.deployments.get_mut(id).ok_or(Error::UnknownDeployment)?;
-        if invocation.export.is_empty() || invocation.export.len() > bounds::NAME_BYTES {
-            return Err(Error::Invalid("invalid export"));
-        }
+        check_input(&invocation, json_bytes)?;
         let caller = invocation.caller;
         let arguments = invocation.arguments;
-        if caller.as_str().len() > bounds::JSON_BYTES || arguments.as_str().len() > json_bytes {
-            return Err(Error::Invalid("input exceeds size limit"));
-        }
         if cancellation.is_cancelled() {
             return Err(Error::Cancelled);
         }
@@ -174,13 +170,7 @@ impl Engine {
             env: resident.env.clone(),
             runner: Runner::Transaction(Capabilities {
                 generation: runtime.calls() + 1,
-                host,
-                mode: invocation.mode,
-                cancellation: cancellation.clone(),
-                writes: BTreeMap::new(),
-                jobs: Vec::new(),
-                calls: 0,
-                write_bytes: 0,
+                transaction: Transaction::new(host, invocation.mode, cancellation.clone()),
             }),
         };
         let result = runtime.execute(&self.executor, &self.deadline, prepared, resident.limits, cancellation);
@@ -198,18 +188,11 @@ impl Engine {
         &mut self,
         id: &DeploymentId,
         invocation: crate::ActionInvocation,
-        host: std::rc::Rc<dyn crate::ActionHost>,
+        host: std::sync::Arc<dyn crate::ActionHost>,
         cancellation: &Cancellation,
     ) -> Result<Execution, Error> {
         let resident = self.deployments.get_mut(id).ok_or(Error::UnknownDeployment)?;
-        if invocation.export.is_empty()
-            || invocation.export.len() > bounds::NAME_BYTES
-            || invocation.id.len() > bounds::INVOCATION_ID_BYTES
-            || invocation.arguments.as_str().len() > bounds::JSON_BYTES
-            || invocation.caller.as_str().len() > bounds::JSON_BYTES
-        {
-            return Err(Error::Invalid("action input limit"));
-        }
+        check_action_input(&invocation)?;
         if cancellation.is_cancelled() {
             return Err(Error::Cancelled);
         }
@@ -217,13 +200,7 @@ impl Engine {
             return Err(Error::Invalid("action requires a fresh worker"));
         }
         let deadline = invocation.deadline;
-        let execution = deadline.saturating_duration_since(std::time::Instant::now());
-        if execution.is_zero() {
-            return Err(Error::Deadline);
-        }
-        if execution > bounds::MAX_EXECUTION {
-            return Err(Error::Invalid("action duration limit"));
-        }
+        let execution = action_duration(deadline)?;
         let limits = Limits { execution, ..resident.limits };
         let mut runtime = resident.runtime.take().ok_or(Error::Invalid("action worker already used"))?;
         let prepared = Prepared {
@@ -234,7 +211,7 @@ impl Engine {
             seed: invocation.seed,
             json_bytes: bounds::JSON_BYTES,
             env: invocation.env,
-            runner: Runner::Action(crate::actions::ActionCapabilities::new(
+            runner: Runner::Action(crate::actions::ActionScope::new(
                 invocation.id,
                 host,
                 cancellation.clone(),

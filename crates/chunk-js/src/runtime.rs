@@ -1,7 +1,7 @@
 use deno_core::{JsRuntime, ModuleSpecifier, PollEventLoopOptions, RuntimeOptions, v8};
 
 use crate::{
-    Cancellation, Error, Execution, Json, Limits, Write,
+    Cancellation, Error, Execution, Json, Limits,
     capabilities::{Capabilities, chunk_capabilities},
     deadline::Deadline,
     exception::Reported,
@@ -15,7 +15,7 @@ mod snapshot_sources {
 
 pub(crate) enum Runner {
     Transaction(Capabilities),
-    Action(crate::actions::ActionCapabilities),
+    Action(crate::actions::ActionScope),
 }
 
 pub(crate) struct Prepared {
@@ -72,14 +72,10 @@ impl State {
         });
         let logs = crate::profile::end(&mut self.runtime);
         let capabilities = self.runtime.op_state().borrow_mut().borrow_mut::<Option<Capabilities>>().take();
-        self.runtime.op_state().borrow_mut().borrow_mut::<Option<crate::actions::ActionCapabilities>>().take();
+        self.runtime.op_state().borrow_mut().borrow_mut::<Option<crate::actions::ActionScope>>().take();
         let value = result?;
-        let jobs = capabilities.as_ref().map_or_else(Vec::new, |capabilities| capabilities.jobs.clone());
-        let writes = capabilities
-            .into_iter()
-            .flat_map(|capabilities| capabilities.writes)
-            .map(|(key, write)| Write { key, value: write.value })
-            .collect();
+        let (writes, jobs) =
+            capabilities.map_or_else(|| (Vec::new(), Vec::new()), |capabilities| capabilities.transaction.finish());
         Ok(Execution { logs, value, writes, jobs })
     }
 
@@ -91,7 +87,6 @@ impl State {
             crate::exception::chunk_exceptions::init(),
             crate::profile::chunk_profile::init(),
             crate::actions::chunk_actions::init(),
-            crate::jobs::chunk_scheduler::init(),
         ]);
         let mut runtime = JsRuntime::new(RuntimeOptions {
             extensions,
@@ -115,7 +110,7 @@ impl State {
             .v8_isolate()
             .set_host_import_module_with_phase_dynamically_callback(|scope, _, _, _, _, _| reject_import(scope));
         runtime.op_state().borrow_mut().put(None::<Capabilities>);
-        runtime.op_state().borrow_mut().put(None::<crate::actions::ActionCapabilities>);
+        runtime.op_state().borrow_mut().put(None::<crate::actions::ActionScope>);
         runtime.op_state().borrow_mut().put(crate::actions::Env(Json::empty()));
         runtime.op_state().borrow_mut().put(Reported::default());
         crate::profile::initialize(&mut runtime);
