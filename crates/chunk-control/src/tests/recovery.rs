@@ -160,6 +160,7 @@ fn recovery_fences_its_hosts_unassigned_reservations_but_never_another_hosts() {
             request: host.as_bytes().to_vec(),
             player: host.into(),
             proxy: "proxy-1".into(),
+            seating: None,
             membership: generation,
             generation,
             session: host.into(),

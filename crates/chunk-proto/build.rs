@@ -1,7 +1,7 @@
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let root = "../../proto";
     let internal = "internal";
-    let files = ["core", "gateway", "jvm", "operator"]
+    let files = ["core", "gateway", "jvm", "operator", "seats"]
         .map(|name| format!("{root}/chunk/sync/v1/{name}.proto"))
         .into_iter()
         .chain(["commands", "gateway"].map(|name| format!("{root}/chunk/minecraft/v1/{name}.proto")))

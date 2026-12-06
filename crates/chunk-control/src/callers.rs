@@ -83,7 +83,7 @@ impl Control {
         let state = self.state()?;
         let Some(owner) = state.players.get(player) else { return Ok(false) };
         let held = [&owner.current, &owner.pending].into_iter().flatten();
-        Ok(held.filter_map(|operation| state.claims.get(operation)).any(|claim| claim.proxy == gateway))
+        Ok(held.filter_map(|operation| state.claims.get(operation)).any(|claim| claim.held_by(gateway)))
     }
 
     /// `player`'s current claim, which must be held through `gateway` and have arrived.
@@ -93,7 +93,7 @@ impl Control {
         let state = self.state()?;
         let operation = state.players.get(player).and_then(|owner| owner.current.as_ref());
         let claim = operation.and_then(|operation| state.claims.get(operation).map(|claim| (operation, claim)));
-        let arrived = claim.filter(|(_, claim)| claim.proxy == gateway && claim.phase == Phase::Arrived);
+        let arrived = claim.filter(|(_, claim)| claim.held_by(gateway) && claim.phase == Phase::Arrived);
         let (operation, claim) = arrived.ok_or(Error::Invalid("the gateway holds no arrived claim for this player"))?;
         if claim.request.is_empty() {
             return Err(Error::Invalid("claim operation lost in a restore"));

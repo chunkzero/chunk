@@ -58,6 +58,8 @@ pub fn login() -> ClaimRequest {
         source: None,
         deployment: String::new(),
         reconnect_session: String::new(),
+        seating: String::new(),
+        seats: 0,
     }
 }
 

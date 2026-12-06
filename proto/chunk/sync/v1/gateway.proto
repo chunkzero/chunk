@@ -189,7 +189,7 @@ message ClaimAssignment {
   bytes adapter = 8;
 }
 
-// Why control refused a claim.
+// Why control refused a claim, or a seating as seats.proto describes.
 enum ClaimRefusal {
   CLAIM_REFUSAL_UNSPECIFIED = 0;
   // The deployment the claim was admitted in no longer accepts it. Admit it again in the current deployment, routing a

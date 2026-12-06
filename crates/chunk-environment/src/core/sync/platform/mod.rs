@@ -4,6 +4,7 @@ mod claims;
 mod jvm;
 mod operator;
 mod runner;
+mod seats;
 
 pub(super) use runner::ArchiveReads;
 
@@ -42,6 +43,9 @@ pub(super) async fn call(
     }
     if let Some(method) = operator::Method::parse(method) {
         return operator::call(service, principal, method, request).await;
+    }
+    if let Some(method) = seats::Method::parse(method) {
+        return seats::call(service, principal, method, request).await;
     }
     let method = claims::Method::parse(method).ok_or_else(|| errors::invalid("unknown method"))?;
     let Class::Gateway { id } = &principal.class else {

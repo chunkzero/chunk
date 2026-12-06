@@ -16,8 +16,8 @@ use sha2::{Digest, Sha256};
 use crate::{Config, Error, Release, Result};
 use entities::Stamp;
 pub(crate) use entities::{
-    Capacity, Claim, Drain, HostState, Machine, Meta, MoveFailure, MoveIntent, OperatorCall, OperatorMethod, Phase,
-    PlayerState, ReleaseDrain, ReleaseState, Roster, SessionState,
+    Capacity, Claim, Drain, Holder, HostState, Machine, Meta, MoveFailure, MoveIntent, OperatorCall, OperatorMethod,
+    Phase, PlayerState, ReleaseDrain, ReleaseState, Roster, SessionState, UNADMITTED_MS,
 };
 pub use entities::{Generation, Launch, MachineKind};
 

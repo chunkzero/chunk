@@ -1,0 +1,87 @@
+// Seats: claims core holds itself, for players whose clients connect to their host with a ticket rather than through a
+// gateway. Core seats a group of players together as one seating, and each seat is a claim like a gateway's: it has a
+// generation, moves through ClaimPhase as its host reports the player, and ends when the player leaves, when its host
+// stops, or when its ticket expires. A seat has no activation step: the host's reports admit it. Its player holds no
+// other claim while it is open, and core moves no seated player.
+//
+// For now only the operator's credential, of class `cli`, may seat players or follow seatings; any other gets DENIED.
+//
+// Methods. Each takes no deployment, caller or stream, and its operation ID begins with `operator:`, like the
+// operator's other methods'. Each is idempotent, so a retry returns the current outcome. A result's position is
+// control's state after the call, which the `seating/<op>` topic reaches.
+// - `chunk:seat` takes SeatArguments and returns SeatResult. Its operation ID, at most 120 bytes, names the seating,
+//   and the seat of the player at index `i` of `players` is the claim `<op>/<i>`. It reserves a seat for every player
+//   in one session, or for none, then waits until the host prepared each one, and returns their tickets. A retry with
+//   other arguments fails with OPERATION_MISMATCH.
+// - `chunk:unseat` takes no arguments and returns WithdrawResult. Its operation ID is a seat's claim, as in its ticket.
+//   It withdraws the seat: the host disconnects its player, if connected, and core releases the seat.
+//
+// Payloads of the `seating/<op>` topic: the open seats of seating `<op>`. It takes no arguments, deployment or caller,
+// and isn't fenced. A stream resumes from `after` like `gateway/<id>`'s. Each entry's key is a seat's claim operation ID
+// and its value a Seat; a released seat's key is removed.
+syntax = "proto3";
+
+package chunk.sync.v1;
+
+import "chunk/sync/v1/core.proto";
+import "chunk/sync/v1/gateway.proto";
+
+// Arguments of `chunk:seat`.
+message SeatArguments {
+  // The deployment whose code chose the seating, which core seats it in only while it is the current one, and otherwise
+  // refuses as CLAIM_REFUSAL_ROUTE_AGAIN. Empty seats it in the current one.
+  string deployment = 1;
+  // The session the players join together.
+  SessionDemand destination = 2;
+  // The players, 1 to 128 of them, each at most once. Each player's seat, with their identity, encodes in at most
+  // 65,536 bytes, as a login's claim does.
+  repeated PlayerIdentity players = 3;
+}
+
+// The result of `chunk:seat`.
+message SeatResult {
+  oneof outcome {
+    // The seats hold slots in one session, and the host expects their players.
+    SeatAssignment assignment = 1;
+    // Why core refused the seating. ROUTE_AGAIN and ALREADY_CONNECTED refuse the whole group, reserving nothing.
+    // DESTINATION_RETIRED means the session retired before the host prepared some of its seats: core withdrew those, and
+    // their players can be seated again under a new operation ID.
+    ClaimRefusal refusal = 2;
+  }
+}
+
+// Where a seating's players join.
+message SeatAssignment {
+  // The session every seat is in.
+  string session = 1;
+  // The ticket of each open seat, by player ID. A seat that already ended, such as one whose player left or whose
+  // delivery the host closed, has none.
+  map<string, Ticket> tickets = 2;
+}
+
+// What a seated player's client presents to its host.
+message Ticket {
+  // The seat's claim, which the client names as PlayerSetup.operation_id.
+  string operation_id = 1;
+  // The host's player endpoint, which the client connects to.
+  string endpoint = 2;
+  // The 32-byte secret the client presents as PlayerSetup.capability.
+  bytes capability = 3;
+  // Unix time in milliseconds after which core releases the seat unless its player arrived.
+  uint64 expires_at_ms = 4;
+}
+
+// An open seat, as the `seating/<op>` topic carries it.
+message Seat {
+  // The seated player, as in PlayerIdentity.player_id.
+  string player_id = 1;
+  // The commit that created the seat. A view at or past it that lacks the seat's key means it was released.
+  Position generation = 2;
+  // How far the player has come. A seat is never ACTIVATING.
+  ClaimPhase phase = 3;
+  // Unix time in milliseconds after which core releases the seat unless its player arrived; zero once they have. Until
+  // the host prepared the seat, it is a minute after the seat's creation, and preparing it starts that minute over.
+  uint64 expires_at_ms = 4;
+  // The host prepared the seat, so its ticket admits the player.
+  bool prepared = 5;
+}

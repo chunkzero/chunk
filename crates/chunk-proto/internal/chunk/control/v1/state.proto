@@ -17,6 +17,10 @@ message ClaimRequest {
   // The session of a draining release a login returns to, which the gateway admitted it to. Control reserves the login
   // only there, and rejects it as unavailable when the session no longer takes it. Empty places it by its demand.
   string reconnect_session = 8;
+  // The seating that holds a seat's claim, which has no proxy or connection; empty for a gateway's claim.
+  string seating = 9;
+  // How many players the seating seated.
+  uint32 seats = 10;
 }
 
 message SessionDemand {

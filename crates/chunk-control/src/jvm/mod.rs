@@ -129,6 +129,12 @@ impl Jvms {
             jvms.retain(|host, _| keep(host));
         }
     }
+
+    /// The ID of `host`'s current topic stream.
+    #[cfg(test)]
+    pub fn stream(&self, host: &str) -> Option<String> {
+        Some(self.lock().ok()?.get(host)?.stream.as_ref()?.id.clone())
+    }
 }
 
 impl Control {

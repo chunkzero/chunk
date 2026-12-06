@@ -27,6 +27,9 @@ impl Control {
             }
             crate::moves::authorize_destination(state, &identity)?;
             let claim = state.claims.get(&identity.operation_id).ok_or(Error::Invalid("unknown claim"))?;
+            if claim.seating.is_some() {
+                return Err(Error::Invalid("a seat is admitted by its player's arrival"));
+            }
             if claim.identity(&identity.operation_id) != identity
                 || claim.assignment.is_none()
                 || state.players.get(&claim.player).and_then(|p| p.current.as_ref()) != Some(&identity.operation_id)
