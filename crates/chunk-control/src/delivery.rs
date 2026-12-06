@@ -21,6 +21,7 @@ impl Control {
         self.admit()?;
         let operation = self.operation(&identity.operation_id)?;
         let _guard = operation.lock().await;
+        let now = crate::now_ms();
         let admitted = self.update(|state| {
             // Checked before the move's source: once that is fenced and this claim released, nothing owns the player.
             if lost_to_retirement(state, &identity) {
@@ -35,12 +36,12 @@ impl Control {
                 || claim.assignment.is_none()
                 || state.players.get(&claim.player).and_then(|p| p.current.as_ref()) != Some(&identity.operation_id)
                 || matches!(claim.phase, Phase::Withdrawing | Phase::Released)
-                || claim.expired(crate::now_ms())
+                || claim.expired(now)
             {
                 return Err(Error::Invalid("stale activation"));
             }
             let members = match claim.roster.clone() {
-                Some(roster) => crate::roster::ready(state, &roster, &identity.operation_id)?,
+                Some(roster) => crate::roster::ready(state, &roster, &identity.operation_id, now)?,
                 None => vec![identity.operation_id.clone()],
             };
             for member in &members {

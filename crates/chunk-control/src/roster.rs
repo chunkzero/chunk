@@ -148,16 +148,19 @@ fn retried(state: &State, roster: &Roster, request: &RosterMove) -> Result<Vec<C
 }
 
 /// Records `member`'s activation request. Returns the members to activate now: none while others are pending, all
-/// of them when the last becomes ready, or just `member` once the roster was admitted.
-pub(crate) fn ready(state: &mut State, roster: &str, member: &str) -> Result<Vec<String>> {
+/// of them when the last becomes ready, or just `member` once the roster was admitted. A member past its deadline at
+/// `now_ms` leaves the roster incomplete.
+pub(crate) fn ready(state: &mut State, roster: &str, member: &str, now_ms: u64) -> Result<Vec<String>> {
     let entry = state.rosters.get(roster).ok_or(Error::Invalid("unknown roster"))?;
     if entry.admitted {
         return Ok(vec![member.into()]);
     }
-    let complete = entry.members.iter().all(|member| {
-        state.claims.get(member).is_some_and(|claim| !matches!(claim.phase, Phase::Withdrawing | Phase::Released))
-            && state.moves.get(member).is_some_and(|intent| !intent.canceled && intent.failure.is_none())
-    });
+    let complete =
+        entry.members.iter().all(|member| {
+            state.claims.get(member).is_some_and(|claim| {
+                !matches!(claim.phase, Phase::Withdrawing | Phase::Released) && !claim.expired(now_ms)
+            }) && state.moves.get(member).is_some_and(|intent| !intent.canceled && intent.failure.is_none())
+        });
     if !complete {
         return Err(Error::Invalid("roster incomplete"));
     }
