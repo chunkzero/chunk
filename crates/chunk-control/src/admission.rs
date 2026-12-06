@@ -1,7 +1,9 @@
 //! Admission: which requested hosts the capacity executor may launch. A host is admitted in a commit before its first
 //! launch call, while its release has a free process: one not held by an admitted host whose runtime isn't released.
-//! Hosts players wait on are admitted before warm pool hosts. A host never admitted runs no runtime, so one that
-//! nothing needs any more is released in the same commit, with the claims still on it.
+//! Hosts players wait on are admitted before warm pool hosts. A host never admitted runs no runtime, so once recovery
+//! has found no surviving JVM for it, one that nothing needs any more is released in the same commit, with the claims
+//! still on it. `max_processes` bounds admissions: a host retired while holding players is outside the bound until its
+//! process exits, so live JVMs can exceed the limit during a drain.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -30,16 +32,18 @@ pub(crate) fn held(state: &State, name: &str) -> usize {
     state.hosts.iter().filter(|(id, host)| host.release == name && holds_process(&players, id, host)).count()
 }
 
-/// Releases the hosts never admitted that nothing needs: retired ones, and cold ones with no claim that may still admit
-/// its player. Then admits requested hosts within each release's free processes, those players wait on first.
-pub(crate) fn admit(state: &mut State, now: u64) -> Result<()> {
+/// Releases the hosts never admitted that nothing needs, when `recovered`: retired ones, and cold ones with no claim that
+/// may still admit its player. Before recovery finishes, a restore may have lost the admission of a host whose JVM
+/// survived. Then admits requested hosts within each release's free processes, those players wait on first.
+pub(crate) fn admit(state: &mut State, now: u64, recovered: bool) -> Result<()> {
     let players = claimed(state, |_| true);
     let waiting = claimed(state, |claim| claim.phase != Phase::Withdrawing && !claim.expired(now));
     let unneeded: Vec<_> = state
         .hosts
         .iter()
         .filter(|(id, host)| {
-            !host.admitted
+            recovered
+                && !host.admitted
                 && host.capacity != Capacity::Released
                 && (host.retired || (host.warm.is_none() && !waiting.contains(*id)))
         })
@@ -99,10 +103,11 @@ impl Control {
         self.update(|state| {
             if recovered {
                 let launch = !self.draining.load(std::sync::atomic::Ordering::Acquire);
-                let waiting = |deployment: &str, session_type: &str| self.backoff.waiting(deployment, session_type, now);
+                let waiting =
+                    |deployment: &str, session_type: &str| self.backoff.waiting(deployment, session_type, now);
                 crate::pools::tend(state, now, launch, waiting);
             }
-            admit(state, now)
+            admit(state, now, recovered)
         })
     }
 }

@@ -132,10 +132,19 @@ impl Control {
             // Without an unowned launch, no JVM from before the restart can run on this host.
             return Ok(!self.host.unresolved(id));
         };
-        if let Some(host) = state.hosts.get(id)
-            && !runs_host(&state, &runtime, host)
-        {
-            return Err(Error::Invalid("recovered runtime mismatch"));
+        if let Some(host) = state.hosts.get(id) {
+            if !runs_host(&state, &runtime, host) {
+                return Err(Error::Invalid("recovered runtime mismatch"));
+            }
+            // A restore can lose the commit that admitted a host whose JVM launched and served players.
+            if !host.admitted {
+                self.update(|state| {
+                    if let Some(host) = state.hosts.get_mut(id) {
+                        host.admitted = true;
+                    }
+                    Ok(())
+                })?;
+            }
         }
         // The JVM's complete report, from a stream it opened after re-attaching.
         let Some(inventory) = self.links.report(id, &runtime.identity) else {
