@@ -1,0 +1,97 @@
+mod common;
+
+use std::{
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
+
+use chunk_wasm::{CallError, Config, Pooling};
+use common::{PROXY, TestHost, in_ms, load};
+
+#[tokio::test]
+async fn host_calls_park_the_guest_and_return_replies() {
+    let (_runtime, module) = load(&Config::default(), PROXY);
+    let host = TestHost::default();
+
+    let reply = module.call(host.clone(), "echo", br#"{"a":1}"#, in_ms(1_000)).await;
+    assert_eq!(reply.unwrap(), br#"echo:{"a":1}"#);
+
+    let reply = module.call(host.clone(), "reject", b"{}", in_ms(1_000)).await;
+    assert!(matches!(reply, Err(CallError::Failed(body)) if body == b"nope"));
+
+    let reply = module.call(host, "missing", b"{}", in_ms(1_000)).await;
+    assert!(matches!(reply, Err(CallError::Host(_))), "{reply:?}");
+}
+
+#[tokio::test]
+async fn replies_larger_than_the_buffer_are_read_in_a_second_step() {
+    let (_runtime, module) = load(&Config::default(), PROXY);
+    let reply = module.call(TestHost::default(), "big", b"{}", in_ms(1_000)).await;
+    assert_eq!(reply.unwrap(), vec![b'x'; 100_000]);
+}
+
+#[tokio::test]
+async fn a_busy_guest_fails_at_its_deadline() {
+    let busy = r#"(module (memory (export "memory") 1)
+      (func (export "chunk_invoke") (result f64) (loop $spin (br $spin)) (f64.const 0)))"#;
+    let (_runtime, module) = load(&Config::default(), busy);
+    let start = Instant::now();
+    let result = module.call(TestHost::default(), "spin", b"{}", in_ms(100)).await;
+    assert!(matches!(result, Err(CallError::Deadline)), "{result:?}");
+    assert!(start.elapsed() < Duration::from_secs(1));
+}
+
+#[tokio::test]
+async fn a_guest_parked_on_a_host_future_fails_at_its_deadline() {
+    let (_runtime, module) = load(&Config::default(), PROXY);
+    let start = Instant::now();
+    let result = module.call(TestHost::default(), "hang", b"{}", in_ms(100)).await;
+    assert!(matches!(result, Err(CallError::Deadline)), "{result:?}");
+    assert!(start.elapsed() < Duration::from_secs(1));
+}
+
+#[tokio::test]
+async fn memory_beyond_the_limit_fails_the_call() {
+    let config = Config { max_memory: 1 << 20, ..Config::default() };
+    let grow = r#"(module (memory (export "memory") 1)
+      (func (export "chunk_invoke") (result f64)
+        (drop (memory.grow (i32.const 100))) (f64.const 0)))"#;
+    let (_runtime, module) = load(&config, grow);
+    let result = module.call(TestHost::default(), "grow", b"{}", in_ms(1_000)).await;
+    assert!(matches!(result, Err(CallError::OutOfMemory)), "{result:?}");
+
+    let large = r#"(module (memory (export "memory") 32)
+      (func (export "chunk_invoke") (result f64) (f64.const 0)))"#;
+    let (_runtime, module) = load(&config, large);
+    let result = module.call(TestHost::default(), "large", b"{}", in_ms(1_000)).await;
+    assert!(matches!(result, Err(CallError::OutOfMemory)), "{result:?}");
+}
+
+#[tokio::test]
+async fn a_trap_fails_only_its_own_call() {
+    let (_runtime, module) = load(&Config::default(), PROXY);
+    let result = module.call(TestHost::default(), "!", b"{}", in_ms(1_000)).await;
+    assert!(matches!(result, Err(CallError::Trap(_))), "{result:?}");
+    let reply = module.call(TestHost::default(), "=", b"[1]", in_ms(1_000)).await;
+    assert_eq!(reply.unwrap(), b"[1]");
+}
+
+#[tokio::test]
+async fn many_calls_park_on_one_thread() {
+    const CALLS: u32 = 500;
+    let config = Config { pooling: Some(Pooling { max_instances: CALLS }), ..Config::default() };
+    let (_runtime, module) = load(&config, PROXY);
+    let host = TestHost::default();
+    let mut calls = tokio::task::JoinSet::new();
+    for _ in 0..CALLS {
+        let (module, host) = (module.clone(), host.clone());
+        calls.spawn(async move { module.call(host, "gate", b"{}", in_ms(10_000)).await });
+    }
+    while host.parked.load(Ordering::SeqCst) < CALLS as usize {
+        tokio::task::yield_now().await;
+    }
+    host.gate.add_permits(CALLS as usize);
+    for reply in calls.join_all().await {
+        assert_eq!(reply.unwrap(), b"open");
+    }
+}
