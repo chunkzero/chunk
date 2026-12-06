@@ -36,8 +36,9 @@ impl Host for Scripted {
         0
     }
 
-    fn random(&mut self, bytes: &mut [u8]) {
+    fn random(&mut self, bytes: &mut [u8]) -> Result<(), String> {
         bytes.fill(0);
+        Ok(())
     }
 }
 

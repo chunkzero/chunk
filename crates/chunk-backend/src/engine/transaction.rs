@@ -11,6 +11,7 @@ use super::{
     Write,
     model::{Read, bounds},
 };
+use chunk_contract::{LogRefusal, Logs};
 
 /// The most JSON in an invocation's arguments or result, a read's result or an action effect's input or result.
 pub const MESSAGE_BYTES: usize = bounds::JSON_BYTES;
@@ -64,6 +65,7 @@ pub enum Refusal {
     Range(&'static str),
     Type(&'static str),
     Json(serde_json::Error),
+    Log(LogRefusal),
 }
 
 impl Refusal {
@@ -74,6 +76,7 @@ impl Refusal {
             Self::Range(_) => "RangeError",
             Self::Type(_) => "TypeError",
             Self::Json(_) => "SyntaxError",
+            Self::Log(refusal) => refusal.name(),
         }
     }
 }
@@ -84,6 +87,7 @@ impl std::fmt::Display for Refusal {
             Self::Error(message) => f.write_str(message),
             Self::Range(message) | Self::Type(message) => f.write_str(message),
             Self::Json(error) => error.fmt(f),
+            Self::Log(refusal) => refusal.fmt(f),
         }
     }
 }
@@ -301,8 +305,7 @@ impl<H: ReadHost> Transaction<H> {
 pub struct Profile {
     timestamp: i64,
     random: u64,
-    logs: Vec<Log>,
-    log_bytes: usize,
+    logs: Logs,
 }
 
 impl Profile {
@@ -313,7 +316,7 @@ impl Profile {
         if !(-8_640_000_000_000_000..=8_640_000_000_000_000).contains(&timestamp) {
             return Err(Error::Invalid("snapshot timestamp outside Date range"));
         }
-        Ok(Self { timestamp, random: seed, logs: Vec::new(), log_bytes: 0 })
+        Ok(Self { timestamp, random: seed, logs: Logs::default() })
     }
 
     /// Milliseconds since the Unix epoch.
@@ -331,19 +334,12 @@ impl Profile {
         value ^ (value >> 31)
     }
 
-    /// # Errors
-    /// Refuses a 33rd message or more than 16 KiB in all.
-    pub fn log(&mut self, level: &str, message: &str) -> Result<(), Refusal> {
-        if self.logs.len() >= 32 || self.log_bytes + message.len() > 16 * 1024 {
-            return Err(Refusal::Range("Invocation log limit exceeded"));
-        }
-        self.log_bytes += message.len();
-        self.logs.push(Log { level: level.into(), message: message.into() });
-        Ok(())
+    pub fn logs(&mut self) -> &mut Logs {
+        &mut self.logs
     }
 
     #[must_use]
     pub fn into_logs(self) -> Vec<Log> {
-        self.logs
+        self.logs.into_entries()
     }
 }

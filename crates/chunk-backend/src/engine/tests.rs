@@ -256,11 +256,12 @@ async fn a_guest_reaches_only_log_until_its_module_has_started() {
     assert!(matches!(refused, HostError::Reject(body) if body.starts_with(br#"{"name":"Error""#)));
     assert!(guest.call("log", br#"{"level":"info","message":"hi"}"#, 1024).await.is_ok());
     assert_eq!(guest.time(Clock::Realtime), 0);
-    let mut bytes = [1; 8];
-    guest.random(&mut bytes);
-    assert_eq!(bytes, [0; 8]);
+    let mut bytes = [0; 8];
+    assert!(guest.random(&mut bytes).is_err());
 
     guest.started();
     assert!(guest.call("env", b"null", 1024).await.is_ok());
     assert_eq!(guest.time(Clock::Realtime), 5_000_000_000);
+    guest.random(&mut bytes).unwrap();
+    assert_ne!(bytes, [0; 8]);
 }

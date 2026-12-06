@@ -92,7 +92,7 @@ pub(crate) fn add_to_linker<H: Host>(linker: &mut Linker<State<H>>) -> wasmtime:
         let memory = memory(&mut caller)?;
         let (data, state) = memory.data_and_store_mut(&mut caller);
         let bytes = data.get_mut(start..start + len).ok_or_else(|| Fault::abi("guest buffer is out of bounds"))?;
-        state.host.random(bytes);
+        state.host.random(bytes).map_err(Fault::Host)?;
         Ok(SUCCESS)
     })?;
     add_fds(linker)

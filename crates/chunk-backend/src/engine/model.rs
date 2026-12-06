@@ -205,11 +205,7 @@ pub enum ExecutionError {
     Io(#[from] std::io::Error),
 }
 
-#[derive(Debug)]
-pub struct Log {
-    pub level: String,
-    pub message: String,
-}
+pub use chunk_contract::Log;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]

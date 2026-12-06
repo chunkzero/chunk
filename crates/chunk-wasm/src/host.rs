@@ -35,7 +35,12 @@ pub trait Host: Send + 'static {
 
     /// Answers WASI `random_get`, filling at most 64 KiB in place; larger
     /// requests get `EINVAL` without reaching the host.
-    fn random(&mut self, bytes: &mut [u8]);
+    ///
+    /// # Errors
+    ///
+    /// A refusal traps the guest and fails the call with
+    /// [`CallError::Host`](crate::CallError::Host), carrying its message.
+    fn random(&mut self, bytes: &mut [u8]) -> Result<(), String>;
 }
 
 /// Why [`Host::call`] did not produce a reply.

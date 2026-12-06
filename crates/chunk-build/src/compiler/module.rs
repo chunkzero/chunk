@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use chunk_contract::Logs;
 use chunk_wasm::{Clock, Config, Host, HostError, LogStream, Runtime};
 use oxc_sourcemap::SourceMap;
 use sha2::{Digest, Sha256};
@@ -78,26 +79,36 @@ pub(super) fn compile(project: &Path, staging: &Path, name: &str) -> io::Result<
     scriptc::compile(&Toolchain::install()?, &directory, &locate)
 }
 
-/// Serves `chunk_describe`, which may log but reaches nothing else.
-struct Describe;
+/// Serves `chunk_describe` in the environment an invocation gives a module until it starts: the clock at zero, no
+/// randomness, and no op but `log`, within an invocation's log budget.
+#[derive(Default)]
+struct Describe(Logs);
 
 impl Host for Describe {
-    fn call(&mut self, op: &str, _: &[u8], _: usize) -> impl Future<Output = Result<Vec<u8>, HostError>> + Send {
+    fn call(&mut self, op: &str, request: &[u8], _: usize) -> impl Future<Output = Result<Vec<u8>, HostError>> + Send {
         std::future::ready(if op == "log" {
-            Ok(b"null".to_vec())
+            self.0.serve(request).map(|()| b"null".to_vec()).map_err(|refusal| {
+                HostError::Reject(
+                    serde_json::json!({"name": refusal.name(), "message": refusal.to_string()})
+                        .to_string()
+                        .into_bytes(),
+                )
+            })
         } else {
             Err(HostError::Reject(br#"{"name":"Error","message":"Declarations can't reach the backend"}"#.to_vec()))
         })
     }
 
-    fn log(&mut self, _: LogStream, _: &[u8]) {}
+    fn log(&mut self, stream: LogStream, bytes: &[u8]) {
+        self.0.output(stream == LogStream::Stderr, bytes);
+    }
 
     fn time(&mut self, _: Clock) -> u64 {
         0
     }
 
-    fn random(&mut self, bytes: &mut [u8]) {
-        bytes.fill(0);
+    fn random(&mut self, _: &mut [u8]) -> Result<(), String> {
+        Err("Top-level code can't use randomness; use it inside a handler".into())
     }
 }
 
@@ -123,10 +134,13 @@ fn describe(wasm: &[u8]) -> io::Result<Vec<u8>> {
     let runtime = Runtime::new(&Config::default()).map_err(error)?;
     let module = runtime.load(wasm).map_err(error)?;
     let executor = tokio::runtime::Builder::new_current_thread().enable_time().build()?;
-    executor.block_on(module.describe(Describe, Instant::now() + DESCRIBE)).map_err(|failure| match failure {
-        chunk_wasm::CallError::Failed(body) => io::Error::other(String::from_utf8_lossy(&body).into_owned()),
-        failure => error(failure),
-    })
+    executor.block_on(module.describe(Describe::default(), Instant::now() + DESCRIBE)).map_err(
+        |failure| match failure {
+            chunk_wasm::CallError::Failed(body) => io::Error::other(String::from_utf8_lossy(&body).into_owned()),
+            chunk_wasm::CallError::Host(message) => io::Error::other(message),
+            failure => error(failure),
+        },
+    )
 }
 
 /// Compiles a test script with the SDK's runtime, caching the module by its inputs.

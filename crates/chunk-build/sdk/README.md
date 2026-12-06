@@ -45,8 +45,10 @@ are rejected. Handlers run with ES2023 and the globals in [`web.d.ts`](src/web.d
 The SDK is synchronous: database calls, `runQuery`, `runMutation`, `fetch`, `sleep`, scheduling and command effects
 return their results, and a handler that needs one waits for it. `async` functions, `await`, generators and timers don't
 compile. Module top-level code runs at build time and again at the start of every call, always with the clock at zero,
-zeroed random bytes and no platform access beyond `console`, so it declares the same thing both times; keep it cheap and
-free of side effects; module globals are not state, and nothing survives from one call to the next.
+no platform access beyond `console` and the same log limits as a call, so it declares the same thing both times; keep it
+cheap and free of side effects; module globals are not state, and nothing survives from one call to the next. Top-level
+code can't use randomness (`Math.random`, `crypto`): the build fails if it does, and handlers draw from the invocation's
+seed.
 
 ## Schema
 

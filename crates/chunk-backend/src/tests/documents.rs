@@ -80,13 +80,16 @@ export const count=query({args:{player:v.player()},returns:v.integer(),handler:(
     let first = backend.mutate("one".into(), call("record")).await.unwrap();
     assert!(first.json.starts_with("\"matches:"));
     assert_eq!(backend.mutate("one".into(), call("record")).await.unwrap().json, first.json);
+    let second = backend.mutate("two".into(), call("record")).await.unwrap();
+    assert!(second.json.starts_with("\"matches:"));
+    assert_ne!(second.json, first.json, "each operation's seed draws its own document IDs");
     let profile: Value = serde_json::from_str(&backend.query(call("profile")).await.unwrap().json).unwrap();
-    assert_eq!(profile, json!({"_id":"profiles:seed","player":"alex","wins":1}));
+    assert_eq!(profile, json!({"_id":"profiles:seed","player":"alex","wins":2}));
     backend.mutate("duplicate".into(), call("duplicate")).await.unwrap();
     assert!(backend.mutate("failed".into(), call("record")).await.is_err());
-    assert_eq!(&*backend.query(call("count")).await.unwrap().json, "1");
+    assert_eq!(&*backend.query(call("count")).await.unwrap().json, "2");
     drop(backend);
     let mut store = SqliteStore::open(&path, "local").unwrap();
     let stored = store.snapshot().unwrap().get(&key).unwrap().unwrap();
-    assert_eq!(stored.value, json!({"player":"alex","wins":1,"bonus":"preserve"}));
+    assert_eq!(stored.value, json!({"player":"alex","wins":2,"bonus":"preserve"}));
 }

@@ -21,9 +21,13 @@ pub(crate) enum Capabilities {
     Action(ActionScope),
 }
 
+/// Why a module that draws randomness during its initialization fails. The runtime seeds once, on first use, so a
+/// seed drawn then would serve every call alike.
+const NO_RANDOMNESS: &str = "Top-level code can't use randomness; use it inside a handler";
+
 pub(crate) struct State {
     /// Whether the module's initialization has finished. Until then the guest sees what a build's describe sees: the
-    /// clock and random bytes at zero and no op but `log`.
+    /// clock at zero, no randomness and no op but `log`.
     pub started: bool,
     pub profile: Profile,
     pub caller: Json,
@@ -70,7 +74,7 @@ impl Guest {
             ("secrets", Capabilities::Transaction(_)) => Ok("[]".into()),
             ("secret" | "invocation", Capabilities::Transaction(_)) => Ok("null".into()),
             ("invocation", Capabilities::Action(scope)) => encode(scope.id()),
-            ("log", _) => log(profile, request),
+            ("log", _) => profile.logs().serve(request.as_bytes()).map(|()| "null".into()).map_err(Refusal::Log),
             ("read", Capabilities::Transaction(transaction)) => transaction.read(request),
             ("write", Capabilities::Transaction(transaction)) => transaction.write(request).map(|()| "null".into()),
             ("schedule", Capabilities::Transaction(transaction)) => transaction.schedule(request),
@@ -120,10 +124,7 @@ impl chunk_wasm::Host for Guest {
     }
 
     fn log(&mut self, stream: LogStream, bytes: &[u8]) {
-        let text = String::from_utf8_lossy(bytes);
-        let level = if stream == LogStream::Stderr { "error" } else { "info" };
-        // Output past the log limit is dropped: unlike `log`, a write has no way to report it.
-        let _ = self.state().profile.log(level, text.strip_suffix('\n').unwrap_or(&text));
+        self.state().profile.logs().output(stream == LogStream::Stderr, bytes);
     }
 
     fn time(&mut self, clock: Clock) -> u64 {
@@ -142,15 +143,15 @@ impl chunk_wasm::Host for Guest {
         nanoseconds(state.profile.timestamp()).unwrap_or(0)
     }
 
-    fn random(&mut self, bytes: &mut [u8]) {
+    fn random(&mut self, bytes: &mut [u8]) -> Result<(), String> {
         let mut state = self.state();
         if !state.started {
-            bytes.fill(0);
-            return;
+            return Err(NO_RANDOMNESS.into());
         }
         for chunk in bytes.chunks_mut(8) {
             chunk.copy_from_slice(&state.profile.next_random().to_le_bytes()[..chunk.len()]);
         }
+        Ok(())
     }
 }
 
@@ -177,20 +178,6 @@ fn encode<T: serde::Serialize + ?Sized>(value: &T) -> Result<String, Refusal> {
 #[serde(deny_unknown_fields)]
 struct Named {
     name: String,
-}
-
-fn log(profile: &mut Profile, request: &str) -> Result<String, Refusal> {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Line {
-        level: String,
-        message: String,
-    }
-    let Line { level, message } = parse(request)?;
-    if !matches!(level.as_str(), "debug" | "info" | "log" | "warn" | "error") {
-        return Err(Refusal::Type("Invalid log level"));
-    }
-    profile.log(&level, &message).map(|()| "null".into())
 }
 
 /// An action's effect of the kind `op`, whose fields `request` holds.

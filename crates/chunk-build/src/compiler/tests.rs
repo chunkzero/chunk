@@ -31,6 +31,38 @@ fn actions_compile_and_block_on_their_effects() {
     assert_eq!(*slept.lock().unwrap(), Some(json!({"milliseconds": 1})));
 }
 
+/// Builds a project whose only backend file is `functions`, returning the build's error.
+fn build_error(functions: &str) -> String {
+    let project = tempfile::tempdir().unwrap();
+    let output = tempfile::tempdir().unwrap();
+    fs::create_dir_all(project.path().join("server/schema")).unwrap();
+    fs::write(
+        project.path().join("server/schema/index.ts"),
+        "import {defineSchema} from '#chunk/schema'; export default defineSchema({});",
+    )
+    .unwrap();
+    fs::write(project.path().join("server/functions.ts"), functions).unwrap();
+    compile(project.path(), output.path()).unwrap_err().to_string()
+}
+
+#[test]
+fn top_level_randomness_fails_the_build() {
+    let error = build_error(
+        "import {query,v} from '#chunk'; const salt=Math.random(); \
+         export const salted=query({args:{},returns:v.number(),handler:()=>salt});",
+    );
+    assert!(error.contains("Top-level code can't use randomness; use it inside a handler"), "{error}");
+}
+
+#[test]
+fn top_level_logging_past_an_invocations_budget_fails_the_build() {
+    let error = build_error(
+        "import {query,v} from '#chunk'; for (let line=0; line<33; line++) console.log('line', line); \
+         export const quiet=query({args:{},returns:v.null(),handler:()=>null});",
+    );
+    assert!(error.contains("Invocation log limit exceeded"), "{error}");
+}
+
 #[test]
 fn scheduled_internal_actions_compile_from_a_fresh_project_without_generated_references() {
     let project = tempfile::tempdir().unwrap();
