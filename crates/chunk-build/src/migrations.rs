@@ -186,12 +186,12 @@ pub fn squash(project: &Path) -> io::Result<String> {
         replaced: BTreeMap::new(),
         hash: String::new(),
     };
-    entry.replaced = squashed.first().map(|first| first.replaced.clone()).unwrap_or_default();
+    entry.replaced = squashed.first().map_or_default(|first| first.replaced.clone());
     entry.replaced.retain(|file, _| journal.directory.join(file).exists());
     entry.replaced.extend(replaced_files(&journal.directory, &squashed)?);
     journal.append(entry, schema, None);
     for mut entry in rest {
-        entry.prev = journal.entries.last().map(|last| last.hash.clone()).unwrap_or_default();
+        entry.prev = journal.entries.last().map_or_default(|last| last.hash.clone());
         journal.entries.push(entry);
     }
     journal.snapshots.extend(rest_snapshots);

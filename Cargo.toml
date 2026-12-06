@@ -5,7 +5,7 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.98"
+rust-version = "1.100"
 license = "FSL-1.1-MIT"
 
 [workspace.dependencies]
@@ -19,6 +19,7 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
+assert_is_empty = "allow"
 module_name_repetitions = "allow"
 
 [profile.release]

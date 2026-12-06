@@ -28,7 +28,7 @@ impl Capture {
     }
 
     pub fn excerpt(&self) -> String {
-        self.0.lock().map(|lines| excerpt(lines.iter().map(String::as_str))).unwrap_or_default()
+        self.0.lock().map_or_default(|lines| excerpt(lines.iter().map(String::as_str)))
     }
 }
 

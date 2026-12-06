@@ -244,7 +244,7 @@ impl AssetContract {
     /// are skipped; [`check`](Self::check) rejects such a revision before it is deployed.
     #[must_use]
     pub fn packs_for(&self, app: &str, revision: &AssetRevision, url_prefix: &str) -> Vec<ResolvedPack> {
-        let names = self.app_packs.get(app).map(Vec::as_slice).unwrap_or_default();
+        let names = self.app_packs.get(app).map_or_default(Vec::as_slice);
         names
             .iter()
             .filter_map(|name| {

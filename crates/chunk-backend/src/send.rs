@@ -81,7 +81,7 @@ impl SendBudget {
     }
 
     fn hold(&self, bytes: usize) -> Result<()> {
-        let held = self.budget.held.fetch_update(Ordering::AcqRel, Ordering::Acquire, |held| {
+        let held = self.budget.held.try_update(Ordering::AcqRel, Ordering::Acquire, |held| {
             held.checked_add(bytes).filter(|&held| held <= self.limit)
         });
         held.map(drop).map_err(|_| Limit::SendMemory.exceeded())

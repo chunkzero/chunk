@@ -99,7 +99,7 @@ impl Running {
 
     /// How many methods the JVM completed, held until cancelled, and cancelled.
     pub fn methods(&self) -> (usize, usize, usize) {
-        self.jvm.get().map(SyncJvm::methods).unwrap_or_default()
+        self.jvm.get().map_or_default(SyncJvm::methods)
     }
 }
 

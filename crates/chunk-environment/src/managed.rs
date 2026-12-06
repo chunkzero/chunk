@@ -340,7 +340,7 @@ impl<'a> Managed<'a> {
             None => Err(io::Error::other("backend is not running")),
         };
         match resident {
-            Ok(resident) => resident.last().map(|id| id.as_str().to_owned()).unwrap_or_default(),
+            Ok(resident) => resident.last().map_or_default(|id| id.as_str().to_owned()),
             Err(error) => {
                 tracing::warn!(%error, "the restored deployment is unknown; the fork waits for a deploy");
                 String::new()

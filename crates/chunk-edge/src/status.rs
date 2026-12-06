@@ -150,7 +150,7 @@ fn text(component: Option<&Value>) -> String {
         Some(Value::String(text)) => text.clone(),
         Some(Value::Array(parts)) => parts.iter().map(|part| text(Some(part))).collect(),
         Some(Value::Object(component)) => {
-            let extra = component.get("extra").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+            let extra = component.get("extra").and_then(Value::as_array).map_or_default(Vec::as_slice);
             text(component.get("text")) + &extra.iter().map(|part| text(Some(part))).collect::<String>()
         }
         _ => String::new(),

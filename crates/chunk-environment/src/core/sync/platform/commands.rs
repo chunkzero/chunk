@@ -299,7 +299,7 @@ async fn origin(control: &Control, backend: &Backend, gateway: &str, player: &st
     let scope = CommandScope {
         proxy_id: gateway.to_owned(),
         player_uuid: player.to_owned(),
-        username: claim.request.identity.as_ref().map(|identity| identity.username.clone()).unwrap_or_default(),
+        username: claim.request.identity.as_ref().map_or_default(|identity| identity.username.clone()),
         session_id: claim.session.clone(),
         app: claim.scope.app.clone(),
         session_type: claim.session_type.clone(),

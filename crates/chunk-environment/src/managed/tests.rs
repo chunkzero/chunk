@@ -141,7 +141,7 @@ impl Management {
             revision: records.revision,
             environment_id: "env_test".into(),
             project_id: "prj_test".into(),
-            deployment_id: served.map(|(id, _, _)| id.clone()).unwrap_or_default(),
+            deployment_id: served.map_or_default(|(id, _, _)| id.clone()),
             release: served.map(|(_, release, _)| release.clone()),
             log_store: self.log_store.lock().unwrap().clone(),
             restore: self.restore.lock().unwrap().clone(),

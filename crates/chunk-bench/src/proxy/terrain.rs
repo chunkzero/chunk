@@ -122,7 +122,7 @@ fn paletted(out: &mut Vec<u8>, values: &[u32], min_bits: u32) {
         varint(out, palette[0] as usize);
         return;
     }
-    let bits = (usize::BITS - (palette.len() - 1).leading_zeros()).max(min_bits);
+    let bits = (palette.len() - 1).bit_width().max(min_bits);
     out.push(u8::try_from(bits).unwrap_or(0));
     varint(out, palette.len());
     for value in palette {

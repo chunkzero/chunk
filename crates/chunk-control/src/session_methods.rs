@@ -137,7 +137,7 @@ impl Control {
         let sequence = self.state()?.method_sequence;
         drop(writer);
         let call = sync::JvmMethodCall {
-            session: target.delivery.session.as_ref().map(|session| session.id.clone()).unwrap_or_default(),
+            session: target.delivery.session.as_ref().map_or_default(|session| session.id.clone()),
             method: name.into(),
             arguments_json: json.into_bytes(),
             delivery: target.delivery.operation_id.clone(),
