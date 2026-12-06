@@ -67,7 +67,8 @@ impl Control {
     /// [`crate::OPERATION_CHANGED`]. Refuses, reserving nothing, a deployment that is no longer current with
     /// [`crate::ROUTE_AGAIN`], a player who already holds a claim with [`crate::ALREADY_OWNED`], and a destination
     /// without room for every player as over capacity. Withdraws the seats its host had yet to prepare and rejects
-    /// with [`crate::DESTINATION_RETIRED`] when their session retired first. Reports `Busy` until recovery has fenced
+    /// with [`crate::DESTINATION_RETIRED`] when their session retired first; a retry of a seating that was prepared
+    /// returns its open seats whatever became of the session since. Reports `Busy` until recovery has fenced
     /// surviving JVMs.
     pub async fn seat(&self, request: &SeatRequest) -> Result<Seating> {
         let seats = requests(request)?;
@@ -133,7 +134,7 @@ impl Control {
             .filter(|(_, claim)| claim.phase == Phase::Reserved && claim.assignment.is_none())
             .collect();
         let Some((_, first)) = waiting.first() else {
-            return Ok(());
+            return self.update(|state| settle(state, seats));
         };
         let host = state.sessions.get(&first.session).ok_or(Error::Invalid("missing session"))?.host.clone();
         let deployment = state.host_release(&host)?.deployment.clone();
@@ -152,7 +153,7 @@ impl Control {
             if state.released(&host) {
                 return Err(Error::Stopped);
             }
-            retired(state, seats)?;
+            settle(state, seats)?;
             for (seat, assignment) in &prepared {
                 let claim = state.claims.get_mut(&seat.operation_id).ok_or(Error::Invalid("unknown claim"))?;
                 if claim.phase == Phase::Reserved && claim.assignment.is_none() {
@@ -239,15 +240,29 @@ fn reserve(state: &mut State, seats: &[ClaimRequest], unavailable: &BTreeSet<Str
     Ok(())
 }
 
+/// Rejects with [`crate::DESTINATION_RETIRED`] when a seat of `seats` was never prepared and its session retired, and
+/// otherwise marks the seats settled.
+fn settle(state: &mut State, seats: &[ClaimRequest]) -> Result<()> {
+    retired(state, seats)?;
+    for seat in seats {
+        if let Some(claim) = state.claims.get_mut(&seat.operation_id) {
+            claim.settled = true;
+        }
+    }
+    Ok(())
+}
+
 /// Rejects with [`crate::DESTINATION_RETIRED`] when a seat of `seats` was never prepared and its session retired.
 fn retired(state: &State, seats: &[ClaimRequest]) -> Result<()> {
     let retired = seats.iter().any(|seat| state.claims.get(&seat.operation_id).is_some_and(|claim| lost(state, claim)));
     if retired { Err(Error::Invalid(crate::DESTINATION_RETIRED)) } else { Ok(()) }
 }
 
-/// Whether seat `claim` was never prepared and its session retired, so that it can only end, however it ended.
+/// Whether seat `claim` was never prepared because its session retired first, so that it can only end, however it
+/// ended. A seat of a settled seating ended for its own reason.
 fn lost(state: &State, claim: &Claim) -> bool {
     claim.assignment.is_none()
         && !claim.canceled
+        && !claim.settled
         && state.sessions.get(&claim.session).is_none_or(|session| session.retired)
 }

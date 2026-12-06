@@ -357,6 +357,7 @@ pub(crate) fn insert_claim(
             released_at_ms: None,
             roster,
             canceled: false,
+            settled: false,
         },
     );
     Ok(())

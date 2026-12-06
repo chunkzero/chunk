@@ -172,6 +172,7 @@ fn recovery_fences_its_hosts_unassigned_reservations_but_never_another_hosts() {
             released_at_ms: None,
             roster: None,
             canceled: false,
+            settled: false,
         };
         state.claims.insert(host.into(), claim);
     }

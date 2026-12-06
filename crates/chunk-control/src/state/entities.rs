@@ -367,6 +367,9 @@ pub(crate) struct Claim {
     pub roster: Option<String>,
     /// Whether control began withdrawing the claim while its session still ran.
     pub canceled: bool,
+    /// Whether its seating's preparation finished, so that each seat has its assignment or ended without one. Always
+    /// false for a gateway's claim.
+    pub settled: bool,
 }
 
 impl Claim {

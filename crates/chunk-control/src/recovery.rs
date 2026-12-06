@@ -321,5 +321,6 @@ fn tombstone(status: &JvmDeliveryStatus) -> Claim {
         released_at_ms: Some(now),
         roster: None,
         canceled: false,
+        settled: false,
     }
 }

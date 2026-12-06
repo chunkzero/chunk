@@ -13,9 +13,10 @@ use crate::{
 impl Control {
     /// Records admission intent for the claim `identity` names; native Minecraft login attaches the prepared delivery.
     /// # Errors
-    /// Rejects stale identity and retains authority after ambiguous runtime replies. Rejects with
-    /// [`crate::DESTINATION_RETIRED`] a claim whose session retired before admitting it, unless control canceled it
-    /// first or a newer claim owns its player. Reports `Busy` until recovery has fenced surviving JVMs.
+    /// Rejects stale identity, and a claim past its admission deadline, which reconciliation withdraws, and retains
+    /// authority after ambiguous runtime replies. Rejects with [`crate::DESTINATION_RETIRED`] a claim whose session
+    /// retired before admitting it, unless control canceled it first or a newer claim owns its player. Reports `Busy`
+    /// until recovery has fenced surviving JVMs.
     pub async fn activate(&self, identity: ClaimIdentity) -> Result<Assignment> {
         self.admit()?;
         let operation = self.operation(&identity.operation_id)?;
@@ -34,6 +35,7 @@ impl Control {
                 || claim.assignment.is_none()
                 || state.players.get(&claim.player).and_then(|p| p.current.as_ref()) != Some(&identity.operation_id)
                 || matches!(claim.phase, Phase::Withdrawing | Phase::Released)
+                || claim.expired(crate::now_ms())
             {
                 return Err(Error::Invalid("stale activation"));
             }

@@ -24,6 +24,7 @@ fn add(control: &Control, gateway: &str, operations: impl IntoIterator<Item = St
                     released_at_ms: None,
                     roster: None,
                     canceled: false,
+                    settled: false,
                 };
                 state.claims.insert(operation, claim);
             }

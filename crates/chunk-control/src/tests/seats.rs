@@ -280,3 +280,51 @@ async fn a_seating_whose_session_closes_its_deliveries_while_control_prepares_th
     assert!(matches!(retried, Err(Error::Invalid(crate::DESTINATION_RETIRED))), "{retried:?}");
     fixture.close().await;
 }
+
+#[tokio::test]
+async fn a_completed_seating_is_not_retired_by_its_session_retiring_later() {
+    let fixture = Fixture::new();
+    fixture.runtime.stalled_preparation.store(true, Ordering::Release);
+    let control = fixture.control().await;
+    let [rejected, kept] = players();
+    let request = seating("operator:match", &[&rejected, &kept]);
+    let seating_call = tokio::spawn({
+        let (control, request) = (control.clone(), request.clone());
+        async move { control.seat(&request).await }
+    });
+    eventually(|| fixture.runtime.bindings.lock().unwrap().len() == 2).await;
+    fixture.runtime.bindings.lock().unwrap().get_mut("operator:match/0").unwrap().phase = JvmDeliveryPhase::Closed;
+    fixture.runtime.stalled_preparation.store(false, Ordering::Release);
+    let seated = seating_call.await.unwrap().unwrap();
+    assert_eq!(seated.tickets.keys().collect::<Vec<_>>(), vec![&kept]);
+
+    control
+        .update(|state| {
+            crate::state::modify(&mut state.sessions, |_, _| true, |_, session| session.retired = true);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(control.seat(&request).await.unwrap(), seated);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn a_gateway_activating_after_its_claims_deadline_is_refused_and_the_claim_expires() {
+    let fixture = Fixture::new();
+    let control = fixture.control().await;
+    let [player] = players();
+    let identity = control.claim(request("login", &player)).await.unwrap().claim.unwrap();
+    control
+        .update(|state| {
+            state.claims.get_mut("login").unwrap().assigned_at_ms = Some(0);
+            Ok(())
+        })
+        .unwrap();
+
+    let activated = control.activate(identity).await;
+    assert!(matches!(activated, Err(Error::Invalid("stale activation"))), "{activated:?}");
+    assert!(!control.state().unwrap().claims["login"].activated);
+    control.reconcile_all().await.unwrap();
+    assert_eq!(phase(&control, "login"), ClaimPhase::Released);
+    fixture.close().await;
+}
