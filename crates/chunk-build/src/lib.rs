@@ -20,6 +20,8 @@ pub use release::{
 #[cfg(feature = "compiler")]
 pub use release::{Release, ReleaseInputs, publish_release};
 #[cfg(feature = "compiler")]
+pub mod scriptc;
+#[cfg(feature = "compiler")]
 mod sdk;
 #[cfg(feature = "compiler")]
 pub use sdk::generate_sdk;

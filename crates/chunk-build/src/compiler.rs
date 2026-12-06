@@ -175,6 +175,11 @@ fn extract(source: &str) -> io::Result<(BackendMetadata, Backs)> {
     Ok((contract, backs))
 }
 
+/// The native TypeScript compiler backend code is type-checked with.
+pub(crate) fn typescript() -> io::Result<std::path::PathBuf> {
+    typecheck::executable()
+}
+
 fn error(error: impl std::fmt::Display) -> io::Error {
     io::Error::other(error.to_string())
 }

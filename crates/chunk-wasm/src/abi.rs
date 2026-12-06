@@ -5,7 +5,7 @@ use wasmtime::{Caller, Extern, Linker, Memory};
 use crate::{Host, HostError, call::State, error::Fault};
 
 pub(crate) const MODULE: &str = "chunk";
-pub(crate) const IMPORTS: [&str; 3] = ["call", "read", "output"];
+pub(crate) const IMPORTS: [&str; 4] = ["call", "read", "output", "panic"];
 
 pub(crate) fn add_to_linker<H: Host>(linker: &mut Linker<State<H>>) -> wasmtime::Result<()> {
     linker.func_wrap_async(
@@ -76,6 +76,16 @@ pub(crate) fn add_to_linker<H: Host>(linker: &mut Linker<State<H>>) -> wasmtime:
             let written = length(&bytes)?;
             caller.data_mut().output = Some(bytes);
             Ok(written)
+        },
+    )?;
+    linker.func_wrap(
+        MODULE,
+        "panic",
+        |mut caller: Caller<'_, State<H>>, ptr: i32, len: i32| -> wasmtime::Result<()> {
+            let memory = memory(&mut caller)?;
+            check_size(&caller, capacity(len))?;
+            let message = read(&caller, memory, ptr, len)?;
+            Err(Fault::Panic(String::from_utf8_lossy(&message).into_owned()).into())
         },
     )?;
     Ok(())

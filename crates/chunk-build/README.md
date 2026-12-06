@@ -107,6 +107,34 @@ edited generated files. The Gradle plugin runs `chunk gen` before compiling apps
 The TypeScript compiler is looked up at `toolchain/typescript/7.0.2/tsc` beside the CLI (`just toolchain` installs it
 into `target/debug`); `CHUNK_TYPESCRIPT` points at another installation of the same version.
 
+## WebAssembly backends
+
+Backend code is moving from V8 to WebAssembly (see issue #347). `scriptc::compile(&toolchain, project, entry)` compiles
+one TypeScript entry module into a WebAssembly reactor with [scriptc](https://github.com/vercel-labs/scriptc) and
+returns a module that [`chunk-wasm`](../chunk-wasm/README.md) loads as is. `chunk build` and `chunk dev` don't use it
+yet.
+
+The entry exports `invoke(): number` and declares the host functions it calls, which scriptc imports from the host:
+
+```ts
+declare function call(op: string, request: string, response: Uint8Array): number;
+declare function read(out: Uint8Array): number;
+declare function output(body: string): number;
+```
+
+They become chunk-wasm's `chunk.call`, `chunk.read` and `chunk.output`, `invoke` becomes `chunk_invoke`, and the
+module's top-level code runs in `chunk_init`. scriptc puts its imports, including its `panic` hook, in a `scriptc`
+namespace; the stage renames that namespace to `chunk` after linking. Type-checking uses the TypeScript compiler from
+[backend compilation](#backend-compilation), and failures come back as `path(line,column): error code: message` lines
+with project-relative paths.
+
+`scriptc::Toolchain::install()` returns the pinned toolchain, downloading it into the user cache directory
+(`chunk/scriptc/<version>-<platform>`) on first use: the scriptc compiler and its LLVM code generator and WebAssembly
+runtime pack from npm, and Zig, which links, from PyPI. Each download is checked against a pinned hash. The first
+download is about 220 MB and unpacks to about 490 MB, and needs no Node. `Toolchain::cached()` never uses the network.
+Linux x64 and arm64 (glibc) and macOS x64 and arm64 are supported. scriptc's and Zig's build caches live beside the
+toolchain, so a warm compile takes well under a second.
+
 ## Releases
 
 `chunk build` runs Gradle's `chunkArtifacts`, which compiles the backend and apps and writes a JVM descriptor

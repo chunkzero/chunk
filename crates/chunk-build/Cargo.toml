@@ -12,17 +12,21 @@ default = ["compiler"]
 # Project inspection, app compilation and bundling, SDK generation and release publishing.
 compiler = [
   "dep:anyhow",
+  "dep:dirs",
   "dep:nodejs-built-in-modules",
   "dep:oxc_allocator",
   "dep:oxc_ast",
   "dep:oxc_parser",
   "dep:oxc_span",
+  "dep:reqwest",
   "dep:rolldown",
   "dep:rolldown_common",
   "dep:sha1",
   "dep:tokio",
   "dep:chunk-js",
   "dep:toml",
+  "dep:wasm-encoder",
+  "dep:wasmparser",
 ]
 
 [[bin]]
@@ -38,7 +42,11 @@ oxc_span = { version = "=0.149.0", optional = true }
 rolldown = { version = "=1.2.8", optional = true }
 rolldown_common = { version = "=1.2.8", optional = true }
 anyhow = { version = "1", optional = true }
-tokio = { version = "1", features = ["rt-multi-thread", "macros"], optional = true }
+dirs = { version = "6", optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"], optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util"], optional = true }
+wasm-encoder = { version = "0.263", default-features = false, features = ["std", "wasmparser"], optional = true }
+wasmparser = { version = "0.263", default-features = false, features = ["std"], optional = true }
 chunk-contract = { path = "../chunk-contract" }
 chunk-js = { path = "../chunk-js", optional = true }
 serde = { version = "1", features = ["derive"] }
@@ -53,6 +61,9 @@ zip = { version = "8", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))'.dependencies]
 rustix = { version = "1", features = ["fs"] }
+
+[dev-dependencies]
+chunk-wasm = { path = "../chunk-wasm" }
 
 [lints]
 workspace = true

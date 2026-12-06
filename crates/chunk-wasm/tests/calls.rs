@@ -91,6 +91,25 @@ async fn memory_beyond_the_limit_fails_the_call() {
 }
 
 #[tokio::test]
+async fn chunk_init_runs_before_invoke_and_panic_traps_the_call() {
+    let guest = r#"(module
+      (import "chunk" "output" (func $output (param i32 i32) (result f64)))
+      (import "chunk" "panic" (func $panic (param i32 i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 0) "ready")
+      (global $init (mut i32) (i32.const 0))
+      (func (export "chunk_init") (global.set $init (i32.const 1)))
+      (func (export "chunk_invoke") (result f64)
+        (if (i32.eqz (global.get $init)) (then (call $panic (i32.const 0) (i32.const 5))))
+        (drop (call $output (i32.const 0) (i32.const 5)))
+        (call $panic (i32.const 0) (i32.const 5))
+        (f64.const 0)))"#;
+    let (_runtime, module) = load(&Config::default(), guest);
+    let result = module.call(TestHost::default(), "f", b"{}", in_ms(1_000)).await;
+    assert!(matches!(&result, Err(CallError::Trap(message)) if message == "ready"), "{result:?}");
+}
+
+#[tokio::test]
 async fn a_trap_fails_only_its_own_call() {
     let (_runtime, module) = load(&Config::default(), PROXY);
     let result = module.call(TestHost::default(), "!", b"{}", in_ms(1_000)).await;
