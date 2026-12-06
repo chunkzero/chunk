@@ -1,0 +1,28 @@
+[package]
+name = "chunk-wasm"
+description = "Fiber-based WebAssembly runtime for backend functions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["time"] }
+wasmtime = { version = "=51.0.1", default-features = false, features = [
+  "async",
+  "cranelift",
+  "parallel-compilation",
+  "pooling-allocator",
+  "runtime",
+  "std",
+] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+wat = "1"
+
+[lints]
+workspace = true
