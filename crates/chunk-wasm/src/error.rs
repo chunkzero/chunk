@@ -46,6 +46,8 @@ pub(crate) enum Fault {
     Host(String),
     #[error("guest exited with status {0}")]
     Exit(i32),
+    #[error("{0}")]
+    Panic(String),
 }
 
 impl Fault {
@@ -64,7 +66,7 @@ pub(crate) fn classify(error: &wasmtime::Error, other: fn(String) -> CallError) 
             Fault::MessageTooLarge => CallError::MessageTooLarge,
             Fault::Abi(message) => CallError::Abi(message.clone()),
             Fault::Host(message) => CallError::Host(message.clone()),
-            Fault::Exit(_) => CallError::Trap(fault.to_string()),
+            Fault::Exit(_) | Fault::Panic(_) => CallError::Trap(fault.to_string()),
         };
     }
     if let Some(trap) = error.downcast_ref::<wasmtime::Trap>() {

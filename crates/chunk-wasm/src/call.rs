@@ -95,6 +95,12 @@ impl<H: Host> Module<H> {
                 .map_err(|error| CallError::Abi(error.to_string()))?;
             initialize.call_async(&mut store, ()).await.map_err(|error| classify(&error, CallError::Trap))?;
         }
+        if module.init {
+            let init = instance
+                .get_typed_func::<(), ()>(&mut store, "chunk_init")
+                .map_err(|error| CallError::Abi(error.to_string()))?;
+            init.call_async(&mut store, ()).await.map_err(|error| classify(&error, CallError::Trap))?;
+        }
         let invoke = instance
             .get_typed_func::<(), f64>(&mut store, "chunk_invoke")
             .map_err(|error| CallError::Abi(error.to_string()))?;
