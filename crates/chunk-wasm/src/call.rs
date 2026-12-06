@@ -73,13 +73,7 @@ impl<H: Host> Module<H> {
         if function.len() > limit || args.len() > limit {
             return Err(CallError::MessageTooLarge);
         }
-        let state = State {
-            host,
-            deadline,
-            pending: VecDeque::from([function.as_bytes().to_vec(), args.to_vec()]),
-            output: None,
-            limits: module.shared.limits,
-        };
+        let state = State { host, deadline, pending: VecDeque::new(), output: None, limits: module.shared.limits };
         let mut store = Store::new(&module.shared.engine, state);
         store.limiter(|state| &mut state.limits);
         store.set_epoch_deadline(1);
@@ -101,6 +95,10 @@ impl<H: Host> Module<H> {
                 .map_err(|error| CallError::Abi(error.to_string()))?;
             init.call_async(&mut store, ()).await.map_err(|error| classify(&error, CallError::Trap))?;
         }
+        if !store.data().pending.is_empty() {
+            return Err(CallError::Abi("initialization left a message unread".into()));
+        }
+        store.data_mut().pending.extend([function.as_bytes().to_vec(), args.to_vec()]);
         let invoke = instance
             .get_typed_func::<(), f64>(&mut store, "chunk_invoke")
             .map_err(|error| CallError::Abi(error.to_string()))?;

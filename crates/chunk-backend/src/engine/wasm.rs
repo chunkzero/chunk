@@ -11,7 +11,7 @@ use chunk_js::{
 };
 use chunk_wasm::CallError;
 
-use super::guest::{Capabilities, Guest, State};
+use super::guest::{Capabilities, Guest, State, nanoseconds};
 
 pub(crate) type Runtime = chunk_wasm::Runtime<Guest>;
 pub(crate) type Module = chunk_wasm::Module<Guest>;
@@ -109,6 +109,9 @@ fn run(
     deadline: Instant,
     cancellation: &Cancellation,
 ) -> Result<(Vec<u8>, State), Error> {
+    if nanoseconds(state.profile.timestamp()).is_none() {
+        return Err(Error::Invalid("timestamp is outside the wasm clock's range"));
+    }
     let state = Arc::new(Mutex::new(state));
     let call = module.call(Guest(state.clone()), export, arguments.as_str().as_bytes(), deadline);
     let output = executor.block_on(async {

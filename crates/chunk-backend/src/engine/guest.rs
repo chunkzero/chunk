@@ -134,7 +134,7 @@ impl chunk_wasm::Host for Guest {
         if let Capabilities::Transaction(transaction) = &mut state.capabilities {
             transaction.read_time();
         }
-        u64::try_from(state.profile.timestamp()).unwrap_or(0).saturating_mul(1_000_000)
+        nanoseconds(state.profile.timestamp()).unwrap_or(0)
     }
 
     fn random(&mut self, bytes: &mut [u8]) {
@@ -143,6 +143,11 @@ impl chunk_wasm::Host for Guest {
             chunk.copy_from_slice(&state.profile.next_random().to_le_bytes()[..chunk.len()]);
         }
     }
+}
+
+/// A millisecond timestamp as WASI realtime nanoseconds, which can't express times before 1970 or after 2554.
+pub(super) fn nanoseconds(milliseconds: i64) -> Option<u64> {
+    u64::try_from(milliseconds).ok()?.checked_mul(1_000_000)
 }
 
 /// The error body a refused op replies with, which the guest raises as an exception.
