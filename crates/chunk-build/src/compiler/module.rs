@@ -105,10 +105,15 @@ impl Host for Describe {
     }
 }
 
-/// What `wasm` describes, reusing the description of the module `name` last compiled to when it is unchanged.
+/// The rules a description was checked under. Bump it when [`Describe`] or the limits it applies change, so cached
+/// descriptions are checked again.
+const DESCRIBE_RULES: u32 = 1;
+
+/// What `wasm` describes, reusing the description of the module `name` last compiled to when it and the rules it was
+/// checked under are unchanged.
 pub(super) fn described(project: &Path, name: &str, wasm: &[u8]) -> io::Result<Vec<u8>> {
     let cache = project.join(".chunk/scriptc").join(name).join("describe.json");
-    let digest = format!("{:x}\n", Sha256::digest(wasm));
+    let digest = format!("{DESCRIBE_RULES}:{:x}\n", Sha256::digest(wasm));
     if let Ok(cached) = fs::read(&cache)
         && let Some(description) = cached.strip_prefix(digest.as_bytes())
     {
