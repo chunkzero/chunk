@@ -28,15 +28,16 @@ pub(crate) fn incoming(
     idle: Duration,
 ) -> impl Stream<Item = io::Result<Connection>> {
     let permits = Arc::new(Semaphore::new(limit));
-    TcpListenerStream::new(listener).filter_map(move |accepted| match accepted {
-        Ok(io) => match permits.clone().try_acquire_owned() {
-            Ok(permit) => Some(Ok(Connection { io, link: Link::default(), idle, closing: None, _permit: permit })),
-            Err(_) => {
-                tracing::debug!("too many connections; closing a new one");
-                None
-            }
-        },
-        Err(error) => Some(Err(error)),
+    TcpListenerStream::new(listener).filter_map(move |accepted| {
+        let io = match accepted {
+            Ok(io) => io,
+            Err(error) => return Some(Err(error)),
+        };
+        let Ok(permit) = permits.clone().try_acquire_owned() else {
+            tracing::debug!("too many connections; closing a new one");
+            return None;
+        };
+        Some(Ok(Connection { io, link: Link::default(), idle, closing: None, _permit: permit }))
     })
 }
 
