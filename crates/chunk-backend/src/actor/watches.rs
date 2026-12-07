@@ -12,7 +12,7 @@ use super::index::{QueryId, ReadIndex};
 use crate::{
     Error, Result,
     limits::{Limit, SUBSCRIPTION_BYTES},
-    reads::{Change, Dependencies, View},
+    reads::{Change, Commit, Dependencies, View},
     service::{Call, GroupSubscription, GroupUpdate, Hold, Request},
     timing::{Phase, Timer},
 };
@@ -22,8 +22,6 @@ type GroupId = u64;
 const GROUP_RESULT_BYTES: usize = 1024 * 1024;
 /// Bookkeeping charged per subscribed call, per query and per logged commit, beyond their payloads.
 const ENTRY_BYTES: usize = 256;
-/// Bookkeeping charged per read key, in the query and in the index.
-const KEY_BYTES: usize = 64;
 /// Commits logged in full during a batch; beyond this they are kept only by table.
 const RECENT_BYTES: usize = 16 * 1024 * 1024;
 
@@ -105,13 +103,6 @@ struct Batch {
     running: usize,
     /// Commit acknowledgments this batch covers.
     commits: Vec<Timer>,
-}
-
-/// A commit after the current batch's snapshot.
-enum Commit {
-    Changes(Arc<[Change]>),
-    /// Collapsed history: any read of these tables may have missed a change.
-    Tables(BTreeSet<String>),
 }
 
 pub(crate) struct Job {
@@ -313,10 +304,7 @@ impl Watches {
         let first = self.recent[0].0;
         let mut tables = BTreeSet::new();
         for (_, commit) in self.recent.drain(..) {
-            match commit {
-                Commit::Changes(changes) => tables.extend(changes.iter().map(|change| change.key.table.clone())),
-                Commit::Tables(names) => tables.extend(names),
-            }
+            tables.extend(commit.tables());
         }
         self.recent_bytes = tables.iter().map(|table| table.len() + ENTRY_BYTES).sum();
         self.recent.push((first, Commit::Tables(tables)));
@@ -424,17 +412,8 @@ impl Watches {
     }
 
     fn store(&mut self, id: QueryId, evaluated: Revision, result: Result<Bytes>, reads: Dependencies) {
-        let missed = self
-            .recent
-            .iter()
-            .find(|(_, commit)| {
-                reads.time
-                    || match commit {
-                        Commit::Changes(changes) => reads.affected(changes),
-                        Commit::Tables(tables) => reads.touches(tables),
-                    }
-            })
-            .map(|(revision, _)| *revision);
+        let missed =
+            self.recent.iter().find(|(_, commit)| reads.time || commit.affects(&reads)).map(|(revision, _)| *revision);
         let version = self.id();
         let query = self.queries.get_mut(&id).expect("stored query");
         query.scheduled = false;
@@ -447,7 +426,7 @@ impl Watches {
         self.index.remove(id, &query.reads);
         self.index.insert(id, &reads);
         let split = reads.caller && query.identity.caller.is_none();
-        let (before, after) = (reads_bytes(&query.reads), reads_bytes(&reads));
+        let (before, after) = (query.reads.bytes(), reads.bytes());
         let mut grew = after > before;
         self.bytes = self.bytes + after - before;
         query.reads = reads;
@@ -628,8 +607,7 @@ impl Watches {
         }
         if query.groups.is_empty() {
             let query = self.queries.remove(&id).expect("unsubscribed query");
-            self.bytes -=
-                query.call.bytes() + ENTRY_BYTES + result_bytes(query.result.as_ref()) + reads_bytes(&query.reads);
+            self.bytes -= query.call.bytes() + ENTRY_BYTES + result_bytes(query.result.as_ref()) + query.reads.bytes();
             if self.identities.get(&query.identity) == Some(&id) {
                 self.identities.remove(&query.identity);
             }
@@ -659,31 +637,6 @@ fn result_bytes(result: Option<&Result<Bytes>>) -> usize {
         Some(Err(error)) => error.to_string().len(),
         None => 0,
     }
-}
-
-/// Estimates what a query's reads hold, here and in the index: each key plus bookkeeping.
-fn reads_bytes(reads: &Dependencies) -> usize {
-    let points: usize = reads.points.iter().map(|key| key.table.len() + key.id.len() + KEY_BYTES).sum();
-    let ranges: usize = reads
-        .ranges
-        .iter()
-        .map(|range| {
-            range.table.len()
-                + range.start.as_ref().map_or(0, String::len)
-                + range.end.as_ref().map_or(0, String::len)
-                + KEY_BYTES
-        })
-        .sum();
-    let indexes: usize = reads
-        .indexes
-        .iter()
-        .map(|(query, fields)| {
-            serde_json::to_vec(query).map_or(0, |key| key.len())
-                + fields.iter().map(String::len).sum::<usize>()
-                + KEY_BYTES
-        })
-        .sum();
-    points + ranges + indexes
 }
 
 fn same(a: &Result<Bytes>, b: &Result<Bytes>) -> bool {

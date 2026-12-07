@@ -60,6 +60,10 @@ pub(crate) enum Job {
 /// acknowledgement latency low.
 const MAX_BATCH: usize = 64;
 
+/// Jobs queued for the commit thread. Admission's wait and memory budgets bound the backlog; this only catches a
+/// commit thread that stopped draining.
+const QUEUE: usize = 1024;
+
 /// The rows a backfill batch reads at most.
 const BACKFILL_ROWS: usize = 256;
 
@@ -100,7 +104,7 @@ pub(crate) struct Committer {
 
 impl Committer {
     pub fn new(mut store: Box<dyn Storage>, events: Sender<Event>) -> Result<(Self, Initial)> {
-        let (jobs, incoming) = mpsc::sync_channel::<Job>(64);
+        let (jobs, incoming) = mpsc::sync_channel::<Job>(QUEUE);
         let (ready, initialized) = mpsc::sync_channel(1);
         let lane = Arc::new(Lane::default());
         let (wake, thread_lane) = (jobs.clone(), lane.clone());

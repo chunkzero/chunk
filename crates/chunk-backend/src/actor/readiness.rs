@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::{
     Actor,
-    readers::{Compute, Computed},
+    workers::{Compute, Computed},
 };
 use crate::{
     Error, Readiness, Result,

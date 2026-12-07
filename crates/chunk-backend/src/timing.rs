@@ -15,7 +15,7 @@ pub enum Phase {
     Query,
     /// Retry-context persistence on the commit thread before a mutation executes.
     Prepare,
-    /// Mutation evaluation and write validation before staging.
+    /// One execution of a mutation on a worker, including result validation.
     Mutation,
     /// Durable commit and snapshot refresh on the commit thread.
     Commit,

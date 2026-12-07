@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::engine::{Cancellation, Execution, Invocation, Mode, transaction::MESSAGE_BYTES};
+use crate::engine::{Cancellation, Execution, Invocation, Log, Mode, transaction::MESSAGE_BYTES};
 use chunk_contract::{Deployment, Function, validate_wire_value};
 use sha2::{Digest, Sha256};
 
@@ -20,8 +20,9 @@ pub(crate) struct Target<'a> {
     pub secrets: &'a crate::effects::SecretSlot,
 }
 
-/// Runs one transaction against `view`, returning what it read even when it fails.
-/// `context` fixes the time, seed and operation of a mutation across retries.
+/// Runs one transaction against `view`, returning what it read even when it fails. A query's logs are written at
+/// once; a mutation's stay in its execution until the committer keeps or discards that attempt.
+/// `context` fixes the time, seed and operation of a mutation across executions.
 pub(crate) fn evaluate(
     engine: &mut Engine,
     target: Target<'_>,
@@ -59,13 +60,8 @@ pub(crate) fn evaluate(
         )
         .map_err(Error::from)
         .and_then(|mut execution| {
-            for log in &execution.logs {
-                console!(
-                    log.level.as_str(),
-                    deployment = call.deployment.as_str(),
-                    function = call.function,
-                    message = secrets.redact(log.message.clone())
-                );
+            if mode == Mode::Query {
+                log(call, std::mem::take(&mut execution.logs), secrets);
             }
             let mut value = serde_json::from_str(&execution.value)?;
             if let Some(function) = function {
@@ -80,4 +76,16 @@ pub(crate) fn evaluate(
         });
     let dependencies = std::mem::take(&mut *trace.lock().unwrap_or_else(PoisonError::into_inner));
     (execution, dependencies)
+}
+
+/// Writes what one invocation of `call` logged, with `secrets` redacted.
+pub(crate) fn log(call: &Call, logs: Vec<Log>, secrets: &crate::effects::SecretSlot) {
+    for log in logs {
+        console!(
+            log.level.as_str(),
+            deployment = call.deployment.as_str(),
+            function = call.function,
+            message = secrets.redact(log.message)
+        );
+    }
 }

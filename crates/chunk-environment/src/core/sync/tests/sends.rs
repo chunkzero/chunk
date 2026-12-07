@@ -77,19 +77,22 @@ async fn calls_are_refused_before_they_run_once_the_send_budget_is_nearly_full_b
     drop(filler);
     assert_eq!(result(&count(&mut fixture).await), b"0", "the refused mutation committed");
 
-    // The spinning mutation holds the backend, so the next one is admitted, then waits while the budget runs out.
-    let spin = tokio::spawn({
-        let backend = backend.clone();
-        let deployment = chunk_backend::DeploymentId::new("test").unwrap();
-        let caller = serde_json::json!({"kind": "cli"}).into();
-        let call = chunk_backend::Call {
-            deployment,
-            function: "spin".into(),
-            arguments: serde_json::Value::Null.into(),
-            caller,
-        };
-        async move { backend.mutate("spin".into(), call).await }
-    });
+    // Spinning mutations hold every mutation engine (at most four), so the next one is admitted, then waits while the
+    // budget runs out.
+    let spins: Vec<_> = (0..4)
+        .map(|index| {
+            let backend = backend.clone();
+            let deployment = chunk_backend::DeploymentId::new("test").unwrap();
+            let caller = serde_json::json!({"kind": "cli"}).into();
+            let call = chunk_backend::Call {
+                deployment,
+                function: "spin".into(),
+                arguments: serde_json::Value::Null.into(),
+                caller,
+            };
+            tokio::spawn(async move { backend.mutate(format!("spin-{index}"), call).await })
+        })
+        .collect();
     tokio::time::sleep(Duration::from_millis(100)).await;
     let idle = backend.request_bytes();
     let add = tokio::spawn({
@@ -105,13 +108,15 @@ async fn calls_are_refused_before_they_run_once_the_send_budget_is_nearly_full_b
     });
     until(|| backend.request_bytes() > idle).await;
     let overdrawn = send.overdraw(send.available() + 1);
-    assert!(!spin.is_finished(), "the mutation ran before the budget ran out");
+    assert!(!spins[0].is_finished(), "the mutation ran before the budget ran out");
     let added = add.await.unwrap();
     assert_eq!(result(&added), b"1");
     assert!(added.position.is_some());
     drop(overdrawn);
     assert_eq!(result(&count(&mut fixture).await), b"1", "the admitted mutation's commit is missing");
-    assert!(spin.await.unwrap().is_err());
+    for spin in spins {
+        assert!(spin.await.unwrap().is_err());
+    }
     fixture.stop().await;
 }
 

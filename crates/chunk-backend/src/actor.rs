@@ -17,8 +17,8 @@ use crate::{
     commit::{Committer, Job},
     engine::Engine,
     evaluate::{Target, evaluate},
-    limits::EngineQueue,
-    reads::{Change, Dependencies, View},
+    limits::{EngineQueue, QUEUE_WAIT},
+    reads::{Change, View},
     service::{Call, Command, Event, Request, Update},
     timing::{Phase, Timer},
 };
@@ -29,24 +29,78 @@ mod deployments;
 mod index;
 mod jobs;
 mod migrations;
+mod occ;
 mod pipeline;
 mod queries;
-mod readers;
 mod readiness;
 mod subscriptions;
 mod watches;
+mod workers;
 
-pub(crate) use readers::{Computed, Evaluated};
+pub(crate) use workers::{Computed, Evaluated};
 
 /// How many deployments the backend holds at once.
 pub const MAX_DEPLOYMENTS: usize = 16;
+
+/// Where a mutation is between admission and its durable reply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum State {
+    /// Its retry context is being made durable.
+    Preparing,
+    /// Waiting for a worker.
+    Ready,
+    /// Executing on a worker, as the execution numbered here.
+    Running(u64),
+    /// Executed, and waiting for the contended execution its writes would change to be validated first.
+    Held,
+    /// Staged, and waiting for its commit to become durable.
+    Staged,
+}
 
 struct Mutation {
     operation: Operation,
     context: Option<chunk_store::RetryContext>,
     call: Call,
     waiters: Vec<Request<Update>>,
-    admitted: Instant,
+    state: State,
+    /// When it entered its state.
+    since: Instant,
+    /// Executions started so far.
+    executions: u32,
+    /// What its last execution read, when that conflicted. It counts against the pending mutation budget while the
+    /// mutation waits to run again.
+    contended: Option<occ::Retained>,
+}
+
+impl Mutation {
+    fn new(operation: Operation, call: Call, reply: Request<Update>) -> Self {
+        Self {
+            operation,
+            context: None,
+            call,
+            waiters: vec![reply],
+            state: State::Preparing,
+            since: Instant::now(),
+            executions: 0,
+            contended: None,
+        }
+    }
+
+    fn wait(&mut self, state: State) {
+        self.state = state;
+        self.since = Instant::now();
+    }
+
+    /// Whether it waited too long for the commit thread or a worker; running and held executions don't queue.
+    fn overdue(&self) -> bool {
+        matches!(self.state, State::Preparing | State::Ready | State::Staged) && self.since.elapsed() > QUEUE_WAIT
+    }
+
+    fn fail(self, error: &Error) {
+        for reply in self.waiters {
+            reply.finish(Err(error.clone()));
+        }
+    }
 }
 
 struct Pending {
@@ -68,8 +122,11 @@ pub(crate) struct Actor {
     engine: Engine,
     /// Compiles wasm deployments, once the first one installs.
     wasm: Option<crate::engine::Runtime>,
-    readers: readers::Readers,
-    sources: BTreeMap<DeploymentId, Arc<readers::Source>>,
+    /// Run queries, subscription reevaluations and backfill batches.
+    readers: workers::Workers,
+    /// Execute mutations.
+    writers: workers::Workers,
+    sources: BTreeMap<DeploymentId, Arc<workers::Source>>,
     reads: VecDeque<queries::Waiting>,
     /// Whether a subscription reevaluation goes before the next queued query.
     rerun_turn: bool,
@@ -90,6 +147,7 @@ pub(crate) struct Actor {
     committer: Committer,
     outstanding: usize,
     mutations: BTreeMap<String, Mutation>,
+    occ: occ::Occ,
     pending: VecDeque<Pending>,
     pending_bytes: usize,
     deferred: VecDeque<(Update, Request<Update>)>,
@@ -107,7 +165,7 @@ impl Actor {
         events: mpsc::Sender<Event>,
         effects: crate::ActionEffects,
         action_bytes: usize,
-        readers: usize,
+        (readers, writers): (usize, usize),
         queue: Arc<EngineQueue>,
         memory: Arc<tokio::sync::Semaphore>,
     ) -> Result<Self> {
@@ -130,7 +188,7 @@ impl Actor {
             let code = crate::engine::load(&deployment, &mut wasm)?;
             engine.register(id.clone(), &code, Limits::default(), env.clone())?;
             let secrets = effects.secrets.clone();
-            let source = readers::Source { code, limits: Limits::default(), env, secrets };
+            let source = workers::Source { code, limits: Limits::default(), env, secrets };
             sources.insert(id.clone(), Arc::new(source));
             installed.push(id.clone());
             versions.insert(id, Some(Arc::new(deployment)));
@@ -139,7 +197,8 @@ impl Actor {
         for id in &retiring {
             retired.insert(DeploymentId::new(id)?);
         }
-        let readers = readers::Readers::new(readers, &events)?;
+        let readers = workers::Workers::new("chunk-read", readers, &events)?;
+        let writers = workers::Workers::new("chunk-write", writers, &events)?;
         Ok(Self {
             scheduled: jobs::Scheduled::new(scheduled),
             timer: tokio::runtime::Builder::new_current_thread().enable_time().build()?,
@@ -149,6 +208,7 @@ impl Actor {
             engine,
             wasm,
             readers,
+            writers,
             sources,
             reads: VecDeque::new(),
             rerun_turn: false,
@@ -165,6 +225,7 @@ impl Actor {
             committer,
             outstanding: 0,
             mutations: BTreeMap::new(),
+            occ: occ::Occ::default(),
             pending: VecDeque::new(),
             pending_bytes: 0,
             deferred: VecDeque::new(),
@@ -191,71 +252,7 @@ impl Actor {
             let Some(event) = event else {
                 break;
             };
-            match event {
-                Event::Scheduled { command, result } => {
-                    self.outstanding -= 1;
-                    self.scheduled(command, result);
-                    self.recovering &= self.outstanding != 0;
-                }
-                Event::ActionPlatform { id, sequence, request, reply } => {
-                    if stopped.load(Ordering::Acquire) || self.failure.is_some() {
-                        reply.finish(Err(Error::Closed));
-                    } else {
-                        self.action_platform(&id, sequence, &request, reply);
-                    }
-                }
-                Event::ActionFinished { id, result } => self.finish_action(&id, result),
-                Event::ActionTransaction { id, sequence, mode, function, arguments, reply } => {
-                    if stopped.load(Ordering::Acquire) || self.failure.is_some() {
-                        reply.finish(Err(Error::Closed));
-                    } else {
-                        self.action_transaction(&id, sequence, mode, function, arguments, reply);
-                    }
-                }
-                Event::Request { command, admitted } => {
-                    self.queue.dequeued(admitted);
-                    if stopped.load(Ordering::Acquire) {
-                        command.reject(Error::Closed);
-                    } else if let Some(error) = &self.failure {
-                        command.reject(error.clone());
-                    } else {
-                        self.request(*command);
-                    }
-                }
-                Event::Prepared { operation, result } => {
-                    self.outstanding -= 1;
-                    self.prepared(&operation, result);
-                }
-                Event::Committed { operation, result } => {
-                    self.outstanding -= 1;
-                    self.committed(&operation, result);
-                }
-                Event::Installed { result } => {
-                    self.outstanding -= 1;
-                    self.installed(result);
-                }
-                Event::Worked { id, result } => self.worked(id, result),
-                Event::Released { result } => {
-                    self.outstanding -= 1;
-                    self.released(result);
-                }
-                Event::BackfillRead { id, batch } => self.backfill_read(id, batch),
-                Event::Computed(computed) => self.computed(*computed),
-                Event::Evaluated(evaluated) => self.evaluated(*evaluated),
-                Event::System { count, revision, snapshot } => self.system_committed(count, revision, snapshot),
-                Event::Failed => {
-                    if self.failure.is_none() {
-                        self.fail(&Error::CommitFailed);
-                    }
-                }
-                Event::Wake => {}
-            }
-            if !stopped.load(Ordering::Acquire) {
-                self.dispatch_actions();
-                self.dispatch_jobs();
-                self.dispatch_work();
-            }
-            self.dispatch();
+            self.handle(event, stopped.load(Ordering::Acquire));
         }
         incoming.close();
         while let Ok(event) = incoming.try_recv() {
@@ -267,6 +264,76 @@ impl Actor {
         self.fail(&Error::Closed);
         // Close the reply path before joining the committer, including early shutdown.
         drop(incoming);
+    }
+
+    /// Handles one event, then starts the work it made possible.
+    fn handle(&mut self, event: Event, stopped: bool) {
+        match event {
+            Event::Scheduled { command, result } => {
+                self.outstanding -= 1;
+                self.scheduled(command, result);
+                self.recovering &= self.outstanding != 0;
+            }
+            Event::ActionPlatform { id, sequence, request, reply } => {
+                if stopped || self.failure.is_some() {
+                    reply.finish(Err(Error::Closed));
+                } else {
+                    self.action_platform(&id, sequence, &request, reply);
+                }
+            }
+            Event::ActionFinished { id, result } => self.finish_action(&id, result),
+            Event::ActionTransaction { id, sequence, mode, function, arguments, reply } => {
+                if stopped || self.failure.is_some() {
+                    reply.finish(Err(Error::Closed));
+                } else {
+                    self.action_transaction(&id, sequence, mode, function, arguments, reply);
+                }
+            }
+            Event::Request { command, admitted } => {
+                self.queue.dequeued(admitted);
+                if stopped {
+                    command.reject(Error::Closed);
+                } else if let Some(error) = &self.failure {
+                    command.reject(error.clone());
+                } else {
+                    self.request(*command);
+                }
+            }
+            Event::Prepared { operation, result } => {
+                self.outstanding -= 1;
+                self.prepared(&operation, result);
+            }
+            Event::Committed { operation, result } => {
+                self.outstanding -= 1;
+                self.committed(&operation, result);
+            }
+            Event::Installed { result } => {
+                self.outstanding -= 1;
+                self.installed(result);
+            }
+            Event::Worked { id, result } => self.worked(id, result),
+            Event::Released { result } => {
+                self.outstanding -= 1;
+                self.released(result);
+            }
+            Event::BackfillRead { id, batch } => self.backfill_read(id, batch),
+            Event::Computed(computed) => self.computed(*computed),
+            Event::Evaluated(evaluated) => self.evaluated(*evaluated),
+            Event::System { count, revision, snapshot } => self.system_committed(count, revision, snapshot),
+            Event::Failed => {
+                if self.failure.is_none() {
+                    self.fail(&Error::CommitFailed);
+                }
+            }
+            Event::Wake => {}
+        }
+        if !stopped {
+            self.dispatch_actions();
+            self.dispatch_jobs();
+            self.dispatch_work();
+            self.dispatch_mutations();
+        }
+        self.dispatch();
     }
 
     fn request(&mut self, command: Command) {
@@ -322,36 +389,14 @@ impl Actor {
                 }
             }
             #[cfg(test)]
-            Command::Register { id, module, limits, reply } => {
-                let result = if reply.cancellation.is_cancelled() {
-                    Err(Error::Cancelled)
-                } else if self.versions.len() >= MAX_DEPLOYMENTS {
-                    Err(Error::Busy)
-                } else {
-                    let env = crate::engine::Json::empty();
-                    crate::engine::compile(&module, &mut self.wasm).and_then(|code| {
-                        self.engine.register(id.clone(), &code, limits, env.clone())?;
-                        self.sources.insert(
-                            id.clone(),
-                            Arc::new(readers::Source {
-                                code,
-                                limits,
-                                env,
-                                secrets: self.actions.effects.secrets.clone(),
-                            }),
-                        );
-                        self.installed.push(id.clone());
-                        self.versions.insert(id, None);
-                        Ok(())
-                    })
-                };
-                reply.finish(result);
-            }
+            Command::Register { id, module, limits, reply } => self.register(id, &module, limits, reply),
             Command::Ready { id, reply } => self.await_ready(id, reply),
             Command::Readiness { id, reply } => reply.finish(self.readiness(&id)),
             Command::Release { id, reply } => self.start_release(id, reply),
             Command::CheckDeployment { id, reply } => reply.finish(self.check_deployment(&id)),
             Command::Deployments { reply } => reply.finish(Ok(self.installed.clone())),
+            #[cfg(test)]
+            Command::Staged { reply } => reply.finish(Ok(self.pending.len())),
             Command::Query { mut call, reply } => match self.normalize_scoped_call(&mut call, false) {
                 Ok(()) => self.query(call, reply),
                 Err(error) => reply.finish(Err(error)),
@@ -370,6 +415,28 @@ impl Actor {
                 }
             }
         }
+    }
+
+    #[cfg(test)]
+    fn register(&mut self, id: DeploymentId, module: &[u8], limits: Limits, reply: Request<()>) {
+        let result = if reply.cancellation.is_cancelled() {
+            Err(Error::Cancelled)
+        } else if self.versions.len() >= MAX_DEPLOYMENTS {
+            Err(Error::Busy)
+        } else {
+            let env = crate::engine::Json::empty();
+            crate::engine::compile(module, &mut self.wasm).and_then(|code| {
+                self.engine.register(id.clone(), &code, limits, env.clone())?;
+                self.sources.insert(
+                    id.clone(),
+                    Arc::new(workers::Source { code, limits, env, secrets: self.actions.effects.secrets.clone() }),
+                );
+                self.installed.push(id.clone());
+                self.versions.insert(id, None);
+                Ok(())
+            })
+        };
+        reply.finish(result);
     }
 
     fn check_deployment(&self, id: &DeploymentId) -> Result<()> {
@@ -424,32 +491,12 @@ impl Actor {
         Ok(Some(function.clone()))
     }
 
-    fn evaluate(
-        &mut self,
-        call: &Call,
-        mode: Mode,
-        view: Arc<View>,
-        cancellation: &Cancellation,
-    ) -> Result<(Execution, Dependencies)> {
-        let (execution, dependencies) = self.evaluate_traced(call, mode, view, cancellation, None);
-        execution.map(|execution| (execution, dependencies))
-    }
-
-    fn evaluate_traced(
-        &mut self,
-        call: &Call,
-        mode: Mode,
-        view: Arc<View>,
-        cancellation: &Cancellation,
-        context: Option<(i64, u64, String)>,
-    ) -> (Result<Execution>, Dependencies) {
-        let function = match self.resolve(call, mode) {
-            Ok(function) => function,
-            Err(error) => return (Err(error), Dependencies::default()),
-        };
+    /// Runs a query on this thread's engine.
+    fn evaluate(&mut self, call: &Call, view: Arc<View>, cancellation: &Cancellation) -> Result<Execution> {
+        let function = self.resolve(call, Mode::Query)?;
         let contract = self.versions.get(&call.deployment).cloned().flatten();
         let target = Target { call, function: function.as_ref(), contract, secrets: &self.actions.effects.secrets };
-        evaluate(&mut self.engine, target, mode, view, cancellation, context)
+        evaluate(&mut self.engine, target, Mode::Query, view, cancellation, None).0
     }
 
     pub fn activity(&self) -> chunk_service::Activity {
@@ -471,12 +518,23 @@ impl Actor {
         Ok(())
     }
 
+    /// Bytes retained by staged writes, held results and the reads of conflicted mutations.
+    fn pending_memory(&self) -> usize {
+        self.pending_bytes
+            + self.occ.retained()
+            + self
+                .mutations
+                .values()
+                .filter_map(|mutation| mutation.contended.as_ref())
+                .map(occ::Retained::bytes)
+                .sum::<usize>()
+    }
+
     fn reset_pending(&mut self, error: &Error) {
         for (_, mutation) in std::mem::take(&mut self.mutations) {
-            for reply in mutation.waiters {
-                reply.finish(Err(error.clone()));
-            }
+            mutation.fail(error);
         }
+        self.occ.clear();
         for (_, reply) in self.deferred.drain(..) {
             reply.finish(Err(error.clone()));
         }

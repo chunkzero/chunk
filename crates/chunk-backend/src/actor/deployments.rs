@@ -50,6 +50,7 @@ impl Actor {
             existing => existing.is_some(),
         };
         if self.outstanding != 0
+            || !self.mutations.is_empty()
             || self.deploying.is_some()
             || self.releasing.is_some()
             || (!resident && self.versions.len() >= MAX_DEPLOYMENTS)
@@ -61,7 +62,7 @@ impl Actor {
             let code = crate::engine::load(deployment, &mut self.wasm)?;
             self.engine.register(id.clone(), &code, Limits::default(), env.clone())?;
             let secrets = self.actions.effects.secrets.clone();
-            let source = super::readers::Source { code, limits: Limits::default(), env, secrets };
+            let source = super::workers::Source { code, limits: Limits::default(), env, secrets };
             self.sources.insert(id.clone(), Arc::new(source));
         }
         if let Err(error) = self.send(Job::Install { deployment: deployment.clone() }) {
@@ -140,6 +141,7 @@ impl Actor {
             || self.releasing.is_some()
             || self.watches.references(&id)
             || self.readers.references(&id)
+            || self.writers.references(&id)
             || self.reads.iter().any(|waiting| waiting.references(&id))
             || self.mutations.values().any(|m| m.call.deployment == id)
             || self.actions.references(&id)
@@ -173,6 +175,7 @@ impl Actor {
                 self.retired.remove(&id);
                 self.sources.remove(&id);
                 self.readers.release(&id);
+                self.writers.release(&id);
                 reply.finish(Ok(self.engine.release(&id)));
             }
             Err(error) => {

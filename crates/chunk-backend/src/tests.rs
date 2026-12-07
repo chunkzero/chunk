@@ -636,14 +636,14 @@ async fn rejected_commit_drains_suffix_before_reusing_revisions() {
     assert_eq!(harness.controls.notices.recv().await.unwrap(), Notice::Preparing);
     // With b's preparation held, a's commit queues before this scheduling command.
     // Scheduling ends its batch, so b's commit must belong to a later batch.
-    backend.query(call("get", json!({"id":"other"}))).await.unwrap();
+    backend.staged(1).await;
     let mut boundary = Box::pin(backend.acknowledge_wake(0, None));
     pending(boundary.as_mut()).await;
     backend.query(call("get", json!({"id":"other"}))).await.unwrap();
     harness.controls.prepares[1].send(()).unwrap();
     assert_eq!(harness.controls.notices.recv().await.unwrap(), Notice::Commit(0));
     // b's prepare reply precedes a's rejection, so the actor stages the suffix first.
-    backend.query(call("get", json!({"id":"other"}))).await.unwrap();
+    backend.staged(2).await;
     harness.controls.commits[0].send(()).unwrap();
     assert!(matches!(first.await, Err(Error::Retry)));
     assert!(matches!(second.await, Err(Error::Retry)));
@@ -702,7 +702,7 @@ async fn invalid_results_leave_backend_usable_and_watches_recover_from_data_erro
 async fn foreground_queries_run_between_subscription_reevaluations() {
     let directory = tempfile::tempdir().unwrap();
     // One read engine, so the query competes with every rerun.
-    let backend = Backend::with_readers("local".into(), Box::new(open(&directory)), 1).unwrap();
+    let backend = Backend::with_workers("local".into(), Box::new(open(&directory)), 1, 1).unwrap();
     let source = format!(
         "{SOURCE} export function slow(ctx, args) {{ const value=ctx.db.get('profiles','p'); if(value) {{ let n=args.n; for(let i=0;i<12000000;i++) n += Math.sqrt(i); return n; }} return 0; }}"
     );
@@ -744,7 +744,8 @@ async fn indexed_reads_merge_both_overlays_and_invalidate_old_and_new_keys() {
         commits: gates,
         ..ControlledStore::new(open(&directory), notices)
     };
-    let backend = Backend::new("local".into(), Box::new(store)).unwrap();
+    // One mutation worker runs the two mutations in arrival order, the second on the first's staged writes.
+    let backend = Backend::with_workers("local".into(), Box::new(store), 4, 1).unwrap();
     backend.register(id(), crate::tests::module(SOURCE), Limits::default()).await.unwrap();
     let barrier = || backend.query(call("get", json!({"id":"unrelated"})));
     let mut watch = backend.subscribe(call("indexed", json!({}))).await.unwrap();
@@ -761,7 +762,7 @@ async fn indexed_reads_merge_both_overlays_and_invalidate_old_and_new_keys() {
     scheduling.send(()).unwrap();
     assert!(blocker.await.is_err());
     assert_eq!(notice.recv().await.unwrap(), Notice::Commit(0));
-    barrier().await.unwrap();
+    backend.staged(2).await;
     let mut query = Box::pin(backend.query(call("indexed", json!({}))));
     pending(query.as_mut()).await;
     commits[0].send(()).unwrap();

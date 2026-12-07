@@ -39,7 +39,7 @@ pub enum Limit {
     EngineQueue,
     #[error("queries waited over 500 ms for a read engine")]
     ReadQueue,
-    #[error("mutations waited over 500 ms to commit")]
+    #[error("mutations waited over 500 ms to prepare, execute or commit")]
     CommitQueue,
     #[error("admitted requests reached 64 MiB")]
     RequestMemory,
@@ -55,6 +55,8 @@ pub enum Limit {
     Retention,
     #[error("scheduled jobs reached the store's job budget; retry once jobs finish or expire")]
     Jobs,
+    #[error("a mutation conflicted with concurrent commits on each of its executions")]
+    Contention,
 }
 
 impl Limit {

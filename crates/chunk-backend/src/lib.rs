@@ -1,6 +1,7 @@
-//! One environment engine thread owns mutations and speculative state, and read engines
-//! run queries and subscriptions. Durable storage runs on a commit thread; replies and
-//! updates wait for its ordered acks.
+//! One environment engine thread owns speculative state and commits mutations, which mutation engines execute
+//! against snapshots of it: it validates each execution's reads against the commits staged since its snapshot, and
+//! stages it or runs it again. Read engines run queries and subscriptions. Durable storage runs on a commit thread;
+//! replies and updates wait for its ordered acks.
 
 /// Logs a line backend code wrote through `console` at its method's level, so filters and log capture see its severity.
 macro_rules! console {

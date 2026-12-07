@@ -6,7 +6,7 @@ use chunk_contract::Function;
 
 use super::{
     Actor,
-    readers::{Evaluated, Read, Ticket},
+    workers::{Evaluated, Task, Ticket},
 };
 use crate::{
     Error, Result,
@@ -72,7 +72,7 @@ impl Actor {
         }
     }
 
-    fn next_query(&mut self) -> Option<Read> {
+    fn next_query(&mut self) -> Option<Task> {
         while let Some(Waiting { call, function, reply, .. }) = self.reads.pop_front() {
             if reply.cancellation.is_cancelled() {
                 reply.finish(Err(Error::Cancelled));
@@ -87,7 +87,7 @@ impl Actor {
         None
     }
 
-    fn next_rerun(&mut self) -> Option<Read> {
+    fn next_rerun(&mut self) -> Option<Task> {
         loop {
             let base = &self.view.base;
             let job = self.watches.next_job(|| Arc::new(View::new(base.clone())))?;
@@ -101,32 +101,39 @@ impl Actor {
         }
     }
 
-    fn read(
+    pub(super) fn read(
         &self,
         ticket: Ticket,
         call: Call,
         function: Option<Function>,
         view: Arc<View>,
         cancellation: crate::engine::Cancellation,
-    ) -> Read {
+    ) -> Task {
         let contract = self.versions.get(&call.deployment).cloned().flatten();
         let source = self.sources[&call.deployment].clone();
-        Read { ticket, call, function, contract, source, view, cancellation }
+        Task { ticket, call, function, contract, source, view, cancellation }
     }
 
     pub(super) fn evaluated(&mut self, evaluated: Evaluated) {
-        self.readers.done(evaluated.worker);
-        self.answer(evaluated.read, evaluated.result, evaluated.reads);
+        let Evaluated { worker, task, result, reads } = evaluated;
+        if let Ticket::Mutation { operation, execution, snapshot, .. } = task.ticket {
+            self.writers.done(worker);
+            self.executed(super::occ::Executed { operation, execution, snapshot, result, reads });
+            return;
+        }
+        self.readers.done(worker);
+        self.answer(task, result.map(|execution| execution.value), reads);
     }
 
-    fn answer(&mut self, read: Read, result: Result<String>, reads: Dependencies) {
-        let Read { ticket, call, function, view, .. } = read;
+    fn answer(&mut self, task: Task, result: Result<String>, reads: Dependencies) {
+        let Task { ticket, call, function, view, .. } = task;
         let (reply, epoch, overlay) = match ticket {
             Ticket::Watch(job) => {
                 self.watches.complete(&job, result.map(Bytes::from), reads);
                 return;
             }
             Ticket::Query { reply, epoch, overlay } => (reply, epoch, overlay),
+            Ticket::Mutation { .. } => unreachable!("mutations are answered by the committer"),
         };
         if let Some(error) = &self.failure {
             reply.finish(Err(error.clone()));

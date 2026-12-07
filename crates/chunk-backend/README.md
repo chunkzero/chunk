@@ -12,9 +12,9 @@ authenticates callers and supplies their identity; internal functions can't be c
 (replicated to object storage when `replication` is set), deploys the optional bundle (a release's `backend.json`, with
 `backend.wasm` beside it), and hands back the `Backend`. Once stopped, it flushes the replicated log and fails if that
 final flush does. To embed it directly, `Backend::new(environment, Box<dyn Storage>)` takes a store with exclusive
-writer authority and starts one engine thread, one commit thread, a job timer and one read engine per CPU (up to four).
-Construction waits for initialization, and dropping the last handle drains accepted commits and joins the threads, so do
-both from a blocking task in async code.
+writer authority and starts one engine thread, one commit thread, a job timer, and one read engine and one mutation
+engine per CPU (up to four of each). Construction waits for initialization, and dropping the last handle drains accepted
+commits and joins the threads, so do both from a blocking task in async code.
 
 From transport tasks, use the async `query`, `mutate`, `subscribe` (one query) and `subscribe_group` (up to 16 queries
 that update together). Actions, jobs and commands have their own methods below. Dropping a request cancels queued work
@@ -48,12 +48,29 @@ reusing an ID for a different request fails. Outcomes are kept for 24 hours afte
 with the same ID; a request whose outcome was never stored runs on the deployment it names, so transports must keep that
 binding when retrying.
 
-Mutations run one at a time against the latest state, including writes that are staged but not yet durable, and the
-commit thread persists them in order. A reply waits until its commit is durable. Queries whose reads don't touch pending
-writes answer at once from the durable state. If a commit is rejected (`Conflict`, `Invalid`, `Capacity`,
-`OperationMismatch`, `RolledBack`, or a full job queue), the mutations staged after it fail with `Error::Retry`. An
-ambiguous commit failure stops the pipeline and closes subscriptions; restart on the same store and recover outcomes by
-operation ID. The backend never retries on its own.
+Mutations execute in parallel on the mutation engines, each against a snapshot of the latest state, including writes
+that are staged but not yet durable. Each execution records what it read: the documents (misses included), key ranges
+and index ranges, as subscriptions do. The engine thread is the only committer. It validates results as they arrive: one
+whose reads no commit staged since its snapshot changed is staged on the latest state, with stored fields its deployment
+doesn't declare and active migrations' transforms merged in there, and the commit thread persists staged commits in
+order. Committed mutations are therefore equivalent to running one at a time in commit order. Mutations in flight
+together have no order of their own; a caller that needs one waits for each reply.
+
+A result whose reads changed runs again against a newer snapshot, with the same timestamp, seed and operation ID, so it
+schedules jobs and stores its outcome only once, from the execution that commits. A mutation that conflicted runs in a
+contended lane, one at a time and ahead of new work, while other mutations keep the other engines; results whose writes,
+once merged with stored fields and migrated, would change what it read wait until it is validated, so a hot document
+costs each of its mutations at most one wasted execution and never starves unrelated ones. Held results and the
+executions that may become held never outnumber the engines, and held results, with their reads, and the reads of
+conflicted mutations charge the pending mutation budget. After eight executions a mutation fails with
+`Overloaded(Limit::Contention)` and commits nothing. A failed execution replies at once and commits nothing; logs are
+written only for the execution that decides a mutation's outcome.
+
+A reply waits until its commit is durable. Queries whose reads don't touch pending writes answer at once from the
+durable state. If a commit is rejected (`Conflict`, `Invalid`, `Capacity`, `OperationMismatch`, `RolledBack`, or a full
+job queue), the mutations staged after it, and those still waiting or executing, fail with `Error::Retry`. An ambiguous
+commit failure stops the pipeline and closes subscriptions; restart on the same store and recover outcomes by operation
+ID. The backend retries a mutation on its own only when its reads conflict.
 
 ## Subscriptions
 
@@ -66,12 +83,14 @@ changes.
 ## Admission
 
 Admission is bounded by waiting time and memory. New work is refused with `Error::Overloaded`, naming its `Limit`, once
-queued work of the same kind has waited over 500 ms, or when its memory budget is spent:
+queued work of the same kind has waited over 500 ms, or when its memory budget is spent. A mutation queues while it
+prepares, waits for a mutation engine (re-executions included) and waits for durability, but not while it executes:
 
 | Budget                                   | Size                                                                                 |
 | ---------------------------------------- | ------------------------------------------------------------------------------------ |
 | Admitted requests and replies            | 64 MiB, each charged its input plus 1 KiB and any retained result                    |
 | Pending mutations and their writes       | 32 MiB                                                                               |
+| Commits kept to validate running ones    | 16 MiB, then only the tables they changed                                            |
 | Subscriptions and their latest results   | 256 MiB                                                                              |
 | Live actions                             | 32 MiB each, within an eighth of the machine's or cgroup's memory (at least 256 MiB) |
 | Core's outgoing sync messages            | A sixteenth of that memory, at least 128 MiB (`Backend::send_budget`)                |

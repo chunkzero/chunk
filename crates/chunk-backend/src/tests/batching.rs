@@ -29,7 +29,8 @@ async fn queued_commits_share_a_durable_write_without_early_acks_or_speculative_
         batch: Some(batch_gate),
         ..ControlledStore::new(inner, notices)
     };
-    let backend = Backend::new("local".into(), Box::new(store)).unwrap();
+    // One mutation worker runs queued mutations in arrival order, each on the previous one's staged writes.
+    let backend = Backend::with_workers("local".into(), Box::new(store), 4, 1).unwrap();
     backend.register(id(), crate::tests::module(super::SOURCE), Limits::default()).await.unwrap();
     let mut subscription = backend.subscribe(call("get", json!({"id": "p"}))).await.unwrap();
     assert_eq!(value(&subscription.next().await.unwrap()), json!(0));
@@ -52,7 +53,7 @@ async fn queued_commits_share_a_durable_write_without_early_acks_or_speculative_
     // Each mutation runs on the previous one's unacknowledged writes. The first
     // commit write is held until every later commit has queued behind it.
     let Notice::Batch(mut commits) = notice.recv().await.unwrap() else { panic!("expected a batch") };
-    barrier(&backend).await;
+    backend.staged(names.len()).await;
     for mutation in &mut mutations {
         pending(mutation.as_mut()).await;
     }
@@ -108,7 +109,8 @@ async fn system_commits_go_ahead_of_queued_app_commits() {
         batch: Some(batch_gate),
         ..ControlledStore::new(open(&directory), notices)
     };
-    let backend = Backend::new("local".into(), Box::new(store)).unwrap();
+    // One mutation worker runs queued mutations in arrival order, each on the previous one's staged writes.
+    let backend = Backend::with_workers("local".into(), Box::new(store), 4, 1).unwrap();
     // Gate senders drop before the backend, so a failed assertion cannot strand its join.
     let (scheduling, batch) = (scheduling, batch);
     backend.register(id(), crate::tests::module(super::SOURCE), Limits::default()).await.unwrap();
@@ -143,7 +145,7 @@ async fn system_commits_go_ahead_of_queued_app_commits() {
     assert_eq!(notice.recv().await.unwrap(), Notice::Scheduling);
 
     // Every app commit is now staged and queued behind the held command when the system commit arrives.
-    barrier(&backend).await;
+    backend.staged(names.len()).await;
     let key = chunk_store::DocumentKey::new("chunk_claims", "claim").unwrap();
     let write = chunk_store::Write { key, value: Some(json!({"player": "alex"})) };
     let committed = tokio::task::spawn_blocking(move || system.commit(move |_| Ok(vec![write])));
