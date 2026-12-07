@@ -1,0 +1,102 @@
+//! The function runner: runs backend modules for many environments' cores over `chunk.runner.v1`, forwarding every
+//! host operation back to the core that invoked it.
+
+mod auth;
+mod invocation;
+mod modules;
+mod stream;
+mod tenants;
+
+pub use auth::credential;
+
+use std::{io, sync::Arc};
+
+use chunk_proto::runner::v1::runner_server::RunnerServer;
+use tokio::{net::TcpListener, sync::Semaphore};
+use tokio_stream::wrappers::TcpListenerStream;
+use tokio_util::sync::CancellationToken;
+
+/// The largest message a core sends: a module and its envelope.
+const REQUEST_BYTES: usize = chunk_contract::MODULE_BYTES + (64 << 10);
+/// How often each side checks the other is alive, and how long it waits for an answer.
+const KEEPALIVE: std::time::Duration = std::time::Duration::from_secs(10);
+/// The largest message the runner sends: a host request or an output, and its envelope.
+const RESPONSE_BYTES: usize = chunk_contract::MODULE_MESSAGE_BYTES + (64 << 10);
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// Keys the credentials cores present; see [`credential`].
+    pub key: Vec<u8>,
+    /// Instances that may run at once across every environment. Each may use the module memory limit, so this bounds
+    /// the runner's guest memory.
+    pub instances: usize,
+    /// Instances one environment may run at once, however many streams it opens.
+    pub instances_per_environment: usize,
+    /// Invocations one stream may have running or waiting for an instance.
+    pub invocations_per_stream: usize,
+    /// Bytes of WebAssembly whose compiled modules the runner keeps.
+    pub module_cache_bytes: usize,
+    /// Modules that may compile at once.
+    pub compiles: usize,
+}
+
+impl Config {
+    /// The defaults for a runner whose credentials `key` signs.
+    #[must_use]
+    pub fn new(key: Vec<u8>) -> Self {
+        Self {
+            key,
+            instances: 64,
+            instances_per_environment: 8,
+            invocations_per_stream: 1024,
+            module_cache_bytes: 256 << 20,
+            compiles: 2,
+        }
+    }
+}
+
+/// A runner's shared state: its modules, environments and instance budget.
+pub struct Runner {
+    shared: Arc<stream::Shared>,
+}
+
+impl Runner {
+    /// # Errors
+    /// Reports a WebAssembly engine that can't start.
+    pub fn new(config: Config) -> io::Result<Self> {
+        let modules = modules::Modules::new(config.module_cache_bytes, config.compiles)?;
+        let shared = stream::Shared {
+            modules: Arc::new(modules),
+            tenants: tenants::Tenants::new(config.instances_per_environment),
+            instances: Arc::new(Semaphore::new(config.instances)),
+            config,
+        };
+        Ok(Self { shared: Arc::new(shared) })
+    }
+
+    /// How many instances are running now.
+    #[must_use]
+    pub fn running(&self) -> usize {
+        self.shared.config.instances - self.shared.instances.available_permits()
+    }
+
+    /// Serves cores on `listener` until `stop`, then ends every stream at once, cancelling their invocations.
+    /// # Errors
+    /// Reports transport errors.
+    pub async fn serve(&self, listener: TcpListener, stop: CancellationToken) -> io::Result<()> {
+        let service = stream::Service { shared: self.shared.clone(), stop: stop.clone() };
+        let service = RunnerServer::new(service)
+            .max_decoding_message_size(REQUEST_BYTES)
+            .max_encoding_message_size(RESPONSE_BYTES);
+        tonic::transport::Server::builder()
+            .http2_keepalive_interval(Some(KEEPALIVE))
+            .http2_keepalive_timeout(Some(KEEPALIVE))
+            .add_service(service)
+            .serve_with_incoming_shutdown(TcpListenerStream::new(listener), stop.cancelled_owned())
+            .await
+            .map_err(io::Error::other)
+    }
+}
+
+#[cfg(test)]
+mod tests;

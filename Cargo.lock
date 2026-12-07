@@ -793,11 +793,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "chunk-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chunk-contract",
+ "chunk-proto",
+ "chunk-service",
+ "chunk-wasm",
+ "sha2",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tonic",
+ "tracing",
+ "wat",
+]
+
+[[package]]
 name = "chunk-service"
 version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "tokio-util",
  "tonic",

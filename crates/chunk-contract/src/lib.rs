@@ -30,7 +30,9 @@ mod logs;
 mod module;
 pub use env::{EnvManifest, MAX_ENV_ENTRIES, MAX_ENV_VALUE_BYTES, valid_env_name, valid_env_value};
 pub use logs::{Log, LogRefusal, Logs};
-pub use module::{MODULE_EXECUTION, MODULE_HEAP_BYTES, MODULE_MEMORY_BYTES, MODULE_MESSAGE_BYTES};
+pub use module::{
+    MODULE_EXECUTION, MODULE_HEAP_BYTES, MODULE_MEMORY_BYTES, MODULE_MESSAGE_BYTES, TOP_LEVEL_RANDOMNESS, next_random,
+};
 mod index;
 mod migrations;
 pub use migrations::{Migration, MigrationKind, MigrationTable, migration_number, validate_migrations};
