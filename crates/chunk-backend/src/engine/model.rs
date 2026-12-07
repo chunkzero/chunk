@@ -129,7 +129,7 @@ pub(super) mod bounds {
     pub const INVOCATION_ID_BYTES: usize = 256;
     pub const WRITES: usize = 256;
     pub const WRITE_BYTES: usize = 8 * 1024 * 1024;
-    pub const MAX_EXECUTION: Duration = Duration::from_secs(30);
+    pub const MAX_EXECUTION: Duration = chunk_contract::MAX_EXECUTION;
 }
 
 #[derive(Clone, Copy)]

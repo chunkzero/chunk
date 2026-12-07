@@ -6,6 +6,8 @@ use std::time::Duration;
 /// The time a query or mutation may run, its module's top-level code included. A describe gets the same, so top-level
 /// code that outlasts it fails the build.
 pub const MODULE_EXECUTION: Duration = Duration::from_secs(1);
+/// The longest any invocation may run: an action's limit, and the most a query or mutation's may be raised to.
+pub const MAX_EXECUTION: Duration = Duration::from_secs(30);
 
 /// The heap a module may use.
 pub const MODULE_HEAP_BYTES: usize = 32 << 20;

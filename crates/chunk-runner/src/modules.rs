@@ -66,11 +66,8 @@ impl Modules {
     /// ends: a caller that gives up while waiting for its turn releases it at once, but one whose compile has started
     /// keeps it, and its compile slot, until the compile finishes.
     /// # Errors
-    /// Reports bytes whose hash isn't `hash`, an oversized module, and one that doesn't compile or implement the ABI.
+    /// Reports bytes whose hash isn't `hash`, and a module that doesn't compile or implement the ABI.
     pub async fn load(self: &Arc<Self>, hash: Hash, wasm: Bytes, charge: Charge) -> Result<(), String> {
-        if wasm.len() > chunk_contract::MODULE_BYTES {
-            return Err("module exceeds size limit".into());
-        }
         if <[u8; 32]>::from(Sha256::digest(&wasm)) != hash {
             return Err("module bytes don't match its hash".into());
         }

@@ -29,10 +29,12 @@ pub(crate) struct Context {
     pub replies: mpsc::Receiver<Reply>,
 }
 
-/// Runs `invoke` once an instance slot of its environment and of the runner are free, then sends its outcome.
+/// Runs `invoke` once an instance slot of its environment and of the runner are free, then sends its outcome. It runs
+/// for at most its timeout, which is capped at the longest any function may run.
 pub(crate) async fn run(invoke: Invoke, context: Context) {
     let Context { module, tenant, instances, outgoing, replies } = context;
-    let deadline = Instant::now() + Duration::from_millis(invoke.timeout_ms.into());
+    let timeout = Duration::from_millis(invoke.timeout_ms.into()).min(chunk_contract::MAX_EXECUTION);
+    let deadline = Instant::now() + timeout;
     let events = Arc::new(AtomicU64::new(0));
     let call = async {
         let _tenant = tenant.slots.acquire().await.map_err(|_| CallError::Instantiate("runner stopped".into()))?;

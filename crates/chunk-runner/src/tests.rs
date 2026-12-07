@@ -310,3 +310,28 @@ async fn a_stream_that_stops_reading_responses_is_closed() {
     };
     assert_eq!(status.code(), Code::ResourceExhausted);
 }
+
+#[tokio::test]
+async fn an_invocation_id_reused_after_a_cancel_stays_tracked() {
+    let served = serve(Config::new(KEY.to_vec())).await;
+    let wasm = module("reuse");
+    // The first invocation may end just before its cancel, racing its completion with the ID's reuse.
+    for _ in 0..20 {
+        let mut core = Core::attach(&served, &credential(KEY, "env/a")).await.unwrap();
+        assert_eq!(core.load(&wasm).await, "");
+        core.invoke(1, &wasm);
+        let sequence = core.call(1).await;
+        core.reply(1, sequence, b"1");
+        core.send(attach_request::Message::Cancel(Cancel { invocation: 1 }));
+        core.invoke(1, &wasm);
+        loop {
+            match core.next().await {
+                Message::Event(Event { kind: Some(Kind::Call(_)), .. }) => break,
+                Message::Event(_) | Message::Outcome(_) => {}
+                Message::Loaded(loaded) => panic!("unexpected {loaded:?}"),
+            }
+        }
+        drop(core);
+        eventually(|| served.runner.running() == 0).await;
+    }
+}

@@ -10,7 +10,7 @@ use chunk_proto::runner::v1::{
 };
 use tokio::{
     sync::{Semaphore, mpsc},
-    task::AbortHandle,
+    task::{self, AbortHandle, JoinError, JoinSet},
 };
 use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status, Streaming};
@@ -54,7 +54,6 @@ impl runner_server::Runner for Service {
             .map(Arc::new)
             .ok_or_else(|| Status::resource_exhausted("the environment has too many streams open"))?;
         let (outgoing, responses) = outgoing::channel(attached.clone());
-        let (finished, done) = mpsc::unbounded_channel();
         let (compiled, loaded) = mpsc::unbounded_channel();
         let stream = Stream {
             tenant,
@@ -62,21 +61,28 @@ impl runner_server::Runner for Service {
             shared: self.shared.clone(),
             outgoing,
             invocations: HashMap::new(),
+            tasks: JoinSet::new(),
+            charged: HashMap::new(),
             invocation_bytes: 0,
-            finished,
             proven: Proven::default(),
             loads: VecDeque::new(),
             compiling: None,
             compiled,
         };
-        tokio::spawn(stream.run(request.into_inner(), done, loaded, self.stop.clone()));
+        tokio::spawn(stream.run(request.into_inner(), loaded, self.stop.clone()));
         Ok(Response::new(responses))
     }
 }
 
+/// An invocation the core may still reply to or cancel.
 struct Running {
     replies: mpsc::Sender<chunk_proto::runner::v1::Reply>,
     task: AbortHandle,
+}
+
+/// What an invocation's task holds until it ends: its ID and the bytes it charges the stream.
+struct Charged {
+    invocation: u64,
     bytes: usize,
 }
 
@@ -105,9 +111,13 @@ struct Stream {
     /// Holds one of the environment's streams.
     _attached: Arc<Charge>,
     outgoing: Outgoing,
+    /// The invocations by ID, each until it ends or is cancelled.
     invocations: HashMap<u64, Running>,
+    /// Every invocation's task, cancelled ones included, until it ends. Each counts against the stream's limits until
+    /// then, and closing the stream aborts them all.
+    tasks: JoinSet<()>,
+    charged: HashMap<task::Id, Charged>,
     invocation_bytes: usize,
-    finished: mpsc::UnboundedSender<u64>,
     proven: Proven,
     loads: VecDeque<Pending>,
     /// The load being compiled. Closing the stream drops it if it still waits for its turn.
@@ -117,7 +127,8 @@ struct Stream {
 
 /// A load waiting to compile, holding its bytes' share of its environment's budget.
 struct Pending {
-    load: Load,
+    hash: Hash,
+    wasm: bytes::Bytes,
     charge: Charge,
 }
 
@@ -125,7 +136,6 @@ impl Stream {
     async fn run(
         mut self,
         mut incoming: Streaming<AttachRequest>,
-        mut finished: mpsc::UnboundedReceiver<u64>,
         mut compiled: mpsc::UnboundedReceiver<(Hash, Result<(), String>)>,
         stop: CancellationToken,
     ) {
@@ -134,7 +144,7 @@ impl Stream {
             tokio::select! {
                 () = stop.cancelled() => break,
                 () = outgoing.overflowed() => break,
-                Some(invocation) = finished.recv() => self.forget(invocation),
+                Some(ended) = self.tasks.join_next_with_id() => self.ended(ended),
                 Some((hash, result)) = compiled.recv() => self.compiled(hash, result),
                 message = incoming.message() => match message {
                     Ok(Some(AttachRequest { message: Some(message) })) => {
@@ -151,9 +161,7 @@ impl Stream {
                 },
             }
         }
-        for running in self.invocations.values() {
-            running.task.abort();
-        }
+        self.tasks.abort_all();
         // A compile still waiting for its turn is dropped with its upload. One that started holds its charges until it
         // ends.
         if let Some(compiling) = &self.compiling {
@@ -177,23 +185,31 @@ impl Stream {
                     Ok(()) | Err(mpsc::error::TrySendError::Closed(_)) => {}
                 }
             }
-            attach_request::Message::Load(load) => {
-                let charge = u32::try_from(load.wasm.len())
+            attach_request::Message::Load(Load { module, wasm }) => {
+                let Ok(hash) = <Hash>::try_from(module.as_slice()) else {
+                    self.loaded(module, Err("a module is named by its SHA-256".into()));
+                    return Ok(());
+                };
+                if wasm.len() > chunk_contract::MODULE_BYTES {
+                    self.loaded(module, Err("module exceeds size limit".into()));
+                    return Ok(());
+                }
+                let charge = u32::try_from(wasm.len())
                     .ok()
                     .filter(|_| self.loads.len() < LOADS_PER_STREAM)
                     .and_then(|bytes| self.tenant.load(bytes));
                 let Some(charge) = charge else {
-                    self.loaded(load.module, Err("too many modules loading at once; load it again later".into()));
+                    self.loaded(module, Err("too many modules loading at once; load it again later".into()));
                     return Ok(());
                 };
-                self.loads.push_back(Pending { load, charge });
+                self.loads.push_back(Pending { hash, wasm, charge });
                 self.compile_next();
             }
             attach_request::Message::Cancel(cancel) => {
-                if let Some(running) = self.invocations.get(&cancel.invocation) {
+                // Its task keeps its charges until it ends.
+                if let Some(running) = self.invocations.remove(&cancel.invocation) {
                     running.task.abort();
                 }
-                self.forget(cancel.invocation);
             }
         }
         Ok(())
@@ -209,7 +225,7 @@ impl Stream {
             self.outgoing.send(invocation::refused(id, Reason::MessageTooLarge, ""));
             return Ok(());
         }
-        if self.invocations.len() >= self.shared.config.invocations_per_stream
+        if self.tasks.len() >= self.shared.config.invocations_per_stream
             || self.invocation_bytes + bytes > INVOCATION_BYTES_PER_STREAM
         {
             self.outgoing.send(invocation::refused(id, Reason::Overloaded, "too many invocations"));
@@ -231,19 +247,20 @@ impl Stream {
             outgoing: self.outgoing.clone(),
             replies: receiver,
         };
-        let finished = self.finished.clone();
-        let task = tokio::spawn(async move {
-            invocation::run(invoke, context).await;
-            let _ = finished.send(id);
-        });
-        self.invocations.insert(id, Running { replies, task: task.abort_handle(), bytes });
+        let task = self.tasks.spawn(invocation::run(invoke, context));
+        self.charged.insert(task.id(), Charged { invocation: id, bytes });
+        self.invocations.insert(id, Running { replies, task });
         self.invocation_bytes += bytes;
         Ok(())
     }
 
-    fn forget(&mut self, invocation: u64) {
-        if let Some(running) = self.invocations.remove(&invocation) {
-            self.invocation_bytes -= running.bytes;
+    /// Releases an ended task's charges, and forgets its invocation unless the ID now names another.
+    fn ended(&mut self, ended: Result<(task::Id, ()), JoinError>) {
+        let task = ended.map_or_else(|error| error.id(), |(task, ())| task);
+        let Some(Charged { invocation, bytes }) = self.charged.remove(&task) else { return };
+        self.invocation_bytes -= bytes;
+        if self.invocations.get(&invocation).is_some_and(|running| running.task.id() == task) {
+            self.invocations.remove(&invocation);
         }
     }
 
@@ -252,11 +269,7 @@ impl Stream {
         if self.compiling.is_some() {
             return;
         }
-        let Some(Pending { load: Load { module, wasm }, charge }) = self.loads.pop_front() else { return };
-        let Ok(hash) = <Hash>::try_from(module.as_slice()) else {
-            self.loaded(module, Err("a module is named by its SHA-256".into()));
-            return self.compile_next();
-        };
+        let Some(Pending { hash, wasm, charge }) = self.loads.pop_front() else { return };
         let (modules, compiled) = (self.shared.modules.clone(), self.compiled.clone());
         let task = tokio::spawn(async move {
             let result = modules.load(hash, wasm, charge).await;
