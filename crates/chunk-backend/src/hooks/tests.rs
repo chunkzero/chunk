@@ -120,3 +120,13 @@ async fn canceled_and_expired_hooks_cannot_resume_and_later_admission_reads_fres
     assert!(expired.is_err());
     assert_eq!(&*backend.query(read).await.unwrap().json, "2");
 }
+
+#[tokio::test]
+async fn hooks_run_on_a_function_runner() {
+    let directory = tempfile::tempdir().unwrap();
+    let runner = crate::tests::remote::TestRunner::start();
+    let backend = runner.backend(SqliteStore::open(directory.path().join("hooks.db"), "test").unwrap());
+    backend.deploy(deployment()).await.unwrap();
+    let allowed = run(&backend, call("login")).await.unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&allowed).unwrap(), json!({"allow":true}));
+}

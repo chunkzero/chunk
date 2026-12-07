@@ -94,6 +94,7 @@ pub struct ActionEffects {
     pub(crate) secrets: SecretSlot,
     pub(crate) fetcher: Arc<Fetcher>,
     pub(crate) moves: crate::moves::Slot,
+    pub(crate) executor: crate::Executor,
 }
 
 impl ActionEffects {
@@ -111,6 +112,10 @@ impl ActionEffects {
             secrets: SecretSlot::default(),
             fetcher: Arc::new(Fetcher::new(chunk_service::net::public)?),
             moves: Arc::default(),
+            #[cfg(not(test))]
+            executor: crate::Executor::InProcess,
+            #[cfg(test)]
+            executor: crate::tests::remote::ambient(),
         })
     }
 
@@ -125,6 +130,13 @@ impl ActionEffects {
     #[must_use]
     pub fn with_secrets(self, secrets: Secrets) -> Self {
         self.secrets.set(secrets);
+        self
+    }
+
+    /// Deployments' modules run on `executor`.
+    #[must_use]
+    pub fn with_executor(mut self, executor: crate::Executor) -> Self {
+        self.executor = executor;
         self
     }
 

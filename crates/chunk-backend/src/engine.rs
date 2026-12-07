@@ -1,16 +1,15 @@
-//! Runs deployments' modules on chunk-wasm: queries and mutations on an engine thread's resident deployments, and
-//! each action on its own worker thread.
+//! Runs deployments' modules, in process on chunk-wasm or on a function runner: queries and mutations on an engine
+//! thread's resident deployments, and each action on its own worker thread.
 
 mod actions;
 mod guest;
 mod http;
 mod model;
+mod remote;
 pub(crate) mod transaction;
 mod wasm;
 
 use std::{collections::BTreeMap, sync::Arc};
-
-use chunk_contract::Deployment;
 
 pub(crate) use actions::{ActionHost, ActionInvocation, HostFuture};
 pub(crate) use http::{HttpOutcome, HttpRequest};
@@ -18,25 +17,63 @@ pub(crate) use model::{
     Cancellation, Execution, IndexRows, Invocation, Key, Limits, Log, Mode, ReadHost, ScheduleIntent, Write,
 };
 pub use model::{DeploymentId, ExecutionError, Json};
-pub(crate) use wasm::Runtime;
 
 use crate::Result;
 
-/// A deployment's compiled module.
-pub(crate) type Code = wasm::Module;
-
-/// Compiles `deployment`'s module in `runtime`, which starts on first use.
-pub(crate) fn load(deployment: &Deployment, runtime: &mut Option<Runtime>) -> Result<Code> {
-    compile(&deployment.module, runtime)
+/// Where a backend's modules run.
+#[derive(Clone, Debug, Default)]
+pub enum Executor {
+    /// On the backend's own threads.
+    #[default]
+    InProcess,
+    /// On the function runner at `endpoint`, which `credential` authenticates this environment to.
+    Remote { endpoint: String, credential: String },
 }
 
-/// Compiles `module` in `runtime`, which starts on first use.
-pub(crate) fn compile(module: &[u8], runtime: &mut Option<Runtime>) -> Result<Code> {
-    let runtime = match runtime {
-        Some(runtime) => runtime,
-        None => runtime.insert(wasm::runtime()?),
-    };
-    wasm::load(runtime, module)
+/// A deployment's module, ready to call.
+#[derive(Clone)]
+pub(crate) enum Code {
+    Local(wasm::Module),
+    Remote(remote::Module),
+}
+
+/// Readies deployments' modules to run where the backend's [`Executor`] says.
+pub(crate) enum Loader {
+    /// Compiles modules in a runtime that starts on first use.
+    Local(Option<wasm::Runtime>),
+    Remote(Arc<remote::Client>),
+}
+
+impl Loader {
+    pub fn new(executor: &Executor) -> Result<Self> {
+        Ok(match executor {
+            Executor::InProcess => Self::Local(None),
+            Executor::Remote { endpoint, credential } => {
+                Self::Remote(Arc::new(remote::Client::new(endpoint, credential)?))
+            }
+        })
+    }
+
+    /// Readies `module`. In process it compiles now. On a runner it loads now when `eager`, so a module that doesn't
+    /// compile fails here, and otherwise on its first call. Call this outside any async context.
+    pub fn load(&mut self, module: &[u8], eager: bool) -> Result<Code> {
+        match self {
+            Self::Local(runtime) => {
+                let runtime = match runtime {
+                    Some(runtime) => runtime,
+                    None => runtime.insert(wasm::runtime()?),
+                };
+                wasm::load(runtime, module).map(Code::Local)
+            }
+            Self::Remote(client) => {
+                let code = remote::Module::new(client.clone(), module);
+                if eager {
+                    code.preload().map_err(ExecutionError::Thrown)?;
+                }
+                Ok(Code::Remote(code))
+            }
+        }
+    }
 }
 
 struct Loaded {

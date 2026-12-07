@@ -146,6 +146,19 @@ async fn a_rename_backfills_syncs_both_ways_and_drops_the_old_field_once_finishe
 }
 
 #[tokio::test]
+async fn transforms_run_on_a_function_runner() {
+    let directory = tempfile::tempdir().unwrap();
+    let runner = crate::tests::remote::TestRunner::start();
+    let backend = runner.backend(SqliteStore::open(directory.path().join("rename.db"), "test").unwrap());
+    backend.deploy(deployment("old", 1)).await.unwrap();
+    write(&backend, "old", "writeOld", "a").await;
+    backend.deploy(deployment("new", 2)).await.unwrap();
+    assert_eq!(read(&backend, "new", "a").await, json!({"displayName": "A-OLD"}));
+    write(&backend, "new", "writeNew", "a").await;
+    assert_eq!(read(&backend, "old", "a").await, json!({"name": "a-new"}));
+}
+
+#[tokio::test]
 async fn a_deployment_that_declares_no_contracted_table_stays_ready_after_a_restart() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("unrelated.db");

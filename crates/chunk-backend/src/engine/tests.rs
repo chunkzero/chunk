@@ -14,7 +14,7 @@ use tokio::{
 };
 
 use super::{
-    Engine, compile,
+    Engine, Loader,
     guest::{Capabilities, Guest, State},
     transaction::{Profile, Transaction},
 };
@@ -128,7 +128,9 @@ fn a_query_reads_its_snapshot_and_records_its_read_set() {
     );
     let mut engine = Engine::new().unwrap();
     let id = DeploymentId::new("wasm").unwrap();
-    engine.register(id, &compile(&deployment.module, &mut None).unwrap(), Limits::default(), Json::empty()).unwrap();
+    engine
+        .register(id, &Loader::Local(None).load(&deployment.module, true).unwrap(), Limits::default(), Json::empty())
+        .unwrap();
 
     let call = call("count", Value::Null);
     let target =
@@ -187,7 +189,7 @@ fn a_deadline_ends_an_action_parked_on_its_host() {
         }
     }
     let wasm = &wasm();
-    let code = compile(wasm, &mut None).unwrap();
+    let code = Loader::Local(None).load(wasm, true).unwrap();
     let started = Instant::now();
     let invocation = ActionInvocation {
         id: "nap".into(),

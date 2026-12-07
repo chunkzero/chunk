@@ -18,6 +18,9 @@ use tonic::Status;
 
 use crate::modules::Module;
 
+/// Why a call stopped once its stream stopped routing replies to it: the stream ended or cancelled it.
+const ABANDONED: &str = "the invocation's stream ended";
+
 pub(crate) type Outgoing = mpsc::UnboundedSender<Result<AttachResponse, Status>>;
 
 /// What an invocation needs beside its request.
@@ -55,6 +58,9 @@ pub(crate) async fn run(invoke: Invoke, context: Context) {
         module.call(forward, &invoke.function, &invoke.arguments, deadline).await
     };
     let result = tokio::time::timeout_at(deadline.into(), call).await.unwrap_or(Err(CallError::Deadline));
+    if matches!(&result, Err(CallError::Host(message)) if message == ABANDONED) {
+        return;
+    }
     let result = match result {
         Ok(output) => Ended::Output(output),
         Err(error) => Ended::Failure(failure(error)),
@@ -124,7 +130,7 @@ impl chunk_wasm::Host for Forward {
         }
         let sequence = self.send(Kind::Call(Call { op: op.into(), request: request.to_vec() }));
         async move {
-            let reply = self.replies.recv().await.ok_or_else(|| HostError::Fatal("core went away".into()))?;
+            let reply = self.replies.recv().await.ok_or_else(|| HostError::Fatal(ABANDONED.into()))?;
             if reply.sequence != sequence {
                 return Err(HostError::Fatal("core replied out of order".into()));
             }

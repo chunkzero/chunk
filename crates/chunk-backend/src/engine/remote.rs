@@ -1,0 +1,259 @@
+//! Runs modules on a function runner. The runner sends back everything the guest does, and this side serves it with
+//! the same [`Guest`] an in-process call uses, so reads, writes, logs and effects stay in core.
+
+mod connection;
+
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use bytes::Bytes;
+use chunk_proto::runner::v1::{Event, Invoke, Outcome, Reason, Reply, attach_request, event::Kind, outcome};
+use chunk_wasm::{CallError, Clock, Host, HostError, LogStream};
+use sha2::{Digest, Sha256};
+
+use super::guest::Guest;
+pub(crate) use connection::Client;
+use connection::{Connection, Incoming, Lost};
+
+/// How long loading a module at deploy may take, its upload and compile included.
+const LOAD_TIMEOUT: Duration = Duration::from_mins(1);
+/// The longest wait between attempts to reach the runner.
+const MAX_BACKOFF: Duration = Duration::from_secs(1);
+
+/// What one call runs.
+pub(crate) struct Request<'a> {
+    pub function: &'a str,
+    pub arguments: &'a [u8],
+    pub timestamp: i64,
+    pub seed: u64,
+    pub deadline: Instant,
+}
+
+/// A deployment's module on the runner, which this core uploads whenever the runner asks for it.
+#[derive(Clone)]
+pub(crate) struct Module {
+    client: Arc<Client>,
+    hash: [u8; 32],
+    wasm: Bytes,
+}
+
+impl Module {
+    pub fn new(client: Arc<Client>, wasm: &[u8]) -> Self {
+        Self { client, hash: Sha256::digest(wasm).into(), wasm: Bytes::copy_from_slice(wasm) }
+    }
+
+    /// Loads the module on the runner now. Call this outside any async context.
+    /// # Errors
+    /// Reports a runner that can't be reached in time and a module it can't compile.
+    pub fn preload(&self) -> Result<(), String> {
+        self.client.block_on(async {
+            let load = async {
+                loop {
+                    let connection = self.client.connection().await?;
+                    if let Ok(result) = connection.load(&self.hash, self.wasm.clone()).await {
+                        return result;
+                    }
+                }
+            };
+            tokio::time::timeout(LOAD_TIMEOUT, load)
+                .await
+                .unwrap_or_else(|_| Err("loading the module timed out".into()))
+        })
+    }
+
+    /// Runs `request` on the runner until its deadline, serving its guest's operations with `guest`. A stream that
+    /// breaks runs it again on a new one, replaying the replies already served. Time spent loading the module on the
+    /// runner doesn't count toward the deadline, as compiling it in process happens at deploy.
+    pub async fn call(&self, mut guest: Guest, request: Request<'_>) -> Result<Vec<u8>, CallError> {
+        let mut deadline = request.deadline;
+        let mut served = Served::default();
+        let mut backoff = Duration::from_millis(10);
+        loop {
+            let attempt = async {
+                let connection = self.client.connection().await?;
+                let attempted = self.attempt(&connection, &mut guest, &request, deadline, &mut served).await;
+                Ok::<_, String>((connection, attempted))
+            };
+            let attempted = tokio::time::timeout_at(deadline.into(), attempt).await.map_err(|_| CallError::Deadline)?;
+            match attempted {
+                Ok((_, Ok(Some(result)))) => return result,
+                Ok((connection, Ok(None))) => {
+                    let started = Instant::now();
+                    match tokio::time::timeout(LOAD_TIMEOUT, connection.load(&self.hash, self.wasm.clone())).await {
+                        Ok(Ok(Ok(())) | Err(Lost)) => {}
+                        Ok(Ok(Err(error))) => return Err(CallError::Instantiate(error)),
+                        Err(_) => return Err(CallError::Instantiate("loading the module timed out".into())),
+                    }
+                    deadline += started.elapsed();
+                }
+                Ok((_, Err(Lost))) => {}
+                Err(error) => {
+                    tracing::warn!(%error, "function runner unavailable");
+                    let wait = tokio::time::sleep(backoff);
+                    tokio::time::timeout_at(deadline.into(), wait).await.map_err(|_| CallError::Deadline)?;
+                    backoff = (backoff * 2).min(MAX_BACKOFF);
+                }
+            }
+        }
+    }
+
+    /// Invokes the module once on `connection`, returning its result, or `None` if the runner must load it first.
+    async fn attempt(
+        &self,
+        connection: &Connection,
+        guest: &mut Guest,
+        request: &Request<'_>,
+        deadline: Instant,
+        served: &mut Served,
+    ) -> Result<Option<Result<Vec<u8>, CallError>>, Lost> {
+        let (id, mut incoming) = connection.open()?;
+        let invocation = Invocation { connection, id };
+        let timeout = deadline.saturating_duration_since(Instant::now());
+        connection.send(attach_request::Message::Invoke(Invoke {
+            invocation: id,
+            module: self.hash.to_vec(),
+            function: request.function.to_owned(),
+            arguments: request.arguments.to_vec(),
+            timestamp: request.timestamp,
+            seed: request.seed,
+            timeout_ms: u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX),
+        }))?;
+        let mut seen = 0;
+        while let Some(message) = incoming.recv().await {
+            match message {
+                Incoming::Event(Event { sequence, kind, .. }) => {
+                    seen += 1;
+                    let Some(kind) = kind.filter(|_| sequence == seen) else {
+                        return Ok(Some(Err(violation("events out of order"))));
+                    };
+                    match served.serve(guest, seen, kind).await {
+                        Ok(Some((rejected, body))) => {
+                            let reply = Reply { invocation: id, sequence, rejected, body };
+                            connection.send(attach_request::Message::Reply(reply))?;
+                        }
+                        Ok(None) => {}
+                        Err(error) => return Ok(Some(Err(error))),
+                    }
+                }
+                Incoming::Outcome(outcome) => {
+                    drop(invocation);
+                    let events = outcome.events;
+                    let result = result(outcome);
+                    // A module the runner must load first ran nothing. Otherwise only an outcome after every event
+                    // the guest sent, each served in order, counts.
+                    let complete = if result.is_none() {
+                        events == 0 && seen == 0
+                    } else {
+                        events == seen && seen == served.len()
+                    };
+                    if !complete {
+                        return Ok(Some(Err(violation("an outcome before its events were served"))));
+                    }
+                    return Ok(result);
+                }
+            }
+        }
+        Err(Lost)
+    }
+}
+
+/// Cancels its invocation on the runner unless the runner ended it.
+struct Invocation<'a> {
+    connection: &'a Connection,
+    id: u64,
+}
+
+impl Drop for Invocation<'_> {
+    fn drop(&mut self) {
+        self.connection.forget(self.id);
+    }
+}
+
+/// What an invocation's guest did and the replies it got, in order, so a re-sent invocation replays them.
+#[derive(Default)]
+struct Served(Vec<(u64, Option<(bool, Bytes)>)>);
+
+impl Served {
+    fn len(&self) -> u64 {
+        self.0.len() as u64
+    }
+
+    /// Serves event `sequence`, or replays it if it was served, returning the reply a call gets.
+    async fn serve(
+        &mut self,
+        guest: &mut Guest,
+        sequence: u64,
+        kind: Kind,
+    ) -> Result<Option<(bool, Bytes)>, CallError> {
+        let digest = digest(&kind);
+        if let Some((served, reply)) = usize::try_from(sequence - 1).ok().and_then(|index| self.0.get(index)) {
+            if *served != digest {
+                return Err(violation("a re-sent invocation diverged from its first run"));
+            }
+            return Ok(reply.clone());
+        }
+        let reply = match kind {
+            Kind::Call(call) => {
+                Some(match guest.call(&call.op, &call.request, chunk_contract::MODULE_MESSAGE_BYTES).await {
+                    Ok(body) => (false, Bytes::from(body)),
+                    Err(HostError::Reject(body)) => (true, Bytes::from(body)),
+                    Err(HostError::Fatal(message)) => return Err(CallError::Host(message)),
+                })
+            }
+            Kind::Started(_) => {
+                guest.started();
+                None
+            }
+            Kind::ClockRead(_) => {
+                guest.time(Clock::Realtime);
+                None
+            }
+            Kind::Output(output) => {
+                guest.log(if output.stderr { LogStream::Stderr } else { LogStream::Stdout }, &output.data);
+                None
+            }
+        };
+        self.0.push((digest, reply.clone()));
+        Ok(reply)
+    }
+}
+
+fn digest(kind: &Kind) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    match kind {
+        Kind::Call(call) => (0u8, &call.op, &call.request).hash(&mut hasher),
+        Kind::Started(_) => 1u8.hash(&mut hasher),
+        Kind::ClockRead(_) => 2u8.hash(&mut hasher),
+        Kind::Output(output) => (3u8, output.stderr, &output.data).hash(&mut hasher),
+    }
+    hasher.finish()
+}
+
+fn violation(what: &str) -> CallError {
+    CallError::Instantiate(format!("function runner broke the protocol: {what}"))
+}
+
+/// The call's result, or `None` if the runner must load the module first.
+fn result(outcome: Outcome) -> Option<Result<Vec<u8>, CallError>> {
+    let failure = match outcome.result {
+        Some(outcome::Result::Output(output)) => return Some(Ok(output)),
+        Some(outcome::Result::Failure(failure)) => failure,
+        None => return Some(Err(violation("an outcome without a result"))),
+    };
+    Some(Err(match failure.reason() {
+        Reason::ModuleMissing => return None,
+        Reason::Deadline => CallError::Deadline,
+        Reason::OutOfMemory => CallError::OutOfMemory,
+        Reason::MessageTooLarge => CallError::MessageTooLarge,
+        Reason::Trap => CallError::Trap(failure.message),
+        Reason::Abi => CallError::Abi(failure.message),
+        Reason::Host => CallError::Host(failure.message),
+        Reason::Instantiate => CallError::Instantiate(failure.message),
+        Reason::Failed => CallError::Failed(failure.body),
+        Reason::Overloaded => CallError::Instantiate("function runner overloaded".into()),
+        Reason::Unspecified => violation("a failure without a reason"),
+    }))
+}

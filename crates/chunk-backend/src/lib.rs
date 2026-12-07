@@ -40,7 +40,7 @@ pub use commands::{
     CommandSuggestionRequest,
 };
 pub use effects::{ActionEffects, Secrets};
-pub use engine::{DeploymentId, ExecutionError, Json};
+pub use engine::{DeploymentId, ExecutionError, Executor, Json};
 pub use limits::{ACTION_HEAP_BYTES, Limit};
 pub use moves::PlayerMoves;
 pub use send::{SendBudget, SendCharge};

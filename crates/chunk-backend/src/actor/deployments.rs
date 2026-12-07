@@ -59,7 +59,7 @@ impl Actor {
         }
         if !resident {
             let env = self.actions.effects.env(deployment);
-            let code = crate::engine::load(deployment, &mut self.wasm)?;
+            let code = self.loader.load(&deployment.module, true)?;
             self.engine.register(id.clone(), &code, Limits::default(), env.clone())?;
             let secrets = self.actions.effects.secrets.clone();
             let source = super::workers::Source { code, limits: Limits::default(), env, secrets };
