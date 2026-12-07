@@ -169,6 +169,30 @@ impl Change {
     }
 }
 
+/// A logged commit, kept in full or, once a log outgrows its budget, collapsed to the tables it changed.
+pub(crate) enum Commit {
+    Changes(Arc<[Change]>),
+    /// Any read of these tables may have missed a change.
+    Tables(BTreeSet<String>),
+}
+
+impl Commit {
+    pub fn affects(&self, reads: &Dependencies) -> bool {
+        match self {
+            Self::Changes(changes) => reads.affected(changes),
+            Self::Tables(tables) => reads.touches(tables),
+        }
+    }
+
+    /// The tables this commit changed.
+    pub fn tables(self) -> BTreeSet<String> {
+        match self {
+            Self::Changes(changes) => changes.iter().map(|change| change.key.table.clone()).collect(),
+            Self::Tables(tables) => tables,
+        }
+    }
+}
+
 pub(crate) struct Host {
     pub operation: Option<String>,
     pub view: Arc<View>,

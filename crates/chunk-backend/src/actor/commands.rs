@@ -3,7 +3,7 @@ use std::{
     sync::Arc,
 };
 
-use crate::engine::{Cancellation, DeploymentId, Json, Mode};
+use crate::engine::{Cancellation, DeploymentId, Json};
 use chunk_contract::{CommandSuggestions, Deployment, Function, FunctionKind, Schema, Visibility, visible_commands};
 use chunk_store::Revision;
 use serde_json::{Value, json};
@@ -44,7 +44,7 @@ impl Actor {
         let mut call =
             Call { deployment: deployment.clone(), function, arguments: arguments.into(), caller: caller.clone() };
         self.normalize_scoped_call(&mut call, true)?;
-        let (execution, _) = self.evaluate(&call, Mode::Query, self.view.clone(), cancellation)?;
+        let execution = self.evaluate(&call, self.view.clone(), cancellation)?;
         Ok(serde_json::from_str(&execution.value)?)
     }
 

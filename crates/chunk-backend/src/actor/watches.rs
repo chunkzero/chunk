@@ -12,7 +12,7 @@ use super::index::{QueryId, ReadIndex};
 use crate::{
     Error, Result,
     limits::{Limit, SUBSCRIPTION_BYTES},
-    reads::{Change, Dependencies, View},
+    reads::{Change, Commit, Dependencies, View},
     service::{Call, GroupSubscription, GroupUpdate, Hold, Request},
     timing::{Phase, Timer},
 };
@@ -105,13 +105,6 @@ struct Batch {
     running: usize,
     /// Commit acknowledgments this batch covers.
     commits: Vec<Timer>,
-}
-
-/// A commit after the current batch's snapshot.
-enum Commit {
-    Changes(Arc<[Change]>),
-    /// Collapsed history: any read of these tables may have missed a change.
-    Tables(BTreeSet<String>),
 }
 
 pub(crate) struct Job {
@@ -313,10 +306,7 @@ impl Watches {
         let first = self.recent[0].0;
         let mut tables = BTreeSet::new();
         for (_, commit) in self.recent.drain(..) {
-            match commit {
-                Commit::Changes(changes) => tables.extend(changes.iter().map(|change| change.key.table.clone())),
-                Commit::Tables(names) => tables.extend(names),
-            }
+            tables.extend(commit.tables());
         }
         self.recent_bytes = tables.iter().map(|table| table.len() + ENTRY_BYTES).sum();
         self.recent.push((first, Commit::Tables(tables)));
@@ -424,17 +414,8 @@ impl Watches {
     }
 
     fn store(&mut self, id: QueryId, evaluated: Revision, result: Result<Bytes>, reads: Dependencies) {
-        let missed = self
-            .recent
-            .iter()
-            .find(|(_, commit)| {
-                reads.time
-                    || match commit {
-                        Commit::Changes(changes) => reads.affected(changes),
-                        Commit::Tables(tables) => reads.touches(tables),
-                    }
-            })
-            .map(|(revision, _)| *revision);
+        let missed =
+            self.recent.iter().find(|(_, commit)| reads.time || commit.affects(&reads)).map(|(revision, _)| *revision);
         let version = self.id();
         let query = self.queries.get_mut(&id).expect("stored query");
         query.scheduled = false;

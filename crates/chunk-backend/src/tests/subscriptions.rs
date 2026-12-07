@@ -53,7 +53,7 @@ async fn results(group: &mut GroupSubscription) -> Vec<Value> {
 async fn identical_subscriptions_share_one_evaluation_until_they_read_the_caller() {
     let directory = tempfile::tempdir().unwrap();
     // One read engine, so the evaluation counter covers every query.
-    let backend = Backend::with_readers("local".into(), Box::new(open(&directory)), 1).unwrap();
+    let backend = Backend::with_workers("local".into(), Box::new(open(&directory)), 1, 1).unwrap();
     console_logs();
     let deployment = DeploymentId::new(SHARED).unwrap();
     backend.register(deployment, crate::tests::module(SOURCE), Limits::default()).await.unwrap();

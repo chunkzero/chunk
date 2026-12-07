@@ -249,7 +249,7 @@ async fn withheld_results_publish_once_their_revision_is_durable() {
 
 #[test]
 fn subscription_reruns_get_a_turn_under_continuous_foreground_queries() {
-    use super::super::{Actor, readers::Ticket};
+    use super::super::{Actor, workers::Ticket};
     use crate::service::{Command, Event};
 
     fn request<T>() -> (Request<T>, oneshot::Receiver<crate::Result<T>>) {
@@ -269,7 +269,7 @@ fn subscription_reruns_get_a_turn_under_continuous_foreground_queries() {
         events,
         crate::ActionEffects::new("test".into()).unwrap(),
         crate::limits::ACTION_BYTES,
-        1,
+        (1, 1),
         Arc::default(),
         Arc::new(Semaphore::new(crate::limits::REQUEST_BYTES)),
     )
@@ -307,6 +307,8 @@ fn subscription_reruns_get_a_turn_under_continuous_foreground_queries() {
     };
     actor.outstanding -= 1;
     actor.prepared(&operation, result);
+    actor.dispatch_mutations();
+    actor.evaluated(evaluated(&mut incoming));
     let Event::Committed { operation, result } = incoming.blocking_recv().unwrap() else {
         panic!("expected commit");
     };
@@ -316,9 +318,9 @@ fn subscription_reruns_get_a_turn_under_continuous_foreground_queries() {
     for _ in 0..32 {
         actor.dispatch();
         let result = evaluated(&mut incoming);
-        let rerun = matches!(result.read.ticket, Ticket::Watch(_));
+        let rerun = matches!(result.task.ticket, Ticket::Watch(_));
         if rerun {
-            assert_eq!(result.result.as_deref().unwrap(), "1");
+            assert_eq!(result.result.as_ref().unwrap().value, "1");
         }
         actor.evaluated(result);
         if rerun {

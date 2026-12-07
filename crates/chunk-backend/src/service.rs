@@ -24,11 +24,11 @@ use crate::{
 
 /// Admission is bounded by `limits::REQUEST_BYTES`; this only bounds the channel's own memory.
 const EVENTS: usize = 65_536;
-/// Query engines beyond this rarely pay for their memory: one engine per core, up to four.
-const MAX_READERS: usize = 4;
+/// Engines beyond this, for queries and for mutations each, rarely pay for their memory: one per core, up to four.
+const MAX_WORKERS: usize = 4;
 
-fn default_readers() -> usize {
-    std::thread::available_parallelism().map_or(1, std::num::NonZero::get).min(MAX_READERS)
+fn default_workers() -> usize {
+    std::thread::available_parallelism().map_or(1, std::num::NonZero::get).min(MAX_WORKERS)
 }
 
 #[derive(Clone)]
@@ -218,6 +218,10 @@ pub(crate) enum Command {
     Deployments {
         reply: Request<Vec<DeploymentId>>,
     },
+    #[cfg(test)]
+    Staged {
+        reply: Request<usize>,
+    },
     Query {
         call: Call,
         reply: Request<Update>,
@@ -257,6 +261,8 @@ impl Command {
             Self::Register { reply, .. } => reply.finish(Err(error)),
             Self::Release { reply, .. } => reply.finish(Err(error)),
             Self::Deployments { reply } => reply.finish(Err(error)),
+            #[cfg(test)]
+            Self::Staged { reply } => reply.finish(Err(error)),
             Self::Query { reply, .. } | Self::Mutate { reply, .. } => reply.finish(Err(error)),
             Self::Subscribe { reply, .. } => reply.finish(Err(error)),
         }
@@ -428,14 +434,19 @@ impl Backend {
     /// # Errors
     /// Reports invalid scope, thread, snapshot or JS initialization failures.
     pub fn with_action_effects(environment: String, store: Box<dyn Storage>, effects: ActionEffects) -> Result<Self> {
-        Self::start(environment, store, effects, default_readers(), action_bytes())
+        Self::start(environment, store, effects, (default_workers(), default_workers()), action_bytes())
     }
 
-    /// Starts with exactly `readers` query engines.
+    /// Starts with exactly `readers` query engines and `writers` mutation engines.
     #[cfg(test)]
-    pub(crate) fn with_readers(environment: String, store: Box<dyn Storage>, readers: usize) -> Result<Self> {
+    pub(crate) fn with_workers(
+        environment: String,
+        store: Box<dyn Storage>,
+        readers: usize,
+        writers: usize,
+    ) -> Result<Self> {
         let effects = ActionEffects::new(environment.clone())?;
-        Self::start(environment, store, effects, readers, crate::limits::ACTION_BYTES)
+        Self::start(environment, store, effects, (readers, writers), crate::limits::ACTION_BYTES)
     }
 
     /// Starts with a live-action budget of exactly `action_bytes`, rather than one sized from the machine's memory.
@@ -447,7 +458,7 @@ impl Backend {
         effects: ActionEffects,
         action_bytes: usize,
     ) -> Result<Self> {
-        Self::start(environment, store, effects, default_readers(), action_bytes)
+        Self::start(environment, store, effects, (default_workers(), default_workers()), action_bytes)
     }
 
     /// The request memory budget admission charges.
@@ -460,7 +471,7 @@ impl Backend {
         environment: String,
         store: Box<dyn Storage>,
         effects: ActionEffects,
-        readers: usize,
+        workers: (usize, usize),
         action_bytes: usize,
     ) -> Result<Self> {
         effects.validate_environment(&environment)?;
@@ -479,7 +490,7 @@ impl Backend {
         let outgoing = events.clone();
         let (ready, initialized) = mpsc::sync_channel(1);
         let thread = std::thread::Builder::new().name("chunk-environment".into()).spawn(move || {
-            match Actor::new(store, outgoing, effects, action_bytes, readers, dequeued, retained) {
+            match Actor::new(store, outgoing, effects, action_bytes, workers, dequeued, retained) {
                 Ok(actor) => {
                     if ready.send(Ok((actor.lane(), actor.activity(), actor.retiring()))).is_ok() {
                         actor.run(incoming, &stop);
@@ -731,6 +742,14 @@ impl Backend {
     /// Reports an unavailable service.
     pub async fn deployments(&self) -> Result<Vec<DeploymentId>> {
         self.submit(|reply| Command::Deployments { reply }).await
+    }
+
+    /// Waits until at least `count` mutations are staged and not yet durable.
+    #[cfg(test)]
+    pub(crate) async fn staged(&self, count: usize) {
+        while self.submit(|reply| Command::Staged { reply }).await.unwrap() < count {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
     }
 
     /// Checks that the exact deployment is resident and accepting calls.

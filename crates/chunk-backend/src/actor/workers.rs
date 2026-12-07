@@ -4,7 +4,7 @@ use std::{
     thread::JoinHandle,
 };
 
-use crate::engine::{Cancellation, DeploymentId, Limits, Mode};
+use crate::engine::{Cancellation, DeploymentId, Execution, Limits, Mode};
 use chunk_contract::{Deployment, Function};
 
 use super::watches::Job;
@@ -17,7 +17,7 @@ use crate::{
     timing::{Phase, Timer},
 };
 
-/// Code that read engines load on first use.
+/// Code that workers load on first use.
 pub(crate) struct Source {
     pub code: Code,
     pub limits: Limits,
@@ -35,10 +35,19 @@ pub(crate) enum Ticket {
         overlay: Vec<Arc<[Change]>>,
     },
     Watch(Job),
+    /// One execution of a mutation, against the view after `snapshot` staged app commits.
+    Mutation {
+        operation: String,
+        execution: u64,
+        snapshot: u64,
+        timestamp: i64,
+        seed: u64,
+    },
 }
 
-/// One query evaluation handed to a read engine and back.
-pub(crate) struct Read {
+/// One call handed to a worker and back. It carries everything the execution needs and shares nothing mutable with
+/// the engine thread.
+pub(crate) struct Task {
     pub ticket: Ticket,
     pub call: Call,
     pub function: Option<Function>,
@@ -50,12 +59,12 @@ pub(crate) struct Read {
 
 pub(crate) struct Evaluated {
     pub worker: usize,
-    pub read: Read,
-    pub result: Result<String>,
+    pub task: Task,
+    pub result: Result<Execution>,
     pub reads: Dependencies,
 }
 
-/// A backfill batch for a read engine to transform with `to` in the bundle of a resident deployment.
+/// A backfill batch for a worker to transform with `to` in the bundle of a resident deployment.
 pub(crate) struct Compute {
     pub id: u64,
     pub batch: chunk_store::Backfill,
@@ -70,7 +79,7 @@ pub(crate) struct Computed {
 }
 
 enum Work {
-    Read(Box<Read>),
+    Task(Box<Task>),
     Compute(Box<Compute>, Cancellation),
     Release(DeploymentId),
 }
@@ -78,25 +87,25 @@ enum Work {
 struct Worker {
     jobs: Option<mpsc::Sender<Work>>,
     thread: Option<JoinHandle<()>>,
-    /// Deployment of the read in progress.
+    /// Deployment of the task in progress.
     busy: Option<DeploymentId>,
 }
 
-/// Engines for queries and subscription reevaluations. Each worker runs one read
-/// at a time; the engine thread queues the rest and keeps mutations to itself.
-pub(super) struct Readers {
+/// A pool of engines, each running one task at a time; the engine thread queues the rest.
+pub(super) struct Workers {
     workers: Vec<Worker>,
     stop: Cancellation,
 }
 
-impl Readers {
-    pub fn new(count: usize, events: &tokio::sync::mpsc::Sender<Event>) -> Result<Self> {
+impl Workers {
+    /// Starts `count` workers whose threads are named `<name>-<index>`.
+    pub fn new(name: &str, count: usize, events: &tokio::sync::mpsc::Sender<Event>) -> Result<Self> {
         let workers = (0..count)
             .map(|index| {
                 let (jobs, incoming) = mpsc::channel();
                 let events = events.clone();
                 let thread = std::thread::Builder::new()
-                    .name(format!("chunk-read-{index}"))
+                    .name(format!("{name}-{index}"))
                     .spawn(move || work(index, &incoming, &events))?;
                 Ok(Worker { jobs: Some(jobs), thread: Some(thread), busy: None })
             })
@@ -104,7 +113,11 @@ impl Readers {
         Ok(Self { workers, stop: Cancellation::default() })
     }
 
-    /// Cancels subscription reevaluations when the backend stops.
+    pub fn count(&self) -> usize {
+        self.workers.len()
+    }
+
+    /// Cancels the pool's running tasks when the backend stops.
     pub fn stopping(&self) -> Cancellation {
         self.stop.clone()
     }
@@ -121,42 +134,39 @@ impl Readers {
         self.workers.iter().any(|worker| worker.busy.as_ref() == Some(deployment))
     }
 
-    /// Hands the read to an idle worker, or returns it if none can take it.
-    pub fn send(&mut self, read: Read) -> std::result::Result<(), Box<Read>> {
-        let Some(worker) = self.workers.iter_mut().find(|worker| worker.busy.is_none() && worker.jobs.is_some()) else {
-            return Err(Box::new(read));
-        };
-        let deployment = read.call.deployment.clone();
-        let jobs = worker.jobs.as_ref().expect("live worker");
-        match jobs.send(Work::Read(Box::new(read))) {
-            Ok(()) => {
-                worker.busy = Some(deployment);
-                Ok(())
-            }
-            Err(mpsc::SendError(work)) => {
-                worker.jobs = None;
-                let Work::Read(read) = work else { unreachable!("sent a read") };
-                Err(read)
-            }
+    /// Hands the task to an idle worker, or returns it if none can take it.
+    pub fn send(&mut self, task: Task) -> std::result::Result<(), Box<Task>> {
+        let deployment = task.call.deployment.clone();
+        match self.hand(deployment, Work::Task(Box::new(task))) {
+            Ok(()) => Ok(()),
+            Err(Work::Task(task)) => Err(task),
+            Err(_) => unreachable!("sent a task"),
         }
     }
 
     /// Hands the batch to an idle worker, or returns it if none can take it.
     pub fn send_compute(&mut self, compute: Compute) -> std::result::Result<(), Box<Compute>> {
-        let Some(worker) = self.workers.iter_mut().find(|worker| worker.busy.is_none() && worker.jobs.is_some()) else {
-            return Err(Box::new(compute));
-        };
         let deployment = compute.deployment.clone();
+        match self.hand(deployment, Work::Compute(Box::new(compute), self.stop.clone())) {
+            Ok(()) => Ok(()),
+            Err(Work::Compute(compute, _)) => Err(compute),
+            Err(_) => unreachable!("sent a batch"),
+        }
+    }
+
+    fn hand(&mut self, deployment: DeploymentId, work: Work) -> std::result::Result<(), Work> {
+        let Some(worker) = self.workers.iter_mut().find(|worker| worker.busy.is_none() && worker.jobs.is_some()) else {
+            return Err(work);
+        };
         let jobs = worker.jobs.as_ref().expect("live worker");
-        match jobs.send(Work::Compute(Box::new(compute), self.stop.clone())) {
+        match jobs.send(work) {
             Ok(()) => {
                 worker.busy = Some(deployment);
                 Ok(())
             }
             Err(mpsc::SendError(work)) => {
                 worker.jobs = None;
-                let Work::Compute(compute, _) = work else { unreachable!("sent a batch") };
-                Err(compute)
+                Err(work)
             }
         }
     }
@@ -174,7 +184,7 @@ impl Readers {
     }
 }
 
-impl Drop for Readers {
+impl Drop for Workers {
     fn drop(&mut self) {
         self.stop.cancel();
         for worker in &mut self.workers {
@@ -192,7 +202,7 @@ fn work(index: usize, incoming: &mpsc::Receiver<Work>, events: &tokio::sync::mps
     let mut engine = Engine::new();
     let mut loaded = BTreeSet::new();
     while let Ok(work) = incoming.recv() {
-        let read = match work {
+        let task = match work {
             Work::Release(deployment) => {
                 if loaded.remove(&deployment)
                     && let Ok(engine) = &mut engine
@@ -214,36 +224,40 @@ fn work(index: usize, incoming: &mpsc::Receiver<Work>, events: &tokio::sync::mps
                 }
                 continue;
             }
-            Work::Read(read) => *read,
+            Work::Task(task) => *task,
         };
         let (result, reads) = match &mut engine {
-            Ok(engine) => run(engine, &mut loaded, &read),
+            Ok(engine) => run(engine, &mut loaded, &task),
             Err(error) => (Err(error.clone()), Dependencies::default()),
         };
-        let evaluated = Evaluated { worker: index, read, result, reads };
+        let evaluated = Evaluated { worker: index, task, result, reads };
         if events.blocking_send(Event::Evaluated(Box::new(evaluated))).is_err() {
             break;
         }
     }
 }
 
-fn run(engine: &mut Engine, loaded: &mut BTreeSet<DeploymentId>, read: &Read) -> (Result<String>, Dependencies) {
-    if let Err(error) = load(engine, loaded, &read.call.deployment, &read.source) {
+fn run(engine: &mut Engine, loaded: &mut BTreeSet<DeploymentId>, task: &Task) -> (Result<Execution>, Dependencies) {
+    if let Err(error) = load(engine, loaded, &task.call.deployment, &task.source) {
         return (Err(error), Dependencies::default());
     }
     let timer = Timer::start();
     let target = Target {
-        call: &read.call,
-        function: read.function.as_ref(),
-        contract: read.contract.clone(),
-        secrets: &read.source.secrets,
+        call: &task.call,
+        function: task.function.as_ref(),
+        contract: task.contract.clone(),
+        secrets: &task.source.secrets,
     };
-    let (result, reads) = evaluate(engine, target, Mode::Query, read.view.clone(), &read.cancellation, None);
-    timer.stop(match read.ticket {
-        Ticket::Query { .. } => Phase::Query,
-        Ticket::Watch(_) => Phase::Reevaluate,
-    });
-    (result.map(|execution| execution.value), reads)
+    let (mode, context, phase) = match &task.ticket {
+        Ticket::Query { .. } => (Mode::Query, None, Phase::Query),
+        Ticket::Watch(_) => (Mode::Query, None, Phase::Reevaluate),
+        Ticket::Mutation { operation, timestamp, seed, .. } => {
+            (Mode::Mutation, Some((*timestamp, *seed, operation.clone())), Phase::Mutation)
+        }
+    };
+    let evaluated = evaluate(engine, target, mode, task.view.clone(), &task.cancellation, context);
+    timer.stop(phase);
+    evaluated
 }
 
 fn load(

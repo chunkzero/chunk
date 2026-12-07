@@ -1,12 +1,12 @@
-use crate::engine::{Cancellation, Mode};
+use crate::engine::{Execution, Mode};
 use chunk_store::{DocumentKey, Operation, Revision, Snapshot, Write};
 use sha2::{Digest, Sha256};
 
-use super::{Actor, Mutation, Pending};
+use super::{Actor, Mutation, Pending, State};
 use crate::{
     Error, Result,
     commit::Job,
-    limits::{Limit, MUTATION_BYTES, QUEUE_WAIT},
+    limits::{Limit, MUTATION_BYTES},
     reads::View,
     service::{Call, Request, Update},
     timing::{Phase, Timer},
@@ -53,8 +53,7 @@ impl Actor {
                     reply.finish(Err(Error::Busy));
                     return;
                 }
-                let admitted = std::time::Instant::now();
-                let mutation = Mutation { operation, context: None, call, waiters: vec![reply], admitted };
+                let mutation = Mutation::new(operation, call, reply);
                 let context = chunk_store::RetryContext {
                     deployment: mutation.call.deployment.as_str().into(),
                     timestamp: self.view.base.timestamp,
@@ -66,18 +65,16 @@ impl Actor {
                     Ok(()) => {
                         self.mutations.insert(mutation.operation.id.clone(), mutation);
                     }
-                    Err(error) => {
-                        for reply in mutation.waiters {
-                            reply.finish(Err(error.clone()));
-                        }
-                    }
+                    Err(error) => mutation.fail(&error),
                 }
             }
         }
     }
 
+    /// Refuses a mutation while one has waited too long to prepare, execute or become durable, or while admitted calls
+    /// and staged writes would exceed the mutation budget.
     fn admit_mutation(&self, call: &Call) -> Result<()> {
-        if self.mutations.values().any(|mutation| mutation.admitted.elapsed() > QUEUE_WAIT) {
+        if self.mutations.values().any(Mutation::overdue) {
             return Err(Limit::CommitQueue.exceeded());
         }
         let admitted: usize = self.mutations.values().map(|mutation| mutation.call.bytes()).sum();
@@ -109,27 +106,18 @@ impl Actor {
         let Some(mut mutation) = self.mutations.remove(id) else {
             return;
         };
-        let context = match result {
-            Ok(context) => context,
+        match result {
+            Ok(context) => {
+                mutation.context = Some(context);
+                mutation.wait(State::Ready);
+                self.mutations.insert(id.into(), mutation);
+                self.occ.ready(id.into());
+            }
             Err(error) => {
                 if !error.is_rejected_commit() {
                     self.fail(&Error::CommitFailed);
                 }
-                for reply in mutation.waiters {
-                    reply.finish(Err(error.clone()));
-                }
-                return;
-            }
-        };
-        mutation.context = Some(context);
-        match self.stage(&mutation) {
-            Ok(()) => {
-                self.mutations.insert(id.into(), mutation);
-            }
-            Err(error) => {
-                for reply in mutation.waiters {
-                    reply.finish(Err(error.clone()));
-                }
+                mutation.fail(&error);
             }
         }
     }
@@ -143,22 +131,15 @@ impl Actor {
         Ok(Operation { id, fingerprint: Sha256::digest(request).into() })
     }
 
-    fn stage(&mut self, mutation: &Mutation) -> Result<()> {
+    /// Stages a validated execution's writes at the head of the view and sends them to the commit thread. Writes merge
+    /// the stored fields their deployment doesn't declare, and active migrations' transforms, from the latest view,
+    /// which no execution reads.
+    pub(super) fn stage(&mut self, mutation: &Mutation, execution: Execution) -> Result<()> {
         if self.deploying.is_some() || self.releasing.is_some() {
             return Err(Error::Busy);
         }
-        let timer = Timer::start();
-        let cancellation = &Cancellation::default();
-        let snapshot = self.view.clone();
+        let view = self.view.clone();
         let context = mutation.context.as_ref().ok_or(Error::Invalid("operation not prepared"))?;
-        let (execution, _) = self.evaluate_traced(
-            &mutation.call,
-            Mode::Mutation,
-            snapshot.clone(),
-            cancellation,
-            Some((context.timestamp, context.seed, mutation.operation.id.clone())),
-        );
-        let execution = execution?;
         let intents = self.scheduled_intents(&mutation.call, execution.jobs, context.timestamp)?;
         let mut writes = execution
             .writes
@@ -180,7 +161,7 @@ impl Actor {
                         return Err(Error::Contract);
                     }
                     // Writes replace this deployment's fields, preserving fields owned by newer declarations.
-                    if let Some(previous) = snapshot.get(&write.key, &mut budget)? {
+                    if let Some(previous) = view.get(&write.key, &mut budget)? {
                         let object = value.as_object_mut().ok_or(Error::Contract)?;
                         for (name, value) in previous.value.as_object().ok_or(Error::Contract)? {
                             if !table.fields.contains_key(name) {
@@ -199,8 +180,8 @@ impl Actor {
                 }
             }
         }
-        let written = snapshot.validate(&writes)?;
-        let changes = snapshot.changes(&writes)?;
+        let written = view.validate(&writes)?;
+        let changes = view.changes(&writes)?;
         let old_bytes = changes
             .iter()
             .filter_map(|c| c.before.as_ref())
@@ -213,25 +194,25 @@ impl Actor {
         if mutation.waiters.iter().all(|reply| reply.cancellation.is_cancelled()) {
             return Err(Error::Cancelled);
         }
-        // Execution and validation are serialized on this thread, so no mutation
-        // can change the read revision before this batch is applied.
-        let revision = Revision(snapshot.revision.0.checked_add(1).ok_or(Error::Invalid("revision exhausted"))?);
-        timer.stop(Phase::Mutation);
+        // Staging is serialized on this thread, so no commit can move the view before this one is applied.
+        let revision = Revision(view.revision.0.checked_add(1).ok_or(Error::Invalid("revision exhausted"))?);
         self.send_commit(Job::Commit {
-            expected: snapshot.revision,
+            expected: view.revision,
             system: self.system,
             operation: mutation.operation.clone(),
             writes: writes.clone(),
             result: execution.value.into(),
             intents,
         })?;
-        drop(snapshot);
+        drop(view);
         std::sync::Arc::make_mut(&mut self.view).apply(revision, &writes);
+        let changes: std::sync::Arc<[_]> = changes.into();
+        self.occ.staged(changes.clone(), written + old_bytes);
         self.pending.push_back(Pending {
             operation: mutation.operation.id.clone(),
             revision,
             writes,
-            changes: changes.into(),
+            changes,
             bytes,
             staged: Timer::start(),
         });
@@ -294,9 +275,7 @@ impl Actor {
                 if let Error::Overloaded(Limit::Jobs) = error
                     && let Some(mutation) = self.mutations.remove(id)
                 {
-                    for reply in mutation.waiters {
-                        reply.finish(Err(error.clone()));
-                    }
+                    mutation.fail(&error);
                 }
                 self.reset_pending(&Error::Retry);
                 self.recovering = self.outstanding != 0;

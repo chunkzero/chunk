@@ -14,7 +14,7 @@ export function fast() { return 1; }
 #[tokio::test]
 async fn queries_are_refused_once_queued_ones_wait_too_long_for_a_read_engine() {
     let directory = tempfile::tempdir().unwrap();
-    let backend = Backend::with_readers("local".into(), Box::new(open(&directory)), 1).unwrap();
+    let backend = Backend::with_workers("local".into(), Box::new(open(&directory)), 1, 1).unwrap();
     backend.register(id(), crate::tests::module(SOURCE), Limits::default()).await.unwrap();
     let slow: Vec<_> = (0..40)
         .map(|_| {
