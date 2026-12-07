@@ -59,9 +59,7 @@ See `README.md` for how the pieces fit together.
   or smoke tests for every change.
 - Keep crate and module APIs narrow and intentional.
 - Ensure modularity of code. We don't want 1000+ line monoliths.
-- Rust: `unsafe` is forbidden workspace-wide, except in `chunk-js`, which
-  denies it and allows it only in `src/allocator.rs` and `src/isolate.rs`.
-  Clippy `pedantic` is on.
+- Rust: `unsafe` is forbidden workspace-wide. Clippy `pedantic` is on.
 - Java: `google-java-format` AOSP style; compiler warnings are errors.
 - Kotlin: follow the `ktlint_official` style; warnings are errors.
 
@@ -99,8 +97,8 @@ See `README.md` for how the pieces fit together.
   process. Gateways, JVMs and the CLI reach it over the `chunk.sync.v1` `Core`
   service.
 - **Backend**: the sync engine (`chunk-backend`). It runs the project's
-  queries, mutations and actions on embedded V8 over SQLite, with reactive
-  subscriptions.
+  queries, mutations and actions over SQLite, with reactive subscriptions,
+  as WebAssembly that scriptc compiles from TypeScript, on Wasmtime.
 - **Control**: core's placement side (`chunk-control`). It reserves capacity,
   places sessions on hosts and supervises their JVMs.
 - **Claim**: a player's reservation of a place in a session, and then their
