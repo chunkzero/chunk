@@ -214,19 +214,23 @@ minute, and a query or mutation doesn't count it toward its deadline, as an in-p
 action or hook keeps its original deadline, uploads included. The backend enforces each deadline itself and cancels the
 runner's instance when a call is dropped. If the stream breaks, the backend reconnects and invokes again with the same
 inputs. Calls are deterministic in their inputs and replies, so it answers the ops it already served with the replies it
-gave, after checking each op and request match, and serves only new ones: nothing is read, written, logged or performed
-twice. It accepts an outcome only after serving every event the invocation sent, in order and on that stream; anything
-else fails the call.
+gave, after checking each op and request match their SHA-256, and serves only new ones: nothing is read, written, logged
+or performed twice. It accepts an outcome only after serving every event the invocation sent, in order and on that
+stream; anything else fails the call.
+
+Attempts to open a stream share one backoff per runner, starting at 10 ms and doubling to 1 s, whether the attempt
+failed or its stream closed again; concurrent calls wait on it together, within their deadlines. A stream that completed
+an invocation or stayed open for 5 s resets it once it closes.
 
 Neither side lets the other grow its memory. The backend keeps each call's replies for that replay, within the
-function's 32 MiB heap limit: every record counts its own size, room for the largest reply is reserved before an op is
-served, so an effect never runs unless it can be replayed, and a call past the limit fails as out of memory. A runner
-may have one `Call` outstanding per invocation, and a few notices (start, clock read, output) before it, each within the
-message limit; more, or a second `Call` before the reply, breaks the protocol and closes the stream, so the backend
-reconnects and invokes again. The same goes for a runner that stops reading: the backend queues at most 16,384 requests
-or 64 MiB for it, then closes the stream and drops the queue. Opening a stream, from connecting to the runner's response
-headers, takes at most 10 s and stops when its caller gives up. A caller that stops waiting for a module's load leaves
-the waiters, and the next one sends the load again.
+function's 32 MiB heap limit: every record counts its own size, its digest included, room for the largest reply is
+reserved before an op is served, so an effect never runs unless it can be replayed, and a call past the limit fails as
+out of memory. A runner may have one `Call` outstanding per invocation, and a few notices (start, clock read, output)
+before it, each within the message limit; more, or a second `Call` before the reply, breaks the protocol and closes the
+stream, so the backend reconnects and invokes again. The same goes for a runner that stops reading: the backend queues
+at most 16,384 requests or 64 MiB for it, then closes the stream and drops the queue. Opening a stream, from connecting
+to the runner's response headers, takes at most 10 s and stops when its caller gives up, closing whatever it opened. A
+caller that stops waiting for a module's load leaves the waiters, and the next one sends the load again.
 
 ## System tables
 
