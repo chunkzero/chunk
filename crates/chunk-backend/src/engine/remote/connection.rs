@@ -4,7 +4,7 @@ use std::{
     collections::HashMap,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -14,6 +14,7 @@ use chunk_proto::runner::v1::{
     AttachRequest, AttachResponse, Cancel, Event, Load, Outcome, attach_request, attach_response, event::Kind,
     runner_client::RunnerClient,
 };
+use prost::Message;
 use tokio::sync::{mpsc, oneshot};
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tonic::{
@@ -25,6 +26,10 @@ use tonic::{
 /// The most events other than calls one invocation sends: its start, its first clock read and the outputs its log
 /// budget keeps, with room to spare.
 const NOTICES: u32 = 64;
+/// The most bytes of one invocation's messages that may wait unread: a call or an outcome of the largest size a runner
+/// sends, and the notices before it. The guest waits for each call's reply, so a runner has at most one call, then its
+/// outcome, queued beyond the notices, and the messages queued are bounded with it.
+const ROUTE_BYTES: usize = 2 * RESPONSE_BYTES;
 /// The largest message a core sends: a module and its envelope.
 const REQUEST_BYTES: usize = chunk_contract::MODULE_BYTES + (64 << 10);
 /// The largest message a runner sends: a host request or an output, and its envelope.
@@ -116,12 +121,9 @@ async fn attach(endpoint: Endpoint, credential: MetadataValue<Ascii>) -> Result<
 async fn read(connection: Arc<Connection>, mut responses: Streaming<AttachResponse>) {
     while let Ok(Some(AttachResponse { message: Some(message) })) = responses.message().await {
         let delivered = match message {
-            attach_response::Message::Event(event) => connection.route(event.invocation, |route| {
-                if !matches!(event.kind, Some(Kind::Call(_))) {
-                    route.notices += 1;
-                }
-                (route.notices <= NOTICES).then_some(Incoming::Event(event))
-            }),
+            attach_response::Message::Event(event) => {
+                connection.route(event.invocation, |route| route.admit_event(event))
+            }
             attach_response::Message::Outcome(outcome) => connection.finish(outcome),
             attach_response::Message::Loaded(loaded) => {
                 let result = if loaded.error.is_empty() { Ok(()) } else { Err(loaded.error) };
@@ -139,9 +141,54 @@ async fn read(connection: Arc<Connection>, mut responses: Streaming<AttachRespon
     connection.close();
 }
 
+/// What the runner may still send an invocation, and what it has sent that the invocation hasn't read.
 struct Route {
-    incoming: mpsc::UnboundedSender<Incoming>,
+    incoming: mpsc::UnboundedSender<(Incoming, usize)>,
+    queued: Arc<AtomicUsize>,
     notices: u32,
+    /// A call is waiting for its reply, so the guest can do nothing until it gets one.
+    waiting: bool,
+}
+
+impl Route {
+    /// Queues `event`, unless the runner broke the protocol sending it.
+    fn admit_event(&mut self, event: Event) -> Option<()> {
+        if self.waiting {
+            return None;
+        }
+        if matches!(event.kind, Some(Kind::Call(_))) {
+            self.waiting = true;
+        } else {
+            self.notices += 1;
+            if self.notices > NOTICES {
+                return None;
+            }
+        }
+        let size = event.encoded_len();
+        self.queue(Incoming::Event(event), size)
+    }
+
+    fn queue(&self, message: Incoming, size: usize) -> Option<()> {
+        if self.queued.fetch_add(size, Ordering::AcqRel) + size > ROUTE_BYTES {
+            return None;
+        }
+        let _ = self.incoming.send((message, size));
+        Some(())
+    }
+}
+
+/// An invocation's messages from the runner.
+pub(crate) struct Routed {
+    incoming: mpsc::UnboundedReceiver<(Incoming, usize)>,
+    queued: Arc<AtomicUsize>,
+}
+
+impl Routed {
+    pub async fn recv(&mut self) -> Option<Incoming> {
+        let (message, size) = self.incoming.recv().await?;
+        self.queued.fetch_sub(size, Ordering::AcqRel);
+        Some(message)
+    }
 }
 
 #[derive(Default)]
@@ -177,38 +224,41 @@ impl Connection {
 
     /// Hands invocation `id` what `message` makes of its route, returning false if it makes nothing. A message for
     /// an invocation that ended or was cancelled is dropped.
-    fn route(&self, id: u64, message: impl FnOnce(&mut Route) -> Option<Incoming>) -> bool {
+    fn route(&self, id: u64, message: impl FnOnce(&mut Route) -> Option<()>) -> bool {
         let mut state = self.state();
         let Some(route) = state.routes.get_mut(&id) else { return true };
-        let Some(message) = message(route) else { return false };
-        let _ = route.incoming.send(message);
-        true
+        message(route).is_some()
     }
 
     fn finish(&self, outcome: Outcome) -> bool {
         let route = self.state().routes.remove(&outcome.invocation);
-        if let Some(route) = route {
-            let _ = route.incoming.send(Incoming::Outcome(outcome));
-        }
-        true
+        let Some(route) = route else { return true };
+        let size = outcome.encoded_len();
+        route.queue(Incoming::Outcome(outcome), size).is_some()
     }
 
     pub fn send(&self, message: attach_request::Message) -> Result<(), Lost> {
+        if let attach_request::Message::Reply(reply) = &message
+            && let Some(route) = self.state().routes.get_mut(&reply.invocation)
+        {
+            route.waiting = false;
+        }
         let outgoing = self.outgoing.lock().unwrap_or_else(PoisonError::into_inner);
         let outgoing = outgoing.as_ref().ok_or(Lost)?;
         outgoing.send(AttachRequest { message: Some(message) }).map_err(|_| Lost)
     }
 
     /// Starts routing a new invocation's messages, returning its ID.
-    pub fn open(&self) -> Result<(u64, mpsc::UnboundedReceiver<Incoming>), Lost> {
+    pub fn open(&self) -> Result<(u64, Routed), Lost> {
         let (incoming, receiver) = mpsc::unbounded_channel();
+        let queued = Arc::new(AtomicUsize::new(0));
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let mut state = self.state();
         if state.closed {
             return Err(Lost);
         }
-        state.routes.insert(id, Route { incoming, notices: 0 });
-        Ok((id, receiver))
+        state.routes.insert(id, Route { incoming, queued: queued.clone(), notices: 0, waiting: false });
+        Ok((id, Routed { incoming: receiver, queued }))
     }
 
     /// Stops routing invocation `id`, cancelling it on the runner unless it ended.
@@ -234,5 +284,68 @@ impl Connection {
             self.send(attach_request::Message::Load(Load { module: hash.to_vec(), wasm }))?;
         }
         receiver.await.map_err(|_| Lost)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::pin::Pin;
+
+    use chunk_proto::runner::v1::{
+        AttachRequest, AttachResponse, Call, Event, Invoke,
+        runner_server::{Runner, RunnerServer},
+    };
+    use tokio::net::TcpListener;
+    use tokio_stream::wrappers::TcpListenerStream;
+    use tonic::{Request, Response, Status, Streaming};
+
+    use super::*;
+
+    /// A runner that answers every invocation with two calls at once.
+    struct Eager;
+
+    #[tonic::async_trait]
+    impl Runner for Eager {
+        type AttachStream = Pin<Box<dyn tokio_stream::Stream<Item = Result<AttachResponse, Status>> + Send>>;
+
+        async fn attach(
+            &self,
+            request: Request<Streaming<AttachRequest>>,
+        ) -> Result<Response<Self::AttachStream>, Status> {
+            let mut requests = request.into_inner();
+            let (responses, receiver) = mpsc::unbounded_channel();
+            tokio::spawn(async move {
+                while let Ok(Some(AttachRequest { message: Some(attach_request::Message::Invoke(invoke)) })) =
+                    requests.message().await
+                {
+                    for sequence in 1..=2 {
+                        let call = Call { op: "read".into(), request: Vec::new() };
+                        let event = Event { invocation: invoke.invocation, sequence, kind: Some(Kind::Call(call)) };
+                        let _ = responses
+                            .send(Ok(AttachResponse { message: Some(attach_response::Message::Event(event)) }));
+                    }
+                }
+            });
+            Ok(Response::new(Box::pin(UnboundedReceiverStream::new(receiver))))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_second_call_before_the_first_is_answered_closes_the_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(
+            tonic::transport::Server::builder()
+                .add_service(RunnerServer::new(Eager))
+                .serve_with_incoming(TcpListenerStream::new(listener)),
+        );
+        let client = Client::new(&format!("http://{address}"), "credential").unwrap();
+        let connection = client.connection().await.unwrap();
+        let (id, mut incoming) = connection.open().unwrap();
+        connection.send(attach_request::Message::Invoke(Invoke { invocation: id, ..Invoke::default() })).unwrap();
+
+        assert!(matches!(incoming.recv().await, Some(Incoming::Event(Event { sequence: 1, .. }))));
+        assert!(incoming.recv().await.is_none());
+        assert!(connection.closed());
     }
 }

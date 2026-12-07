@@ -23,6 +23,7 @@ chunk-store = { path = "../chunk-store" }
 chunk-wasm = { path = "../chunk-wasm" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+prost = "0.14.3"
 sha2 = "0.10"
 thiserror = "2"
 tracing = "0.1"

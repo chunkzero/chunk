@@ -451,6 +451,7 @@ dependencies = [
  "chunk-service",
  "chunk-store",
  "chunk-wasm",
+ "prost",
  "reqwest 0.12.28",
  "rusqlite",
  "serde",
