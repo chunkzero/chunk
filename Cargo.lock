@@ -478,6 +478,7 @@ dependencies = [
  "chunk-environment",
  "chunk-proto",
  "chunk-proxy",
+ "chunk-runner",
  "clap",
  "hdrhistogram",
  "prost",

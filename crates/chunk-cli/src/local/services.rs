@@ -138,6 +138,7 @@ pub(super) async fn start(settings: &Settings, staged: Staged, reporter: &Report
         defers_retirement: false,
         replication: None,
         fork: None,
+        executor: chunk_backend::Executor::InProcess,
     };
     let core = Core::start(config, || {
         reporter.done("Backend", "embedded");

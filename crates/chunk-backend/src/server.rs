@@ -29,6 +29,8 @@ pub struct Config {
     /// Where a fork's state comes from while neither the local database nor `replication` holds it yet. Needs
     /// `replication`.
     pub fork: Option<chunk_store::ForkSource>,
+    /// Where deployments' modules run.
+    pub executor: crate::Executor,
 }
 
 /// Starts the backend, publishes readiness, and runs until `stop` or until another store fences this one, then stops
@@ -59,7 +61,7 @@ pub async fn run(config: Config, ready: oneshot::Sender<Ready>, stop: Cancellati
             (None, None) => (chunk_store::SqliteStore::open(database, environment).map_err(io::Error::other)?, None),
         };
         let effects = crate::ActionEffects::new(config.environment.clone()).map_err(io::Error::other)?;
-        let effects = effects.with_vars(config.vars).with_secrets(config.secrets);
+        let effects = effects.with_vars(config.vars).with_secrets(config.secrets).with_executor(config.executor);
         let backend =
             Backend::with_action_effects(config.environment, Box::new(store), effects).map_err(io::Error::other)?;
         Ok((backend, bundle, replicator))

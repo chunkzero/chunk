@@ -67,6 +67,8 @@ pub struct CoreConfig {
     /// Where a fork's state comes from while neither the local database nor `replication` holds it yet. Needs
     /// `replication`.
     pub fork: Option<chunk_store::ForkSource>,
+    /// Where the backend runs deployments' modules.
+    pub executor: chunk_backend::Executor,
 }
 
 /// The environment's backend and the control that writes through its store.
@@ -160,6 +162,7 @@ impl Core {
             state: config.state.join("backend"),
             replication: config.replication.clone(),
             fork: config.fork.clone(),
+            executor: config.executor.clone(),
         };
         self.backend =
             Some(Running { task: tokio::spawn(chunk_backend::server::run(backend, ready, stop.clone())), stop });

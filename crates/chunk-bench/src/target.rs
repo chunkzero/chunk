@@ -173,6 +173,16 @@ pub fn connection(core: &chunk_environment::Core) -> Result<sync::Connection> {
     })
 }
 
+/// Starts a function runner on loopback that serves until the target exits, returning the executor that uses it.
+async fn function_runner() -> Result<chunk_backend::Executor> {
+    const KEY: &[u8] = b"bench";
+    let runner = chunk_runner::Runner::new(chunk_runner::Config::new(KEY.to_vec()))?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    tokio::spawn(async move { runner.serve(listener, CancellationToken::new()).await });
+    Ok(chunk_backend::Executor::Remote { endpoint, credential: chunk_runner::credential(KEY, backend::ENVIRONMENT) })
+}
+
 /// Starts core: on the compiled bundle for backend workloads, or on synthetic hosts serving the control fixture's
 /// release.
 pub async fn core(init: &Init) -> Result<chunk_environment::Core> {
@@ -194,6 +204,11 @@ pub async fn core(init: &Init) -> Result<chunk_environment::Core> {
         defers_retirement: false,
         replication: None,
         fork: None,
+        executor: if init.config.functions == crate::config::Functions::Runner {
+            function_runner().await?
+        } else {
+            chunk_backend::Executor::InProcess
+        },
     };
     if init.config.scenario.is_backend() {
         chunk_backend::observe(backend::observe);

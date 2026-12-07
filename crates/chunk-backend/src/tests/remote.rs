@@ -217,7 +217,7 @@ async fn a_mutation_cut_off_by_its_runner_commits_once_on_the_next() {
     let backend = served(&runner, &directory).await;
     let mutation = tokio::spawn({
         let backend = backend.clone();
-        async move { backend.mutate("spin".into(), call("spin", json!(2_000_000))).await }
+        async move { backend.mutate("spin".into(), call("spin", json!(500_000))).await }
     });
     eventually(|| runner.running() == 1).await;
     runner.restart();
