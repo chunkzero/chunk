@@ -78,7 +78,7 @@ impl Actor {
             return Err(Limit::CommitQueue.exceeded());
         }
         let admitted: usize = self.mutations.values().map(|mutation| mutation.call.bytes()).sum();
-        if self.pending_bytes + admitted + call.bytes() > MUTATION_BYTES {
+        if self.pending_memory() + admitted + call.bytes() > MUTATION_BYTES {
             return Err(Limit::MutationMemory.exceeded());
         }
         Ok(())
@@ -152,7 +152,7 @@ impl Actor {
             } else {
                 writes.iter().filter_map(|write| write.value.as_ref()).map(|value| value.to_string().len()).sum()
             };
-            let mut sync = super::migrations::Budget::new(self.pending_bytes + value_bytes + staged);
+            let mut sync = super::migrations::Budget::new(self.pending_memory() + value_bytes + staged);
             for write in &mut writes {
                 let table = contract.tables.get(&write.key.table).ok_or(Error::Contract)?;
                 if let Some(value) = &mut write.value {
@@ -200,7 +200,7 @@ impl Actor {
             .map(|before| serde_json::to_vec(before).map(|bytes| bytes.len()))
             .sum::<serde_json::Result<usize>>()?;
         let bytes = written + execution.value.len() + old_bytes;
-        if self.pending_bytes + bytes > MUTATION_BYTES {
+        if self.pending_memory() + bytes > MUTATION_BYTES {
             return Err(Limit::MutationMemory.exceeded());
         }
         if mutation.waiters.iter().all(|reply| reply.cancellation.is_cancelled()) {

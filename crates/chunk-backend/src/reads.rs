@@ -134,6 +134,9 @@ pub(crate) struct Change {
     pub after: Option<Value>,
 }
 
+/// Bookkeeping charged per read beyond its key.
+const KEY_BYTES: usize = 64;
+
 /// What one evaluation read. Reading the caller counts: the result may then differ per caller.
 /// Reading the time counts too: every commit advances the snapshot time.
 #[derive(Default)]
@@ -146,6 +149,31 @@ pub(crate) struct Dependencies {
 }
 
 impl Dependencies {
+    /// Estimates what the reads hold: each key, range or query plus bookkeeping.
+    pub fn bytes(&self) -> usize {
+        let points: usize = self.points.iter().map(|key| key.table.len() + key.id.len() + KEY_BYTES).sum();
+        let ranges: usize = self
+            .ranges
+            .iter()
+            .map(|range| {
+                range.table.len()
+                    + range.start.as_ref().map_or(0, String::len)
+                    + range.end.as_ref().map_or(0, String::len)
+                    + KEY_BYTES
+            })
+            .sum();
+        let indexes: usize = self
+            .indexes
+            .iter()
+            .map(|(query, fields)| {
+                serde_json::to_vec(query).map_or(0, |key| key.len())
+                    + fields.iter().map(String::len).sum::<usize>()
+                    + KEY_BYTES
+            })
+            .sum();
+        points + ranges + indexes
+    }
+
     pub fn affected(&self, changes: &[Change]) -> bool {
         changes.iter().any(|change| {
             self.points.contains(&change.key)

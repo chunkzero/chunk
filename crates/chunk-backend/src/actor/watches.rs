@@ -22,8 +22,6 @@ type GroupId = u64;
 const GROUP_RESULT_BYTES: usize = 1024 * 1024;
 /// Bookkeeping charged per subscribed call, per query and per logged commit, beyond their payloads.
 const ENTRY_BYTES: usize = 256;
-/// Bookkeeping charged per read key, in the query and in the index.
-const KEY_BYTES: usize = 64;
 /// Commits logged in full during a batch; beyond this they are kept only by table.
 const RECENT_BYTES: usize = 16 * 1024 * 1024;
 
@@ -428,7 +426,7 @@ impl Watches {
         self.index.remove(id, &query.reads);
         self.index.insert(id, &reads);
         let split = reads.caller && query.identity.caller.is_none();
-        let (before, after) = (reads_bytes(&query.reads), reads_bytes(&reads));
+        let (before, after) = (query.reads.bytes(), reads.bytes());
         let mut grew = after > before;
         self.bytes = self.bytes + after - before;
         query.reads = reads;
@@ -609,8 +607,7 @@ impl Watches {
         }
         if query.groups.is_empty() {
             let query = self.queries.remove(&id).expect("unsubscribed query");
-            self.bytes -=
-                query.call.bytes() + ENTRY_BYTES + result_bytes(query.result.as_ref()) + reads_bytes(&query.reads);
+            self.bytes -= query.call.bytes() + ENTRY_BYTES + result_bytes(query.result.as_ref()) + query.reads.bytes();
             if self.identities.get(&query.identity) == Some(&id) {
                 self.identities.remove(&query.identity);
             }
@@ -640,31 +637,6 @@ fn result_bytes(result: Option<&Result<Bytes>>) -> usize {
         Some(Err(error)) => error.to_string().len(),
         None => 0,
     }
-}
-
-/// Estimates what a query's reads hold, here and in the index: each key plus bookkeeping.
-fn reads_bytes(reads: &Dependencies) -> usize {
-    let points: usize = reads.points.iter().map(|key| key.table.len() + key.id.len() + KEY_BYTES).sum();
-    let ranges: usize = reads
-        .ranges
-        .iter()
-        .map(|range| {
-            range.table.len()
-                + range.start.as_ref().map_or(0, String::len)
-                + range.end.as_ref().map_or(0, String::len)
-                + KEY_BYTES
-        })
-        .sum();
-    let indexes: usize = reads
-        .indexes
-        .iter()
-        .map(|(query, fields)| {
-            serde_json::to_vec(query).map_or(0, |key| key.len())
-                + fields.iter().map(String::len).sum::<usize>()
-                + KEY_BYTES
-        })
-        .sum();
-    points + ranges + indexes
 }
 
 fn same(a: &Result<Bytes>, b: &Result<Bytes>) -> bool {

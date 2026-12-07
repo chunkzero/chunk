@@ -61,9 +61,10 @@ schedules jobs and stores its outcome only once, from the execution that commits
 contended lane, one at a time and ahead of new work, while other mutations keep the other engines; results whose writes,
 once merged with stored fields and migrated, would change what it read wait until it is validated, so a hot document
 costs each of its mutations at most one wasted execution and never starves unrelated ones. Held results and the
-executions that may become held never outnumber the engines, and held results charge the pending mutation budget. After
-eight executions a mutation fails with `Overloaded(Limit::Contention)` and commits nothing. A failed execution replies
-at once and commits nothing; logs are written only for the execution that decides a mutation's outcome.
+executions that may become held never outnumber the engines, and held results, with their reads, and the reads of
+conflicted mutations charge the pending mutation budget. After eight executions a mutation fails with
+`Overloaded(Limit::Contention)` and commits nothing. A failed execution replies at once and commits nothing; logs are
+written only for the execution that decides a mutation's outcome.
 
 A reply waits until its commit is durable. Queries whose reads don't touch pending writes answer at once from the
 durable state. If a commit is rejected (`Conflict`, `Invalid`, `Capacity`, `OperationMismatch`, `RolledBack`, or a full

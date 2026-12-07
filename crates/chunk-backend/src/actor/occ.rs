@@ -10,7 +10,7 @@ use std::{
 use super::{Actor, State, workers::Ticket};
 use crate::{
     Error, Result,
-    engine::{Execution, Mode},
+    engine::{Execution, Mode, ScheduleIntent},
     limits::Limit,
     reads::{Change, Commit, Dependencies},
 };
@@ -22,6 +22,9 @@ const HISTORY_BYTES: usize = 16 * 1024 * 1024;
 /// Bookkeeping charged per logged commit beyond its changes.
 const ENTRY_BYTES: usize = 256;
 
+/// Bookkeeping charged per job intent or log beyond its text.
+const ITEM_BYTES: usize = 64;
+
 /// What a worker returned for one execution of a mutation.
 pub(super) struct Executed {
     pub operation: String,
@@ -30,6 +33,50 @@ pub(super) struct Executed {
     pub snapshot: u64,
     pub result: Result<Execution>,
     pub reads: Dependencies,
+}
+
+/// What an execution that conflicted keeps while its mutation waits to run again, with the bytes it charges to the
+/// pending mutation budget.
+pub(super) struct Retained {
+    pub reads: Dependencies,
+    bytes: usize,
+}
+
+impl Retained {
+    pub fn new(reads: Dependencies) -> Self {
+        let bytes = reads.bytes();
+        Self { reads, bytes }
+    }
+
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+}
+
+/// Estimates what a finished execution holds: its writes, value, scheduled jobs and logs. Its reads are separate.
+fn execution_bytes(execution: &Execution) -> usize {
+    let writes: usize = execution
+        .writes
+        .iter()
+        .map(|write| {
+            write.key.table.len() + write.key.id.len() + write.value.as_ref().map_or(0, |v| v.to_string().len())
+        })
+        .sum();
+    let jobs: usize = execution
+        .jobs
+        .iter()
+        .map(|job| {
+            ITEM_BYTES
+                + match job {
+                    ScheduleIntent::RunAt { id, function, arguments, .. } => {
+                        id.as_ref().map_or(0, String::len) + function.len() + arguments.to_string().len()
+                    }
+                    ScheduleIntent::Cancel { id } | ScheduleIntent::Retry { id, .. } => id.len(),
+                }
+        })
+        .sum();
+    let logs: usize = execution.logs.iter().map(|log| ITEM_BYTES + log.level.len() + log.message.len()).sum();
+    writes + execution.value.len() + jobs + logs
 }
 
 /// The app commits staged since the oldest snapshot an execution awaiting validation read.
@@ -98,9 +145,9 @@ pub(super) struct Occ {
     /// Mutations that conflicted, oldest first. They run one at a time, ahead of `ready`.
     contended: VecDeque<String>,
     /// The contended execution running, and what its mutation read in its previous execution.
-    priority: Option<(u64, Dependencies)>,
+    priority: Option<(u64, Retained)>,
     /// Results whose effective writes would change what the priority execution read, validated once it is, each with
-    /// the bytes it charges to the pending mutation budget until then.
+    /// the bytes it retains until then.
     held: Vec<(Executed, usize)>,
     /// Executions issued so far.
     issued: u64,
@@ -109,6 +156,13 @@ pub(super) struct Occ {
 impl Occ {
     pub fn ready(&mut self, operation: String) {
         self.ready.push_back(operation);
+    }
+
+    /// Bytes the held results and the priority execution's reads retain, which count against the pending mutation
+    /// budget until they are validated or cleared.
+    pub fn retained(&self) -> usize {
+        self.held.iter().map(|(_, bytes)| bytes).sum::<usize>()
+            + self.priority.as_ref().map_or(0, |(_, retained)| retained.bytes())
     }
 
     /// Forgets queued mutations and held results, whose mutations were failed.
@@ -190,7 +244,8 @@ impl Actor {
         mutation.executions += 1;
         mutation.state = State::Running(execution);
         if contended {
-            self.occ.priority = Some((execution, mutation.contended.take().unwrap_or_default()));
+            let retained = mutation.contended.take().unwrap_or_else(|| Retained::new(Dependencies::default()));
+            self.occ.priority = Some((execution, retained));
         }
         self.mutations.insert(operation, mutation);
     }
@@ -212,34 +267,26 @@ impl Actor {
         }
         if priority {
             self.occ.priority = None;
-            for (held, bytes) in std::mem::take(&mut self.occ.held) {
-                self.pending_bytes -= bytes;
+            while !self.occ.held.is_empty() {
+                let (held, _) = self.occ.held.remove(0);
                 self.validate(held);
             }
         }
     }
 
-    /// Holds a result, charging what it retains to the pending mutation budget until it is validated.
+    /// Holds a result, which retains its execution and reads until it is validated.
     fn hold(&mut self, executed: Executed) {
         if let Some(mutation) = self.mutations.get_mut(&executed.operation) {
             mutation.state = State::Held;
         }
-        let bytes = executed.result.as_ref().map_or(0, |execution| {
-            let writes: usize = execution
-                .writes
-                .iter()
-                .map(|write| {
-                    write.key.table.len() + write.key.id.len() + write.value.as_ref().map_or(0, |v| v.to_string().len())
-                })
-                .sum();
-            writes + execution.value.len()
-        });
-        self.pending_bytes += bytes;
+        let bytes = executed.result.as_ref().map_or(0, execution_bytes) + executed.reads.bytes();
         self.occ.held.push((executed, bytes));
     }
 
     /// Whether a contended execution is running and `executed`'s effective writes, as staging would produce them,
-    /// would change what its mutation read before. A result whose writes can't be merged fails when validated.
+    /// would change what its mutation read before. A result whose writes can't be merged or compared is held too,
+    /// because merging can fail here on a migration deadline that staging then meets, and its write would invalidate
+    /// the priority execution; it stages or fails when validated.
     fn holds(&mut self, executed: &Executed) -> bool {
         let (Some(_), Ok(execution)) = (&self.occ.priority, &executed.result) else {
             return false;
@@ -249,12 +296,12 @@ impl Actor {
             return false;
         };
         let Ok(writes) = self.effective_writes(&deployment, execution.writes.clone(), execution.value.len()) else {
-            return false;
+            return true;
         };
-        let (Some((_, reads)), Ok(changes)) = (&self.occ.priority, self.view.changes(&writes)) else {
-            return false;
+        let Ok(changes) = self.view.changes(&writes) else {
+            return true;
         };
-        reads.affected(&changes)
+        self.occ.priority.as_ref().is_some_and(|(_, retained)| retained.reads.affected(&changes))
     }
 
     /// Stages a result whose reads still hold, runs a conflicting one again, and replies to a failed one.
@@ -273,7 +320,7 @@ impl Actor {
             if mutation.executions >= MAX_EXECUTIONS {
                 return mutation.fail(&Limit::Contention.exceeded());
             }
-            mutation.contended = Some(reads);
+            mutation.contended = Some(Retained::new(reads));
             mutation.wait(State::Ready);
             self.occ.contended.push_back(operation.clone());
             self.mutations.insert(operation, mutation);

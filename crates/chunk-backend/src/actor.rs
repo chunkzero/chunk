@@ -18,7 +18,7 @@ use crate::{
     engine::Engine,
     evaluate::{Target, evaluate},
     limits::{EngineQueue, QUEUE_WAIT},
-    reads::{Change, Dependencies, View},
+    reads::{Change, View},
     service::{Call, Command, Event, Request, Update},
     timing::{Phase, Timer},
 };
@@ -67,8 +67,9 @@ struct Mutation {
     since: Instant,
     /// Executions started so far.
     executions: u32,
-    /// What its last execution read, when that conflicted.
-    contended: Option<Dependencies>,
+    /// What its last execution read, when that conflicted. It counts against the pending mutation budget while the
+    /// mutation waits to run again.
+    contended: Option<occ::Retained>,
 }
 
 impl Mutation {
@@ -515,6 +516,18 @@ impl Actor {
         self.committer.send(job)?;
         self.outstanding += 1;
         Ok(())
+    }
+
+    /// Bytes retained by staged writes, held results and the reads of conflicted mutations.
+    fn pending_memory(&self) -> usize {
+        self.pending_bytes
+            + self.occ.retained()
+            + self
+                .mutations
+                .values()
+                .filter_map(|mutation| mutation.contended.as_ref())
+                .map(occ::Retained::bytes)
+                .sum::<usize>()
     }
 
     fn reset_pending(&mut self, error: &Error) {
