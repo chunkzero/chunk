@@ -1,0 +1,28 @@
+[package]
+name = "chunk-runner"
+description = "Shared function runner that executes backend modules for many environments' cores"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+bytes = "1"
+chunk-contract = { path = "../chunk-contract" }
+chunk-proto = { path = "../chunk-proto" }
+chunk-service = { path = "../chunk-service" }
+chunk-wasm = { path = "../chunk-wasm" }
+prost = "0.14.3"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+tokio-stream = { version = "0.1", features = ["net"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+tonic = "0.14.6"
+tracing = "0.1"
+
+[dev-dependencies]
+wat = "1"
+
+[lints]
+workspace = true

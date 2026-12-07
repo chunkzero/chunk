@@ -50,7 +50,8 @@ impl Config {
     /// 3600), `CHUNK_TRUSTED_EDGES` (comma-separated edge IPs or CIDRs) and
     /// `CHUNK_OFFLINE_LOGINS` (`1` admits unauthenticated players under any name; insecure, for tests only). With core,
     /// it also reads `CHUNK_STATE`, `CHUNK_CONTROL_BIND`, `CHUNK_CORE_BIND`, `CHUNK_PRIVATE_ADDRESS` and the
-    /// `CHUNK_REPLICATION_*` variables. With `CHUNK_MANAGEMENT_URL`, it also reads `CHUNK_ENVIRONMENT_TOKEN` and
+    /// `CHUNK_REPLICATION_*` variables, and `CHUNK_FUNCTION_RUNNER` with `CHUNK_FUNCTION_RUNNER_CREDENTIAL` to run backend
+    /// functions on a function runner. With `CHUNK_MANAGEMENT_URL`, it also reads `CHUNK_ENVIRONMENT_TOKEN` and
     /// `CHUNK_SUSPEND_AFTER_SECONDS` and serves what management deploys, replicating the log where management says when
     /// it grants object storage; otherwise it serves `CHUNK_BUNDLE`. Control's connection record goes to
     /// `$CHUNK_STATE/control.json`.
@@ -112,10 +113,22 @@ impl Config {
             defers_retirement: management.is_some(),
             replication: chunk_store::Replication::from_env().map_err(io::Error::other)?,
             fork: None,
+            executor: function_runner()?,
         };
         let gateway = services.contains(Service::Gateway).then_some(gateway);
         Ok(Self::Core { core: Box::new(core), gateway, management })
     }
+}
+
+/// Reads `CHUNK_FUNCTION_RUNNER`, the endpoint of the function runner backend functions run on, with the credential in
+/// `CHUNK_FUNCTION_RUNNER_CREDENTIAL`. Unset, they run in process.
+fn function_runner() -> io::Result<chunk_backend::Executor> {
+    Ok(match optional("CHUNK_FUNCTION_RUNNER")? {
+        Some(endpoint) => {
+            chunk_backend::Executor::Remote { endpoint, credential: required("CHUNK_FUNCTION_RUNNER_CREDENTIAL")? }
+        }
+        None => chunk_backend::Executor::InProcess,
+    })
 }
 
 /// Reads `CHUNK_CONNECTION_TIMEOUT_SECONDS`, from 1 to [`MAX_CONNECTION_TIMEOUT_SECONDS`].

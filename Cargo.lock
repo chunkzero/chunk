@@ -446,9 +446,12 @@ dependencies = [
  "bytes",
  "chunk-build",
  "chunk-contract",
+ "chunk-proto",
+ "chunk-runner",
  "chunk-service",
  "chunk-store",
  "chunk-wasm",
+ "prost",
  "reqwest 0.12.28",
  "rusqlite",
  "serde",
@@ -457,10 +460,13 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "tokio-stream",
  "tokio-util",
+ "tonic",
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "wat",
 ]
 
 [[package]]
@@ -474,6 +480,7 @@ dependencies = [
  "chunk-environment",
  "chunk-proto",
  "chunk-proxy",
+ "chunk-runner",
  "clap",
  "hdrhistogram",
  "prost",
@@ -793,11 +800,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "chunk-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chunk-contract",
+ "chunk-proto",
+ "chunk-service",
+ "chunk-wasm",
+ "prost",
+ "sha2",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tonic",
+ "tracing",
+ "wat",
+]
+
+[[package]]
 name = "chunk-service"
 version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "tokio-util",
  "tonic",

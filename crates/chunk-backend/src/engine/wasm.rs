@@ -12,7 +12,11 @@ use super::{
 };
 use chunk_wasm::CallError;
 
-use super::guest::{Capabilities, Guest, State, nanoseconds};
+use super::{
+    Code,
+    guest::{Capabilities, Guest, State, nanoseconds},
+    remote,
+};
 
 pub(crate) type Runtime = chunk_wasm::Runtime<Guest>;
 pub(crate) type Module = chunk_wasm::Module<Guest>;
@@ -38,7 +42,7 @@ pub(super) fn load(runtime: &Runtime, wasm: &[u8]) -> crate::Result<Module> {
 /// Runs a query or mutation on `executor`.
 pub(super) fn transaction(
     executor: &tokio::runtime::Runtime,
-    (module, limits, env): (&Module, Limits, &Json),
+    (module, limits, env): (&Code, Limits, &Json),
     invocation: Invocation,
     host: Box<dyn ReadHost + Send>,
     cancellation: &Cancellation,
@@ -57,7 +61,16 @@ pub(super) fn transaction(
         capabilities: Capabilities::Transaction(Transaction::new(host, mode, cancellation.clone())),
     };
     let deadline = Instant::now() + limits.execution;
-    let (output, state) = run(executor, module, state, (&export, &arguments), deadline, cancellation)?;
+    let call = remote::Request {
+        function: &export,
+        arguments: arguments.as_str().as_bytes(),
+        timestamp,
+        seed,
+        deadline,
+        load_exempt: true,
+        transcript_bytes: limits.heap_bytes,
+    };
+    let (output, state) = run(executor, module, state, call, cancellation)?;
     let value = result(output, json_bytes)?;
     let (writes, jobs) = match state.capabilities {
         Capabilities::Transaction(transaction) => transaction.finish(),
@@ -68,7 +81,7 @@ pub(super) fn transaction(
 
 /// Runs an action on an executor of its own, until `invocation`'s deadline.
 pub(super) fn action(
-    module: &Module,
+    module: &Code,
     invocation: ActionInvocation,
     host: Arc<dyn ActionHost>,
     cancellation: &Cancellation,
@@ -87,7 +100,16 @@ pub(super) fn action(
         env,
         capabilities: Capabilities::Action(ActionScope::new(id, host, cancellation.clone(), duration)),
     };
-    let ran = run(&executor, module, state, (&export, &arguments), deadline, cancellation);
+    let call = remote::Request {
+        function: &export,
+        arguments: arguments.as_str().as_bytes(),
+        timestamp,
+        seed,
+        deadline,
+        load_exempt: false,
+        transcript_bytes: crate::limits::ACTION_HEAP_BYTES,
+    };
+    let ran = run(&executor, module, state, call, cancellation);
     if cancellation.is_cancelled() {
         return Err(Error::Cancelled);
     }
@@ -99,21 +121,26 @@ pub(super) fn action(
     Ok(Execution { logs: state.profile.into_logs(), value, writes: Vec::new(), jobs: Vec::new() })
 }
 
-/// Calls `export` in a fresh instance whose host serves `state`, returning the guest's output and the state it left.
+/// Runs `call` in a fresh instance whose host serves `state`, returning the guest's output and the state it left.
 fn run(
     executor: &tokio::runtime::Runtime,
-    module: &Module,
+    module: &Code,
     state: State,
-    (export, arguments): (&str, &Json),
-    deadline: Instant,
+    call: remote::Request<'_>,
     cancellation: &Cancellation,
 ) -> Result<(Vec<u8>, State), Error> {
-    if nanoseconds(state.profile.timestamp()).is_none() {
+    if nanoseconds(call.timestamp).is_none() {
         return Err(Error::Invalid("timestamp is outside the wasm clock's range"));
     }
     let state = Arc::new(Mutex::new(state));
-    let call = module.call(Guest(state.clone()), export, arguments.as_str().as_bytes(), deadline);
+    let guest = Guest(state.clone());
     let output = executor.block_on(async {
+        let call = async {
+            match module {
+                Code::Local(module) => module.call(guest, call.function, call.arguments, call.deadline).await,
+                Code::Remote(module) => module.call(guest, call).await,
+            }
+        };
         tokio::select! {
             biased;
             () = cancellation.cancelled() => Err(Error::Cancelled),

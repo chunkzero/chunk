@@ -1,0 +1,36 @@
+use std::{io, net::SocketAddr};
+
+use chunk_service::{optional, required};
+
+/// Reads `CHUNK_RUNNER_KEY` (the key core credentials are signed with), `CHUNK_RUNNER_BIND`, and the optional limits
+/// `CHUNK_RUNNER_INSTANCES`, `CHUNK_RUNNER_INSTANCES_PER_ENVIRONMENT`, `CHUNK_RUNNER_STREAMS_PER_ENVIRONMENT`,
+/// `CHUNK_RUNNER_INVOCATIONS_PER_STREAM`, `CHUNK_RUNNER_MODULE_CACHE_BYTES` and `CHUNK_RUNNER_CONNECTIONS`.
+#[tokio::main]
+async fn main() -> io::Result<()> {
+    chunk_service::logging();
+    let key: String = required("CHUNK_RUNNER_KEY")?;
+    let bind: SocketAddr = optional("CHUNK_RUNNER_BIND")?.unwrap_or(([0, 0, 0, 0], 25570).into());
+    let mut config = chunk_runner::Config::new(key.into_bytes());
+    if let Some(instances) = optional("CHUNK_RUNNER_INSTANCES")? {
+        config.instances = instances;
+    }
+    if let Some(instances) = optional("CHUNK_RUNNER_INSTANCES_PER_ENVIRONMENT")? {
+        config.instances_per_environment = instances;
+    }
+    if let Some(streams) = optional("CHUNK_RUNNER_STREAMS_PER_ENVIRONMENT")? {
+        config.streams_per_environment = streams;
+    }
+    if let Some(invocations) = optional("CHUNK_RUNNER_INVOCATIONS_PER_STREAM")? {
+        config.invocations_per_stream = invocations;
+    }
+    if let Some(bytes) = optional("CHUNK_RUNNER_MODULE_CACHE_BYTES")? {
+        config.module_cache_bytes = bytes;
+    }
+    if let Some(connections) = optional("CHUNK_RUNNER_CONNECTIONS")? {
+        config.connections = connections;
+    }
+    let runner = chunk_runner::Runner::new(config)?;
+    let listener = tokio::net::TcpListener::bind(bind).await?;
+    tracing::info!(%bind, "function runner serving");
+    chunk_service::run(|stop| async move { runner.serve(listener, stop).await }).await
+}

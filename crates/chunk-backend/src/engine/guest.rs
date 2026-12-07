@@ -21,10 +21,6 @@ pub(crate) enum Capabilities {
     Action(ActionScope),
 }
 
-/// Why a module that draws randomness during its initialization fails. The runtime seeds once, on first use, so a
-/// seed drawn then would serve every call alike.
-const NO_RANDOMNESS: &str = "Top-level code can't use randomness; use it inside a handler";
-
 pub(crate) struct State {
     /// Whether the module's initialization has finished. Until then the guest sees what a build's describe sees: the
     /// clock at zero, no randomness and no op but `log`.
@@ -146,7 +142,7 @@ impl chunk_wasm::Host for Guest {
     fn random(&mut self, bytes: &mut [u8]) -> Result<(), String> {
         let mut state = self.state();
         if !state.started {
-            return Err(NO_RANDOMNESS.into());
+            return Err(chunk_contract::TOP_LEVEL_RANDOMNESS.into());
         }
         for chunk in bytes.chunks_mut(8) {
             chunk.copy_from_slice(&state.profile.next_random().to_le_bytes()[..chunk.len()]);

@@ -25,6 +25,8 @@ The environment process. It runs an environment's core (the [backend](../chunk-b
 | `CHUNK_CONTROL_BIND`                  | `127.0.0.1:25567`                       | Core's loopback listener, for the gateway on this machine and for `chunk players` / `chunk nodes`. |
 | `CHUNK_CORE_BIND`                     | unset                                   | Core's listener for other machines. It drops peers whose address is not loopback or private.       |
 | `CHUNK_PRIVATE_ADDRESS`               | unset                                   | This machine's private address, where its JVMs serve players instead of loopback.                  |
+| `CHUNK_FUNCTION_RUNNER`               | unset                                   | A function runner's endpoint for backend functions; unset runs them in process.                    |
+| `CHUNK_FUNCTION_RUNNER_CREDENTIAL`    | required with a function runner         | The credential the runner's key signed for this environment.                                       |
 | `CHUNK_CORE_ENDPOINT`                 | required for `gateway` alone            | Core's endpoint, `http://<private address>:<port>`.                                                |
 | `CHUNK_GATEWAY_CREDENTIAL`            | required for `gateway` alone            | The machine credential core minted for this gateway.                                               |
 | `CHUNK_BIND`                          | `0.0.0.0:25565`                         | The gateway's player listener.                                                                     |
@@ -41,8 +43,9 @@ The environment process. It runs an environment's core (the [backend](../chunk-b
 | `CHUNK_REPLICATION_PREFIX`            | unset                                   | A key prefix within the bucket.                                                                    |
 | `RUST_LOG`                            | `info`                                  | The log filter.                                                                                    |
 
-chunk sends credentials between machines in the clear, so `CHUNK_CORE_BIND` belongs on a private, encrypted network,
-such as WireGuard; prefer that network's address to an unspecified one.
+chunk sends credentials between machines in the clear, so `CHUNK_CORE_BIND` and a
+[function runner](../chunk-runner/README.md) belong on a private, encrypted network, such as WireGuard; prefer that
+network's address to an unspecified one.
 
 With replication on, every write transaction is uploaded to the bucket in batches, with periodic snapshots. A core that
 starts without a local store restores the latest state from the bucket under a new epoch, and an older core writing to

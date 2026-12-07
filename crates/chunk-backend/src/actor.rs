@@ -120,8 +120,8 @@ pub(crate) struct Actor {
     recovering: bool,
     watches: watches::Watches,
     engine: Engine,
-    /// Compiles wasm deployments, once the first one installs.
-    wasm: Option<crate::engine::Runtime>,
+    /// Readies deployments' modules where they run.
+    loader: crate::engine::Loader,
     /// Run queries, subscription reevaluations and backfill batches.
     readers: workers::Workers,
     /// Execute mutations.
@@ -173,7 +173,8 @@ impl Actor {
         let crate::commit::Initial { snapshot, deployments, jobs: scheduled, stored, retiring } = initial;
         let work = readiness::Work::new(stored);
         let mut engine = Engine::new()?;
-        let mut wasm = None;
+        // Retained deployments compiled when they were deployed, so a remote runner loads them on first use.
+        let mut loader = crate::engine::Loader::new(&effects.executor)?;
         let mut versions = BTreeMap::new();
         let mut installed = Vec::new();
         let mut unready = BTreeSet::new();
@@ -185,7 +186,7 @@ impl Actor {
                 unready.insert(id.clone());
             }
             let env = effects.env(&deployment);
-            let code = crate::engine::load(&deployment, &mut wasm)?;
+            let code = loader.load(&deployment.module, false)?;
             engine.register(id.clone(), &code, Limits::default(), env.clone())?;
             let secrets = effects.secrets.clone();
             let source = workers::Source { code, limits: Limits::default(), env, secrets };
@@ -206,7 +207,7 @@ impl Actor {
             recovering: false,
             watches: watches::Watches::new(snapshot.revision),
             engine,
-            wasm,
+            loader,
             readers,
             writers,
             sources,
@@ -425,7 +426,7 @@ impl Actor {
             Err(Error::Busy)
         } else {
             let env = crate::engine::Json::empty();
-            crate::engine::compile(module, &mut self.wasm).and_then(|code| {
+            self.loader.load(module, true).and_then(|code| {
                 self.engine.register(id.clone(), &code, limits, env.clone())?;
                 self.sources.insert(
                     id.clone(),

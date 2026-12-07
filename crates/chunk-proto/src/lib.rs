@@ -8,6 +8,14 @@ pub mod control {
     }
 }
 
+pub mod runner {
+    //! The function runner protocol between cores and shared runners.
+    #[allow(clippy::all, clippy::pedantic)]
+    pub mod v1 {
+        tonic::include_proto!("chunk.runner.v1");
+    }
+}
+
 pub mod sync {
     #[allow(clippy::all, clippy::pedantic)]
     pub mod v1 {

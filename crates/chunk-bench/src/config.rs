@@ -32,6 +32,15 @@ pub enum Writes {
     Related,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
+#[serde(rename_all = "kebab-case")]
+pub enum Functions {
+    /// On core's own engines.
+    InProcess,
+    /// On a function runner over loopback, inside the target process.
+    Runner,
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, ValueEnum)]
 #[serde(rename_all = "kebab-case")]
 pub enum Payload {
@@ -81,6 +90,9 @@ pub struct Config {
     /// Sync queries: bytes of padding added to the leaderboard result, e.g. 65536, to press on core's send budget.
     #[arg(long, default_value_t = 0)]
     pub result_padding: u32,
+    /// Backend workloads: where backend functions run.
+    #[arg(long, value_enum, default_value_t = Functions::InProcess)]
+    pub functions: Functions,
     /// Pin the target process with `taskset -c`, e.g. `12-13`. Pin the generator by running under taskset.
     #[arg(long)]
     pub target_cpus: Option<String>,

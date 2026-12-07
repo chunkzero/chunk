@@ -1,0 +1,150 @@
+// The function runner protocol: how an environment's core runs its backend functions on a shared runner. The runner
+// is pure compute. It instantiates a deployment's WebAssembly module for each invocation and forwards every host
+// operation the guest makes back to the core that invoked it, which serves it against its own state.
+//
+// Connections. A core opens one Attach stream and multiplexes its invocations over it. Its credential, in the
+// `authorization` metadata as `Bearer <credential>`, names its environment; invocation IDs, modules and limits are
+// scoped to the stream and that environment. Closing the stream cancels every invocation on it.
+//
+// Modules. A module is named by the SHA-256 of its bytes. A stream may invoke only modules it loaded itself, so a
+// runner that has compiled a module for one stream still asks another to load it. An invocation of a module the stream
+// hasn't loaded, or the runner no longer holds, fails with REASON_MODULE_MISSING; the core loads it and invokes again.
+//
+// Invocations. Each invocation sends Events, numbered from 1, then one Outcome. A Call event waits for the core's
+// Reply with its sequence; the other events need none. Invocation IDs increase strictly within a stream, and an Invoke
+// that doesn't use a higher ID than every earlier one ends the stream. So events a cancelled invocation sent before it
+// stopped name no live invocation, and the core drops messages for invocations it no longer routes. An invocation is deterministic in its module, function,
+// arguments, timestamp, seed and replies, so a core whose stream breaks may invoke it again on a new one and answer the
+// calls it already served with the replies it gave.
+syntax = "proto3";
+
+package chunk.runner.v1;
+
+service Runner {
+  rpc Attach(stream AttachRequest) returns (stream AttachResponse);
+}
+
+message AttachRequest {
+  oneof message {
+    Invoke invoke = 1;
+    Reply reply = 2;
+    Load load = 3;
+    Cancel cancel = 4;
+  }
+}
+
+message AttachResponse {
+  oneof message {
+    Event event = 1;
+    Outcome outcome = 2;
+    Loaded loaded = 3;
+  }
+}
+
+// Runs `function` of a module in a fresh instance. The guest's realtime clock reads `timestamp` once its module has
+// initialized, and its randomness is drawn from `seed`.
+message Invoke {
+  // Greater than every invocation ID used earlier on the stream.
+  uint64 invocation = 1;
+  // The module's SHA-256.
+  bytes module = 2;
+  string function = 3;
+  // The JSON arguments.
+  bytes arguments = 4;
+  // Milliseconds since the Unix epoch.
+  int64 timestamp = 5;
+  uint64 seed = 6;
+  // How long the invocation may run, from when the runner receives it, including any wait for capacity.
+  uint32 timeout_ms = 7;
+}
+
+// The core's reply to a Call event.
+message Reply {
+  uint64 invocation = 1;
+  uint64 sequence = 2;
+  // The operation failed; `body` is the error the guest raises.
+  bool rejected = 3;
+  bytes body = 4;
+}
+
+// Gives the stream a module, which the runner compiles unless it holds it.
+message Load {
+  // The module's SHA-256, which must match `wasm`.
+  bytes module = 1;
+  bytes wasm = 2;
+}
+
+// Answers a Load.
+message Loaded {
+  bytes module = 1;
+  // Why the module can't run; empty once it can.
+  string error = 2;
+}
+
+// Stops an invocation. Its outcome is never sent, but events it sent before stopping may still arrive.
+message Cancel {
+  uint64 invocation = 1;
+}
+
+// Something an invocation's guest did, in the order it did it.
+message Event {
+  uint64 invocation = 1;
+  uint64 sequence = 2;
+  oneof kind {
+    Call call = 3;
+    Started started = 4;
+    ClockRead clock_read = 5;
+    Output output = 6;
+  }
+}
+
+// A `chunk.call` host operation, which waits for its Reply.
+message Call {
+  string op = 1;
+  bytes request = 2;
+}
+
+// The module has initialized and the function is about to run.
+message Started {}
+
+// The function read the realtime clock for the first time.
+message ClockRead {}
+
+// A write to stdout or stderr that the invocation's log limits keep.
+message Output {
+  bool stderr = 1;
+  bytes data = 2;
+}
+
+// How an invocation ended.
+message Outcome {
+  uint64 invocation = 1;
+  // How many events the invocation sent.
+  uint64 events = 2;
+  oneof result {
+    // The function's JSON result.
+    bytes output = 3;
+    Failure failure = 4;
+  }
+}
+
+message Failure {
+  Reason reason = 1;
+  string message = 2;
+  // For REASON_FAILED, the error body the function reported.
+  bytes body = 3;
+}
+
+enum Reason {
+  REASON_UNSPECIFIED = 0;
+  REASON_DEADLINE = 1;
+  REASON_OUT_OF_MEMORY = 2;
+  REASON_TRAP = 3;
+  REASON_MESSAGE_TOO_LARGE = 4;
+  REASON_ABI = 5;
+  REASON_HOST = 6;
+  REASON_INSTANTIATE = 7;
+  REASON_FAILED = 8;
+  REASON_MODULE_MISSING = 9;
+  REASON_OVERLOADED = 10;
+}

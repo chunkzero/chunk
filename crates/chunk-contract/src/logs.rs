@@ -73,12 +73,12 @@ impl Logs {
         self.push(level, message)
     }
 
-    /// Logs one write to stdout, at `info`, or stderr, at `error`, without its trailing newline. Output past the
-    /// budget is dropped: unlike `log`, a write has no way to report it.
-    pub fn output(&mut self, stderr: bool, bytes: &[u8]) {
+    /// Logs one write to stdout, at `info`, or stderr, at `error`, without its trailing newline, returning whether it
+    /// was kept. Output past the budget is dropped: unlike `log`, a write has no way to report it.
+    pub fn output(&mut self, stderr: bool, bytes: &[u8]) -> bool {
         let text = String::from_utf8_lossy(bytes);
         let level = if stderr { "error" } else { "info" };
-        let _ = self.push(level.into(), text.strip_suffix('\n').unwrap_or(&text).into());
+        self.push(level.into(), text.strip_suffix('\n').unwrap_or(&text).into()).is_ok()
     }
 
     fn push(&mut self, level: String, message: String) -> Result<(), LogRefusal> {

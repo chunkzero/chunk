@@ -1,11 +1,11 @@
 //! Which class of client a request's credential belongs to.
 
 use chunk_control::MachineKind;
-use chunk_service::same_secret;
+pub(super) use chunk_service::{hex, hmac};
+use chunk_service::{same_secret, sign};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
-    fmt::Write,
     net::SocketAddr,
     sync::{Arc, PoisonError, RwLock},
 };
@@ -135,13 +135,13 @@ impl Issuer {
     /// control's credential.
     pub fn new(environment: &str, environment_token: Option<&str>, control: &str) -> Self {
         let key = environment_token.map_or_else(|| control.as_bytes().to_vec(), |token| Sha256::digest(token).to_vec());
-        let operator = sign(&key, format!("operator/v1/{environment}"));
+        let operator = sign(&key, &format!("operator/v1/{environment}"));
         Self { environment: environment.to_owned(), key, operator }
     }
 
     /// Machine `id`'s credential as a machine of `kind`.
     pub fn machine(&self, kind: MachineKind, id: &str) -> String {
-        sign(&self.key, format!("machine/v1/{}/{}/{id}", self.environment, kind.name()))
+        sign(&self.key, &format!("machine/v1/{}/{}/{id}", self.environment, kind.name()))
     }
 
     /// The operator credential management presents when it relays operator calls.
@@ -166,42 +166,9 @@ impl Issuer {
     }
 }
 
-/// `scope` followed by its MAC under `key`.
-fn sign(key: &[u8], scope: String) -> String {
-    let mac = hex(&hmac(key, scope.as_bytes()));
-    scope + "/" + &mac
-}
-
-/// HMAC-SHA256 of `message` under `key`.
-pub(super) fn hmac(key: &[u8], message: &[u8]) -> [u8; 32] {
-    let mut block = [0; 64];
-    if key.len() > block.len() {
-        block[..32].copy_from_slice(&Sha256::digest(key));
-    } else {
-        block[..key.len()].copy_from_slice(key);
-    }
-    let inner = Sha256::new().chain_update(block.map(|byte| byte ^ 0x36)).chain_update(message).finalize();
-    Sha256::new().chain_update(block.map(|byte| byte ^ 0x5c)).chain_update(inner).finalize().into()
-}
-
-pub(super) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut hex, byte| {
-        let _ = write!(hex, "{byte:02x}");
-        hex
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn hmac_matches_rfc_4231() {
-        let short = hmac(b"Jefe", b"what do ya want for nothing?");
-        assert_eq!(hex(&short), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
-        let long = hmac(&[0xaa; 131], b"Test Using Larger Than Block-Size Key - Hash Key First");
-        assert_eq!(hex(&long), "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54");
-    }
 
     #[test]
     fn machine_credentials_name_their_machine_and_verify_only_under_their_key() {

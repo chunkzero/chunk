@@ -327,11 +327,7 @@ impl Profile {
 
     /// The next 64 bits of the invocation's `SplitMix64` stream.
     pub fn next_random(&mut self) -> u64 {
-        self.random = self.random.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut value = self.random;
-        value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        value ^ (value >> 31)
+        chunk_contract::next_random(&mut self.random)
     }
 
     pub fn logs(&mut self) -> &mut Logs {

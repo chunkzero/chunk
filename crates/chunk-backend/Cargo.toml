@@ -18,19 +18,25 @@ uuid = { version = "1", features = ["v4"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 chunk-service = { path = "../chunk-service" }
 chunk-contract = { path = "../chunk-contract" }
+chunk-proto = { path = "../chunk-proto" }
 chunk-store = { path = "../chunk-store" }
 chunk-wasm = { path = "../chunk-wasm" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+prost = "0.14.3"
 sha2 = "0.10"
 thiserror = "2"
 tracing = "0.1"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+tokio-stream = "0.1"
+tonic = "0.14.6"
 
 [dev-dependencies]
 chunk-build = { path = "../chunk-build" }
+chunk-runner = { path = "../chunk-runner" }
 rusqlite = "0.40.2"
 tempfile = "3"
+wat = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 

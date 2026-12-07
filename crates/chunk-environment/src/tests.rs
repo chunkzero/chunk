@@ -73,6 +73,7 @@ fn core_config(directory: &Path) -> CoreConfig {
         defers_retirement: false,
         replication: None,
         fork: None,
+        executor: chunk_backend::Executor::InProcess,
     }
 }
 

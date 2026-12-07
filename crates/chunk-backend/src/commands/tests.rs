@@ -79,6 +79,12 @@ impl Fixture {
         backend.deploy(deployment).await.unwrap();
         Self { _directory: directory, backend }
     }
+    async fn on(runner: &crate::tests::remote::TestRunner) -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let backend = runner.backend(SqliteStore::open(directory.path().join("commands.db"), "test").unwrap());
+        backend.deploy(deployment()).await.unwrap();
+        Self { _directory: directory, backend }
+    }
     async fn catalog(&self, scope: CommandScope) -> crate::Result<CommandCatalog> {
         self.backend.command_catalog(id(), scope, caller()).await
     }
@@ -169,6 +175,17 @@ async fn permission_is_fresh_at_dispatch_and_before_later_effects() {
     .unwrap();
     fixture.revoke("permission-1-again", 1).await;
     assert!(outcome(&mut action).await.is_err());
+    assert_eq!(fixture.count().await, 1);
+}
+
+#[tokio::test]
+async fn commands_run_on_a_function_runner() {
+    let runner = crate::tests::remote::TestRunner::start();
+    let fixture = Fixture::on(&runner).await;
+    assert_eq!(fixture.suggest("choices", "notify o").await.unwrap(), ["one", "two"]);
+    let (mut action, mut effects) = fixture.start("notify session").await.unwrap();
+    effect(&mut effects).await.finish(Some(b"7"));
+    outcome(&mut action).await.unwrap();
     assert_eq!(fixture.count().await, 1);
 }
 

@@ -462,6 +462,7 @@ impl Harness {
             defers_retirement: true,
             replication: None,
             fork: None,
+            executor: chunk_backend::Executor::InProcess,
         }
     }
 

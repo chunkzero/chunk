@@ -14,7 +14,7 @@ use tokio::{
 };
 
 use super::{
-    Engine, compile,
+    Engine, Loader,
     guest::{Capabilities, Guest, State},
     transaction::{Profile, Transaction},
 };
@@ -128,7 +128,9 @@ fn a_query_reads_its_snapshot_and_records_its_read_set() {
     );
     let mut engine = Engine::new().unwrap();
     let id = DeploymentId::new("wasm").unwrap();
-    engine.register(id, &compile(&deployment.module, &mut None).unwrap(), Limits::default(), Json::empty()).unwrap();
+    engine
+        .register(id, &Loader::Local(None).load(&deployment.module, true).unwrap(), Limits::default(), Json::empty())
+        .unwrap();
 
     let call = call("count", Value::Null);
     let target =
@@ -187,7 +189,7 @@ fn a_deadline_ends_an_action_parked_on_its_host() {
         }
     }
     let wasm = &wasm();
-    let code = compile(wasm, &mut None).unwrap();
+    let code = Loader::Local(None).load(wasm, true).unwrap();
     let started = Instant::now();
     let invocation = ActionInvocation {
         id: "nap".into(),
@@ -204,6 +206,51 @@ fn a_deadline_ends_an_action_parked_on_its_host() {
 
     assert!(matches!(result, Err(crate::engine::ExecutionError::Deadline)), "{result:?}");
     assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn a_guest_repeating_a_large_reply_fails_on_a_runner_instead_of_filling_core() {
+    struct Idle;
+    impl ActionHost for Idle {
+        fn call(&self, _: u32, _: Mode, _: String, _: Json) -> HostFuture<String> {
+            Box::pin(std::future::pending())
+        }
+    }
+    // Asks for `env` a hundred times and keeps nothing; none of those replies is charged to an effect or read budget.
+    let guest = wat::parse_str(
+        r#"(module
+            (import "chunk" "call" (func $call (param i32 i32 i32 i32 i32 i32) (result f64)))
+            (import "chunk" "read" (func $read (param i32 i32) (result f64)))
+            (memory (export "memory") 32)
+            (data (i32.const 0) "env")
+            (func (export "chunk_invoke") (result f64)
+                (local $i i32)
+                (drop (call $read (i32.const 1024) (i32.const 1024)))
+                (drop (call $read (i32.const 1024) (i32.const 1024)))
+                (loop $again
+                    (drop (call $call (i32.const 0) (i32.const 3) (i32.const 16) (i32.const 0)
+                        (i32.const 1024) (i32.const 1500000)))
+                    (local.set $i (i32.add (local.get $i) (i32.const 1)))
+                    (br_if $again (i32.lt_u (local.get $i) (i32.const 100))))
+                (f64.const 0)))"#,
+    )
+    .unwrap();
+    let runner = crate::tests::remote::TestRunner::start();
+    let code = Loader::new(&runner.executor()).unwrap().load(&guest, true).unwrap();
+    let invocation = ActionInvocation {
+        id: "hog".into(),
+        export: "hog".into(),
+        arguments: Value::Null.into(),
+        caller: Value::Null.into(),
+        timestamp: 0,
+        seed: 0,
+        deadline: Instant::now() + Duration::from_secs(20),
+        env: json!({"BIG": "x".repeat(900_000)}).into(),
+    };
+
+    let result = super::action(&code, invocation, Arc::new(Idle), &Cancellation::default());
+
+    assert!(matches!(result, Err(crate::engine::ExecutionError::Heap)), "{result:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
