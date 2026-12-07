@@ -23,6 +23,8 @@ const REQUEST_BYTES: usize = chunk_contract::MODULE_BYTES + (64 << 10);
 const KEEPALIVE: Duration = Duration::from_secs(10);
 /// The largest message the runner sends: a host request or an output, and its envelope.
 const RESPONSE_BYTES: usize = chunk_contract::MODULE_MESSAGE_BYTES + (64 << 10);
+/// HTTP/2 streams one connection may have open at once. A core opens one stream per connection.
+const STREAMS_PER_CONNECTION: u32 = 4;
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -104,6 +106,7 @@ impl Runner {
         tonic::transport::Server::builder()
             .http2_keepalive_interval(Some(KEEPALIVE))
             .http2_keepalive_timeout(Some(KEEPALIVE))
+            .max_concurrent_streams(STREAMS_PER_CONNECTION)
             .add_service(service)
             .serve_with_incoming_shutdown(incoming, stop.cancelled_owned())
             .await
