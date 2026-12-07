@@ -32,6 +32,8 @@ pub struct Config {
     pub instances: usize,
     /// Instances one environment may run at once, however many streams it opens.
     pub instances_per_environment: usize,
+    /// Streams one environment may have open at once.
+    pub streams_per_environment: usize,
     /// Invocations one stream may have running or waiting for an instance.
     pub invocations_per_stream: usize,
     /// Bytes of WebAssembly whose compiled modules the runner keeps.
@@ -48,7 +50,8 @@ impl Config {
             key,
             instances: 64,
             instances_per_environment: 8,
-            invocations_per_stream: 1024,
+            streams_per_environment: 4,
+            invocations_per_stream: 256,
             module_cache_bytes: 256 << 20,
             compiles: 2,
         }
@@ -67,7 +70,7 @@ impl Runner {
         let modules = modules::Modules::new(config.module_cache_bytes, config.compiles)?;
         let shared = stream::Shared {
             modules: Arc::new(modules),
-            tenants: tenants::Tenants::new(config.instances_per_environment),
+            tenants: tenants::Tenants::new(config.instances_per_environment, config.streams_per_environment),
             instances: Arc::new(Semaphore::new(config.instances)),
             config,
         };

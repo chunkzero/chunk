@@ -270,3 +270,22 @@ async fn invocations_past_their_deadline_fail() {
     assert_eq!((failure(&outcome), outcome.events), (Reason::Deadline, 2));
     assert_eq!(served.runner.running(), 0);
 }
+
+#[tokio::test]
+async fn an_environment_opens_at_most_its_streams() {
+    let mut config = Config::new(KEY.to_vec());
+    config.streams_per_environment = 1;
+    let served = serve(config).await;
+    let first = Core::attach(&served, &credential(KEY, "env/a")).await.unwrap();
+    let refused = Core::attach(&served, &credential(KEY, "env/a")).await.err().expect("refused");
+    assert_eq!(refused.code(), Code::ResourceExhausted);
+    Core::attach(&served, &credential(KEY, "env/b")).await.unwrap();
+    drop(first);
+    for _ in 0..200 {
+        if Core::attach(&served, &credential(KEY, "env/a")).await.is_ok() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the closed stream's slot never freed");
+}

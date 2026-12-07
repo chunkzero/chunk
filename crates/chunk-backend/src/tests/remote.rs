@@ -90,6 +90,7 @@ pub(crate) fn ambient() -> Executor {
             let mut config = chunk_runner::Config::new(KEY.to_vec());
             config.instances = 256;
             config.instances_per_environment = 256;
+            config.streams_per_environment = 1024;
             TestRunner::bind(SocketAddr::from(([127, 0, 0, 1], 0)), config)
         })
     });

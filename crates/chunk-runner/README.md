@@ -1,0 +1,45 @@
+# chunk-runner
+
+A function runner: one process that runs the backend functions of many environments, while each environment's core keeps
+its database, read tracking, effects and commits ([chunk-backend](../chunk-backend/README.md#function-runners)). Cores
+reach it over the `chunk.runner.v1` protocol in [`proto/chunk/runner/v1`](../../proto/chunk/runner/v1/runner.proto).
+
+## Trust model
+
+The runner is pure compute. It holds compiled modules and runs each invocation in a fresh
+[chunk-wasm](../chunk-wasm/README.md) instance, and it forwards every host operation the guest makes back to the core
+that invoked it, which serves it against its own state. It never holds a database, a core's credentials or another
+environment's state, and core never takes a read set, write or effect from it: core records what it served. The runner
+reports only what core can't serve: the guest's stdout and stderr (only what core's log limits keep), that the module
+initialized, and that the function read the clock.
+
+A core presents `Bearer runner/v1/<environment>/<MAC>`, where the MAC is the hex HMAC-SHA256 of the scope under the
+runner's key, as `chunk_runner::credential(key, environment)` mints it. So a credential names one environment and only
+the key's holder can mint one. Each stream belongs to that environment: its invocation IDs, replies and modules are its
+own. Modules are cached by SHA-256 across streams, but a stream may invoke only modules it loaded itself, so knowing a
+hash doesn't let another tenant run a module. The link carries the secrets actions read, so, like core's other links, it
+belongs on a private, encrypted network.
+
+## Limits
+
+| Variable                                 | Default         | Meaning                                                                          |
+| ---------------------------------------- | --------------- | -------------------------------------------------------------------------------- |
+| `CHUNK_RUNNER_KEY`                       | required        | The key core credentials are signed with.                                        |
+| `CHUNK_RUNNER_BIND`                      | `0.0.0.0:25570` | The listener cores connect to.                                                   |
+| `CHUNK_RUNNER_INSTANCES`                 | `64`            | Instances running at once in all, each within the module memory limit (48 MiB).  |
+| `CHUNK_RUNNER_INSTANCES_PER_ENVIRONMENT` | `8`             | Instances one environment runs at once, across its streams.                      |
+| `CHUNK_RUNNER_STREAMS_PER_ENVIRONMENT`   | `4`             | Streams one environment has open at once.                                        |
+| `CHUNK_RUNNER_INVOCATIONS_PER_STREAM`    | `256`           | Invocations one stream has running or waiting; more fail as overloaded.          |
+| `CHUNK_RUNNER_MODULE_CACHE_BYTES`        | 256 MiB         | WebAssembly bytes whose compiled modules stay cached, least recently used first. |
+
+An invocation takes a slot of its environment, then one of the runner's, both first come first served, so a busy
+environment waits on its own slots and never holds more than its share of the runner's. Waiting counts against the
+invocation's deadline. A stream's waiting and running invocations hold at most 64 MiB of arguments, and its waiting
+loads at most two maximum-size modules, so an environment's memory on the runner is bounded by its streams. Modules compile on blocking threads, two at a time and one per stream, and a stream remembers its
+64 most recent modules. Busy guests yield every epoch tick, so they share threads fairly.
+
+## Failure
+
+The runner enforces each invocation's deadline; core enforces it too and cancels invocations it gives up on. Stopping
+the runner, or a stream closing, cancels its invocations at once without reporting their outcomes; their cores invoke
+them again elsewhere. See [chunk-backend](../chunk-backend/README.md#function-runners) for how core replays them.

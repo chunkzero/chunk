@@ -16,6 +16,9 @@ writer authority and starts one engine thread, one commit thread, a job timer, a
 engine per CPU (up to four of each). Construction waits for initialization, and dropping the last handle drains accepted
 commits and joins the threads, so do both from a blocking task in async code.
 
+Modules run in process unless `ActionEffects::with_executor` (or `server::Config::executor`) names a function runner;
+see [Function runners](#function-runners).
+
 From transport tasks, use the async `query`, `mutate`, `subscribe` (one query) and `subscribe_group` (up to 16 queries
 that update together). Actions, jobs and commands have their own methods below. Dropping a request cancels queued work
 and running queries.
@@ -196,6 +199,24 @@ result change with every commit. The monotonic clock, which scriptc's runtime re
 `random_get` draws from the invocation's seed, and fails the call during top-level code. What the guest writes to stdout
 and stderr is logged like `log` at `info` and `error`, within the same limits, and dropped past them.
 
+## Function runners
+
+With `Executor::Remote { endpoint, credential }`, modules run on a [chunk-runner](../chunk-runner/README.md) and the
+backend keeps everything else. Each call is an invocation on one shared `chunk.runner.v1` stream. The runner forwards
+every `chunk.call` op back, and the backend serves it with the same host code an in-process call uses, against the
+call's snapshot: it records reads and writes itself, keeps logs within their limits, and performs effects under its own
+policy. The runner draws randomness from the invocation's seed, answers the clock from its timestamp, and reports stdout
+and stderr writes, that initialization finished, and that the function read the clock.
+
+Deploying uploads and compiles the module on the runner, so one that doesn't compile fails the deploy; retained
+deployments load on first use after a restart. A runner that lost a module asks for it again, and the time that takes
+doesn't count toward the call's deadline. The backend enforces each deadline itself and cancels the runner's instance
+when a call is dropped. If the stream breaks, the backend reconnects and invokes again with the same inputs. Calls are
+deterministic in their inputs and replies, so it answers the ops it already served with the replies it gave, after
+checking each op and request match, and serves only new ones: nothing is read, written, logged or performed twice. It
+accepts an outcome only after serving every event the invocation sent, in order and on that stream; anything else fails
+the call.
+
 ## System tables
 
 `Backend::system` returns a `System` for core's own state, such as [control](../chunk-control/README.md)'s.
@@ -205,5 +226,6 @@ queued app commits. Apps can't read or write them. `System::lock_scope` holds a 
 ## Testing
 
 `cargo test -p chunk-backend -p chunk-store`. Tests compile their JavaScript deployments with
-`chunk_build::compile_script`, which installs scriptc on first use and caches each module by its source. The
+`chunk_build::compile_script`, which installs scriptc on first use and caches each module by its source. With
+`CHUNK_TEST_FUNCTION_RUNNER=1`, every test backend runs its modules on one function runner the test process starts. The
 `bench-support` feature exposes phase timings for [`chunk-bench`](../chunk-bench/README.md).

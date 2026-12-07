@@ -13,6 +13,7 @@ just bench control-population --population 512 --rate 2000 --seconds 30
 just bench control-churn --population 128 --rate 20 --seconds 20
 just bench backend-query --population 5000 --rate 2000
 just bench backend-mutation --population 5000 --rate 100 --concurrency 16
+just bench backend-mutation --population 5000 --rate 100 --concurrency 16 --functions runner
 just bench sync-queries --subscribers 200 --rate 100 --writes unrelated
 just bench sync-queries --subscribers 5000 --rate 100 --writes related --own-writes
 ```
@@ -57,9 +58,10 @@ fresh snapshot holds exactly the seeded population.
 **Backend workloads** compile `backend/` with `chunk_build::compile` and serve it from core's backend on on-disk SQLite.
 Its schema has a `profiles` table, with `by_player` and `by_rank` indexes, and an `activity` table. Setup seeds
 `--population` profiles, 200 per commit. Each lane is its own connection calling as the CLI; operation IDs are unique,
-so no request recovers a stored outcome. The target builds `chunk-backend` with `bench-support`, which records phase
-timings after warmup: `queue`, `query`, `mutation`, `prepare`, `commit`, `durable`, `reevaluate` and `fanout`. Phases
-overlap; don't add or subtract their percentiles.
+so no request recovers a stored outcome. `--functions runner` runs the functions on a function runner over loopback, in
+the target process, instead of on core's engines. The target builds `chunk-backend` with `bench-support`, which records
+phase timings after warmup: `queue`, `query`, `mutation`, `prepare`, `commit`, `durable`, `reevaluate` and `fanout`.
+Phases overlap; don't add or subtract their percentiles.
 
 **`sync-queries`** opens `--subscribers` (default 5,000) `queries` streams on a shared leaderboard,
 `--streams-per-connection` to a connection, and writes through sync `Call`s from `--concurrency` lanes.
