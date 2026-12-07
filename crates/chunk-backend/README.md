@@ -223,7 +223,10 @@ function's 32 MiB heap limit: every record counts its own size, room for the lar
 served, so an effect never runs unless it can be replayed, and a call past the limit fails as out of memory. A runner
 may have one `Call` outstanding per invocation, and a few notices (start, clock read, output) before it, each within the
 message limit; more, or a second `Call` before the reply, breaks the protocol and closes the stream, so the backend
-reconnects and invokes again.
+reconnects and invokes again. The same goes for a runner that stops reading: the backend queues at most 16,384 requests
+or 64 MiB for it, then closes the stream and drops the queue. Opening a stream, from connecting to the runner's response
+headers, takes at most 10 s and stops when its caller gives up. A caller that stops waiting for a module's load leaves
+the waiters, and the next one sends the load again.
 
 ## System tables
 
