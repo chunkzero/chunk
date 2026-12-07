@@ -1,8 +1,8 @@
 use std::{sync::Arc, time::Instant};
 
+use crate::engine::Mode;
 use bytes::Bytes;
 use chunk_contract::Function;
-use chunk_js::Mode;
 
 use super::{
     Actor,
@@ -29,7 +29,7 @@ impl Waiting {
         self.reply.finish(Err(error.clone()));
     }
 
-    pub fn references(&self, deployment: &chunk_js::DeploymentId) -> bool {
+    pub fn references(&self, deployment: &crate::engine::DeploymentId) -> bool {
         &self.call.deployment == deployment
     }
 }
@@ -107,7 +107,7 @@ impl Actor {
         call: Call,
         function: Option<Function>,
         view: Arc<View>,
-        cancellation: chunk_js::Cancellation,
+        cancellation: crate::engine::Cancellation,
     ) -> Read {
         let contract = self.versions.get(&call.deployment).cloned().flatten();
         let source = self.sources[&call.deployment].clone();

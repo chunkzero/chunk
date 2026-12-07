@@ -1,7 +1,7 @@
 use std::time::Duration;
 
+use crate::engine::DeploymentId;
 use chunk_contract::{Contracts, Deployment, Function, FunctionKind, RuntimeProfile, Schema, Visibility};
-use chunk_js::DeploymentId;
 use chunk_store::{SqliteStore, Storage};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
@@ -21,9 +21,9 @@ pub(super) fn deployment(id: &str) -> Deployment {
     Deployment {
         contracts: Contracts::default(),
         contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: RuntimeProfile::TransactionalV1,
+        runtime_profile: RuntimeProfile::WasmV1,
         id: id.into(),
-        source: SOURCE.into(),
+        module: crate::tests::module(SOURCE),
         tables: serde_json::from_value(json!({"counters": {"fields": {"value": {"schema": {"type": "integer"}}}}}))
             .unwrap(),
         functions: [
@@ -48,6 +48,12 @@ pub(super) fn deployment(id: &str) -> Deployment {
         })
         .collect(),
     }
+}
+
+/// Deployment `id` with a different module.
+pub(super) fn changed(id: &str) -> Deployment {
+    let module = crate::tests::module(&format!("{SOURCE}\nexport function changed() {{ return null; }}"));
+    Deployment { module, ..deployment(id) }
 }
 
 /// A call to `function` of deployment `a` with `arguments`.
@@ -94,9 +100,7 @@ async fn a_lost_mutation_reply_is_recovered_by_its_operation_after_restart() {
 
     let backend = open(&path);
     // Retained bundles and contracts reload without registration or application input.
-    let mut changed = deployment("a");
-    changed.source.push_str("\n// changed");
-    assert!(backend.deploy(changed).await.is_err());
+    assert!(backend.deploy(changed("a")).await.is_err());
     let recovered = backend.mutate("lost-reply".into(), call("increment", Value::Null)).await.unwrap();
     assert_eq!((recovered.revision, &*recovered.json), (revision, "1"));
     let mut mismatch = call("increment", Value::Null);
@@ -117,7 +121,9 @@ async fn optional_null_arguments_recover_the_same_mutation_after_restart() {
     version.functions.get_mut("increment").unwrap().arguments = Schema::Object {
         fields: [("note".into(), chunk_contract::Field { schema: Schema::String, optional: true })].into(),
     };
-    version.source.push_str("\nexport function optional(ctx, args) { if (Object.hasOwn(args, 'note')) throw Error('expected omission'); return increment(ctx); }");
+    version.module = crate::tests::module(&format!(
+        "{SOURCE}\nexport function optional(ctx, args) {{ if (Object.hasOwn(args, 'note')) throw Error('expected omission'); return increment(ctx); }}"
+    ));
     version.functions.get_mut("increment").unwrap().export = "optional".into();
     backend.deploy(version).await.unwrap();
     let first = backend.mutate("normalized-retry".into(), call("increment", json!({"note": null}))).await.unwrap();
@@ -135,7 +141,9 @@ async fn optional_null_arguments_recover_the_same_mutation_after_restart() {
 async fn stop_closes_subscriptions_joins_the_backend_and_releases_its_database() {
     let directory = tempfile::tempdir().unwrap();
     let bundle = directory.path().join("bundle.json");
-    std::fs::write(&bundle, serde_json::to_vec(&deployment("a")).unwrap()).unwrap();
+    let first = deployment("a");
+    std::fs::write(&bundle, serde_json::to_vec(&first).unwrap()).unwrap();
+    std::fs::write(directory.path().join("backend.wasm"), &first.module).unwrap();
     // Reopening the same database proves the backend joined its threads.
     for _ in 0..2 {
         let stop = CancellationToken::new();

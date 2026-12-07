@@ -4,16 +4,18 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::{Error, Result};
 
 pub(super) fn load(connection: &Connection) -> Result<Vec<Deployment>> {
-    let mut statement = connection.prepare("SELECT contract FROM _chunk_deployments ORDER BY rowid")?;
-    let contracts = statement.query_map([], |row| row.get::<_, String>(0))?;
+    let mut statement = connection.prepare("SELECT contract, module FROM _chunk_deployments ORDER BY rowid")?;
+    let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?)))?;
     let mut deployments = Vec::new();
-    for contract in contracts {
+    for row in rows {
         if deployments.len() == 16 {
             return Err(Error::Corrupt("deployment retention limit"));
         }
-        let deployment: Deployment = serde_json::from_str(&contract?).map_err(|_| {
+        let (contract, module) = row?;
+        let mut deployment: Deployment = serde_json::from_str(&contract).map_err(|_| {
             Error::Corrupt("stored deployment contract is incompatible or corrupt; rebuild with fresh local state")
         })?;
+        deployment.module = module;
         if deployment.contract_version != chunk_contract::CONTRACT_VERSION {
             return Err(Error::Corrupt(
                 "stored deployment contract version is unsupported; rebuild with fresh local state",
@@ -48,17 +50,26 @@ pub(super) fn insert(transaction: &Connection, deployment: &Deployment) -> Resul
     if retired {
         return Err(Error::Invalid("deployment identity was retired"));
     }
-    let existing: Option<String> = transaction
-        .query_row("SELECT contract FROM _chunk_deployments WHERE id = ?1", [&deployment.id], |row| row.get(0))
+    let existing: Option<(String, Vec<u8>)> = transaction
+        .query_row("SELECT contract, module FROM _chunk_deployments WHERE id = ?1", [&deployment.id], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
         .optional()?;
-    if let Some(existing) = existing {
-        return if existing == encoded { Ok(()) } else { Err(Error::Invalid("immutable deployment changed")) };
+    if let Some((contract, module)) = existing {
+        return if contract == encoded && module == deployment.module {
+            Ok(())
+        } else {
+            Err(Error::Invalid("immutable deployment changed"))
+        };
     }
     let count: i64 = transaction.query_row("SELECT count(*) FROM _chunk_deployments", [], |row| row.get(0))?;
     if count >= 16 {
         return Err(Error::Capacity);
     }
-    transaction.execute("INSERT INTO _chunk_deployments VALUES (?1, ?2)", params![deployment.id, encoded])?;
+    transaction.execute(
+        "INSERT INTO _chunk_deployments VALUES (?1, ?2, ?3)",
+        params![deployment.id, encoded, deployment.module],
+    )?;
     Ok(())
 }
 

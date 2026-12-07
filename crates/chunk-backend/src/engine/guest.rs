@@ -6,9 +6,9 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use chunk_js::{
-    ActionScope, Effect, Json, ReadHost,
+use super::{
+    Json, ReadHost,
+    actions::{ActionScope, Effect},
     transaction::{MESSAGE_BYTES, Profile, Refusal, Transaction},
 };
 use chunk_wasm::{Clock, HostError, LogStream};
@@ -21,7 +21,14 @@ pub(crate) enum Capabilities {
     Action(ActionScope),
 }
 
+/// Why a module that draws randomness during its initialization fails. The runtime seeds once, on first use, so a
+/// seed drawn then would serve every call alike.
+const NO_RANDOMNESS: &str = "Top-level code can't use randomness; use it inside a handler";
+
 pub(crate) struct State {
+    /// Whether the module's initialization has finished. Until then the guest sees what a build's describe sees: the
+    /// clock at zero, no randomness and no op but `log`.
+    pub started: bool,
     pub profile: Profile,
     pub caller: Json,
     pub env: Json,
@@ -48,7 +55,10 @@ impl Guest {
             return Served::Ready(Err(Refusal::Type("Host requests must be UTF-8")));
         };
         let mut state = self.state();
-        let State { profile, caller, env, capabilities } = &mut *state;
+        if !state.started && op != "log" {
+            return Served::Ready(Err(Refusal::Error("Declarations can't reach the backend".into())));
+        }
+        let State { profile, caller, env, capabilities, .. } = &mut *state;
         Served::Ready(match (op, capabilities) {
             ("caller", capabilities) => {
                 if let Capabilities::Transaction(transaction) = capabilities {
@@ -64,8 +74,7 @@ impl Guest {
             ("secrets", Capabilities::Transaction(_)) => Ok("[]".into()),
             ("secret" | "invocation", Capabilities::Transaction(_)) => Ok("null".into()),
             ("invocation", Capabilities::Action(scope)) => encode(scope.id()),
-            ("log", _) => log(profile, request),
-            ("digest", _) => digest(request),
+            ("log", _) => profile.logs().serve(request.as_bytes()).map(|()| "null".into()).map_err(Refusal::Log),
             ("read", Capabilities::Transaction(transaction)) => transaction.read(request),
             ("write", Capabilities::Transaction(transaction)) => transaction.write(request).map(|()| "null".into()),
             ("schedule", Capabilities::Transaction(transaction)) => transaction.schedule(request),
@@ -94,20 +103,13 @@ impl chunk_wasm::Host for Guest {
         max_reply: usize,
     ) -> impl Future<Output = Result<Vec<u8>, HostError>> + Send {
         let served = self.serve(op, request);
-        let state = self.0.clone();
         async move {
             let result = match served {
                 Served::Ready(result) => result,
-                Served::Effect(effect) => {
-                    // Effects run as tasks beside the guest, not on its fiber's stack.
-                    let result = AbortOnDropHandle::new(tokio::spawn(effect)).await;
-                    if let Capabilities::Action(scope) =
-                        &mut state.lock().unwrap_or_else(PoisonError::into_inner).capabilities
-                    {
-                        scope.settled();
-                    }
-                    result.unwrap_or_else(|_| Err(Refusal::Error("Action effect failed".into())))
-                }
+                // Effects run as tasks beside the guest, not on its fiber's stack.
+                Served::Effect(effect) => AbortOnDropHandle::new(tokio::spawn(effect))
+                    .await
+                    .unwrap_or_else(|_| Err(Refusal::Error("Action effect failed".into()))),
             };
             match result {
                 Ok(reply) if reply.len() <= max_reply => Ok(reply.into_bytes()),
@@ -117,11 +119,12 @@ impl chunk_wasm::Host for Guest {
         }
     }
 
+    fn started(&mut self) {
+        self.state().started = true;
+    }
+
     fn log(&mut self, stream: LogStream, bytes: &[u8]) {
-        let text = String::from_utf8_lossy(bytes);
-        let level = if stream == LogStream::Stderr { "error" } else { "info" };
-        // Output past the log limit is dropped: unlike `log`, a write has no way to report it.
-        let _ = self.state().profile.log(level, text.strip_suffix('\n').unwrap_or(&text));
+        self.state().profile.logs().output(stream == LogStream::Stderr, bytes);
     }
 
     fn time(&mut self, clock: Clock) -> u64 {
@@ -131,17 +134,24 @@ impl chunk_wasm::Host for Guest {
             return 0;
         }
         let mut state = self.state();
+        if !state.started {
+            return 0;
+        }
         if let Capabilities::Transaction(transaction) = &mut state.capabilities {
             transaction.read_time();
         }
         nanoseconds(state.profile.timestamp()).unwrap_or(0)
     }
 
-    fn random(&mut self, bytes: &mut [u8]) {
+    fn random(&mut self, bytes: &mut [u8]) -> Result<(), String> {
         let mut state = self.state();
+        if !state.started {
+            return Err(NO_RANDOMNESS.into());
+        }
         for chunk in bytes.chunks_mut(8) {
             chunk.copy_from_slice(&state.profile.next_random().to_le_bytes()[..chunk.len()]);
         }
+        Ok(())
     }
 }
 
@@ -170,33 +180,7 @@ struct Named {
     name: String,
 }
 
-fn log(profile: &mut Profile, request: &str) -> Result<String, Refusal> {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Line {
-        level: String,
-        message: String,
-    }
-    let Line { level, message } = parse(request)?;
-    if !matches!(level.as_str(), "debug" | "info" | "log" | "warn" | "error") {
-        return Err(Refusal::Type("Invalid log level"));
-    }
-    profile.log(&level, &message).map(|()| "null".into())
-}
-
-fn digest(request: &str) -> Result<String, Refusal> {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Input {
-        algorithm: String,
-        data: String,
-    }
-    let Input { algorithm, data } = parse(request)?;
-    let data = STANDARD.decode(data).map_err(|_| Refusal::Type("Digest data must be base64"))?;
-    encode(&STANDARD.encode(chunk_js::transaction::digest(&algorithm, &data)?))
-}
-
-/// An action's effect: `request` holds the fields V8's effect of the kind `op` has.
+/// An action's effect of the kind `op`, whose fields `request` holds.
 fn effect(op: &str, request: &str) -> Result<Effect, Refusal> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]

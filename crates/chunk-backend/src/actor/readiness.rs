@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use chunk_js::DeploymentId;
+use crate::engine::DeploymentId;
 use chunk_store::{Backfill, PendingWork, Snapshot};
 use serde_json::Value;
 

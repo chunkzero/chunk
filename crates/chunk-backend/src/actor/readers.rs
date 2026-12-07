@@ -4,8 +4,8 @@ use std::{
     thread::JoinHandle,
 };
 
+use crate::engine::{Cancellation, DeploymentId, Limits, Mode};
 use chunk_contract::{Deployment, Function};
-use chunk_js::{Cancellation, DeploymentId, Limits, Mode};
 
 use super::watches::Job;
 use crate::{
@@ -22,7 +22,7 @@ pub(crate) struct Source {
     pub code: Code,
     pub limits: Limits,
     /// What `ctx.env` reads.
-    pub env: chunk_js::Json,
+    pub env: crate::engine::Json,
     /// Redacts what queries log.
     pub secrets: crate::effects::SecretSlot,
 }

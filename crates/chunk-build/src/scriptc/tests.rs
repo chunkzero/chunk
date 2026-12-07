@@ -28,8 +28,9 @@ impl Host for Greeter {
         0
     }
 
-    fn random(&mut self, bytes: &mut [u8]) {
+    fn random(&mut self, bytes: &mut [u8]) -> Result<(), String> {
         bytes.fill(0);
+        Ok(())
     }
 }
 
@@ -43,16 +44,19 @@ async fn compiled_backend_runs_in_chunk_wasm() {
         return;
     };
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/scriptc/fixture");
-    let wasm = tokio::task::spawn_blocking(move || compile(&toolchain, &fixture, Path::new("server/main.ts")))
-        .await
-        .unwrap()
-        .unwrap();
+    let wasm = tokio::task::spawn_blocking(move || {
+        compile(&toolchain, &fixture, &|file, line, column| format!("{}({line},{column})", file.display()))
+    })
+    .await
+    .unwrap()
+    .unwrap();
 
     let runtime = Runtime::new(&Config::default()).unwrap();
     let module = runtime.load(&wasm).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     let result = module.call(Greeter, "players/greet", br#"{"who":"Steve"}"#, deadline).await.unwrap();
     assert_eq!(result, br#"{"name":"players/greet","reply":"hello, Steve"}"#);
+    assert_eq!(module.describe(Greeter, deadline).await.unwrap(), b"{}");
 }
 
 #[test]

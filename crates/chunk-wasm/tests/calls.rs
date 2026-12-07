@@ -160,3 +160,19 @@ async fn many_calls_park_on_one_thread() {
         assert_eq!(reply.unwrap(), b"open");
     }
 }
+
+#[tokio::test]
+async fn describe_runs_the_describe_export_without_inputs() {
+    let guest = r#"(module
+      (import "chunk" "output" (func $output (param i32 i32) (result f64)))
+      (memory (export "memory") 1)
+      (data (i32.const 0) "{\"tables\":{}}")
+      (func (export "chunk_invoke") (result f64) (f64.const 1))
+      (func (export "chunk_describe") (result f64) (drop (call $output (i32.const 0) (i32.const 13))) (f64.const 0)))"#;
+    let (_runtime, module) = load(&Config::default(), guest);
+    assert_eq!(module.describe(TestHost::default(), in_ms(1_000)).await.unwrap(), br#"{"tables":{}}"#);
+
+    let (_runtime, module) = load(&Config::default(), PROXY);
+    let result = module.describe(TestHost::default(), in_ms(1_000)).await;
+    assert!(matches!(result, Err(CallError::Abi(_))), "{result:?}");
+}

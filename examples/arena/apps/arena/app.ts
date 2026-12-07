@@ -20,13 +20,13 @@ export default defineApp({
   },
   commands: {
     match: command("match", {
-      handler: async (ctx) => {
-        await ctx.player.message(await ctx.session.call(matchStatus, {}));
+      handler: (ctx) => {
+        ctx.player.message(ctx.session.call(matchStatus, {}));
       },
     }),
     lobby: command("lobby", {
-      handler: async (ctx) => {
-        await ctx.routing.enter(apps.lobby.destinations.main);
+      handler: (ctx) => {
+        ctx.routing.enter(apps.lobby.destinations.main);
       },
     }),
   },

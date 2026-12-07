@@ -1,7 +1,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::engine::DeploymentId;
 use chunk_contract::{Contracts, Deployment, Function, FunctionKind, RuntimeProfile, Schema, Visibility};
-use chunk_js::DeploymentId;
 use chunk_store::{Job, JobState, SqliteStore, Storage};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -24,19 +24,10 @@ fn call(version: &str, function: &str, player: &str, arguments: serde_json::Valu
         caller: json!({"player":player}).into(),
     }
 }
-pub(super) fn deployment(id: &str, increment: i32) -> Deployment {
-    let schedule: Schema = serde_json::from_value(
-        json!({"type":"object","fields":{"at":{"schema":{"type":"integer"}},"delay":{"schema":{"type":"integer"}}}}),
-    )
-    .unwrap();
-    let retry: Schema = serde_json::from_value(json!({"type":"object","fields":{"at":{"schema":{"type":"integer"}},"id":{"schema":{"type":"string"}},"ack":{"schema":{"type":"boolean"}}}})).unwrap();
-    Deployment {
-        contracts: Contracts::default(),
-        contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: RuntimeProfile::TransactionalV1,
-        id: id.into(),
-        source: format!(
-            r"
+/// The source of a deployment whose mutations add `increment`.
+fn source(increment: i32) -> String {
+    format!(
+        r"
 export function read(ctx) {{ return ctx.db.get('counts',ctx.caller.player)?.value ?? 0; }}
 export function increment(ctx) {{ const value=read(ctx)+{increment}; ctx.db.put('counts',ctx.caller.player,{{value}}); return value; }}
 export function foreground(ctx) {{ return increment(ctx); }}
@@ -46,11 +37,25 @@ export function badTarget(ctx,args) {{ ctx.db.put('counts',ctx.caller.player,{{v
 export function badArgs(ctx,args) {{ ctx.db.put('counts',ctx.caller.player,{{value:90}}); return ctx.scheduler.runAt(args.at,'flow','wrong'); }}
 export function overflow(ctx,args) {{ for(let i=0;i<17;i++) schedule(ctx,args); return 'bad'; }}
 export function querySchedule(ctx,args) {{ return ctx.scheduler.runAt(args.at,'flow',args.delay); }}
-export async function flow(ctx,delay) {{ await ctx.runMutation('increment',null); await ctx.sleep(delay); await ctx.runMutation('increment',null); return ctx.invocationId; }}
+export function flow(ctx,delay) {{ ctx.runMutation('increment',null); ctx.sleep(delay); ctx.runMutation('increment',null); return ctx.invocationId; }}
 export function cancel(ctx,id) {{ ctx.scheduler.cancel(id); return null; }}
 export function retry(ctx,args) {{ ctx.scheduler.retry(args.id,args.at,args.ack); return null; }}
 "
-        ),
+    )
+}
+
+pub(super) fn deployment(id: &str, increment: i32) -> Deployment {
+    let schedule: Schema = serde_json::from_value(
+        json!({"type":"object","fields":{"at":{"schema":{"type":"integer"}},"delay":{"schema":{"type":"integer"}}}}),
+    )
+    .unwrap();
+    let retry: Schema = serde_json::from_value(json!({"type":"object","fields":{"at":{"schema":{"type":"integer"}},"id":{"schema":{"type":"string"}},"ack":{"schema":{"type":"boolean"}}}})).unwrap();
+    Deployment {
+        contracts: Contracts::default(),
+        contract_version: chunk_contract::CONTRACT_VERSION,
+        runtime_profile: RuntimeProfile::WasmV1,
+        id: id.into(),
+        module: crate::tests::module(&source(increment)),
         tables: serde_json::from_value(json!({"counts":{"fields":{"value":{"schema":{"type":"integer"}}}}})).unwrap(),
         functions: [
             ("read", FunctionKind::Query, Visibility::Public, Schema::Null, Schema::Integer),
@@ -235,7 +240,8 @@ async fn exhausted_action_capacity_leaves_due_jobs_pending_until_a_worker_is_ava
     let directory = tempfile::tempdir().unwrap();
     let backend = backend(&directory);
     let mut version = deployment("old", 1);
-    version.source.push_str("\nexport async function wait(ctx) { await ctx.sleep(30000); return null; }");
+    version.module =
+        crate::tests::module(&format!("{}\nexport function wait(ctx) {{ ctx.sleep(30000); return null; }}", source(1)));
     version.functions.insert(
         "wait".into(),
         Function {

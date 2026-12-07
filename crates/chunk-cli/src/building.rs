@@ -69,7 +69,12 @@ pub(crate) async fn run(options: Options) -> io::Result<()> {
     chunk_service::run(|stop| async move {
         let project = prepare(&options)?;
         cliclack::log::info("Building application release…")?;
-        let built = execute(&project, BuildMode::Release, stop, Progress::default()).await?;
+        let progress = Progress::new(|event| {
+            if let Event::Started(Phase::Toolchain) = event {
+                let _ = cliclack::log::step(format!("{}…", Phase::Toolchain.detail()));
+            }
+        });
+        let built = execute(&project, BuildMode::Release, stop, progress).await?;
         warn_irreversible(&project.root.join(".chunk/build/backend/contract.json"))?;
         let release = built.release.archive.as_ref().unwrap_or(&built.release.directory);
         cliclack::log::success(format!(
@@ -89,6 +94,13 @@ pub(crate) async fn execute(
     progress: Progress,
 ) -> io::Result<Built> {
     cancelled(&stop)?;
+    if chunk_build::scriptc::Toolchain::cached()?.is_none() {
+        let started = Instant::now();
+        progress.emit(Event::Started(Phase::Toolchain));
+        tokio::task::spawn_blocking(chunk_build::scriptc::Toolchain::install).await.map_err(io::Error::other)??;
+        progress.emit(Event::Finished(Phase::Toolchain, started.elapsed()));
+        cancelled(&stop)?;
+    }
     let started = Instant::now();
     progress.emit(Event::Started(Phase::Compile));
     gradle::run(&project.root, &std::env::current_exe()?, mode, project.frozen, &stop, &progress).await?;

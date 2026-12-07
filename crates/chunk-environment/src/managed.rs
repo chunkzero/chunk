@@ -543,7 +543,8 @@ impl<'a> Managed<'a> {
         {
             return false;
         }
-        let (Some(backend), Ok(id)) = (self.core.backend(), chunk_js::DeploymentId::new(&desired.deployment_id)) else {
+        let (Some(backend), Ok(id)) = (self.core.backend(), chunk_backend::DeploymentId::new(&desired.deployment_id))
+        else {
             return false;
         };
         if backend.check_deployment(id).await.is_err() {

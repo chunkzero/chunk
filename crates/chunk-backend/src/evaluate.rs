@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::engine::{Cancellation, Execution, Invocation, Mode, transaction::MESSAGE_BYTES};
 use chunk_contract::{Deployment, Function, validate_wire_value};
-use chunk_js::{Cancellation, Execution, Invocation, Mode, transaction::MESSAGE_BYTES};
 use sha2::{Digest, Sha256};
 
 use crate::{

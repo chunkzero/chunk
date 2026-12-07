@@ -2,8 +2,8 @@
 
 use std::sync::{Arc, RwLock};
 
+use crate::engine::Json;
 use chunk_contract::{EffectDestination, MoveRefusal};
-use chunk_js::Json;
 use serde::Deserialize;
 
 /// Moves players for actions. Core serves it with control's moves.

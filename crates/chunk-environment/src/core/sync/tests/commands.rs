@@ -358,25 +358,6 @@ async fn a_newer_subscription_supersedes_the_one_following_a_command() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_command_that_returned_runs_until_its_session_call_settles_and_closing_its_topic_cancels_the_call() {
-    let arrived = arrived().await;
-    let gateway = &arrived.gateway;
-    let operation = gateway.prepare().await;
-    decoded::<CommandStarted>(&gateway.say(&operation, "say detached").await);
-    let mut effects = gateway.follow(&operation).await;
-    next(&mut effects).await;
-    until(|| arrived.jvm.methods().1 > 0).await;
-    // The handler returns 200 ms after the call; the call keeps the command and its topic open.
-    let quiet = tokio::time::timeout(Duration::from_millis(600), effects.message()).await;
-    assert!(quiet.is_err(), "the command finished while its session call was queued");
-    drop(effects);
-    until(|| arrived.jvm.methods().2 > 0).await;
-    assert_eq!(arrived.jvm.methods().0, 0);
-    assert_eq!(returned(&outcome(&mut gateway.follow(&operation).await).await), b"null");
-    arrived.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_command_whose_session_send_was_accepted_holds_its_charge_until_the_send_settles() {
     let arrived = arrived().await;
     let (gateway, backend) = (&arrived.gateway, arrived.fixture.backend.clone());
@@ -408,7 +389,7 @@ async fn core_stopping_cancels_a_sleeping_command_before_it_writes() {
     arrived.fixture.stop.cancel();
     tokio::time::sleep(Duration::from_millis(600)).await;
     let get = chunk_backend::Call {
-        deployment: chunk_js::DeploymentId::new("test").unwrap(),
+        deployment: chunk_backend::DeploymentId::new("test").unwrap(),
         function: "get".into(),
         arguments: serde_json::Value::Null.into(),
         caller: serde_json::json!({"kind": "cli"}).into(),

@@ -8,8 +8,11 @@ use serde_json::{Value, json};
 
 use crate::{migrations::Journal, project::Inventory, quote};
 
-const SOURCES: &[(&str, &str)] = &[
+pub(crate) const SOURCES: &[(&str, &str)] = &[
     ("apps.ts", include_str!("../sdk/src/apps.ts")),
+    ("bridge.ts", include_str!("../sdk/src/bridge.ts")),
+    ("console.ts", include_str!("../sdk/src/console.ts")),
+    ("runtime.ts", include_str!("../sdk/src/runtime.ts")),
     ("index.ts", include_str!("../sdk/src/index.ts")),
     ("commands.ts", include_str!("../sdk/src/commands.ts")),
     ("destinations.ts", include_str!("../sdk/src/destinations.ts")),
@@ -25,6 +28,11 @@ const SOURCES: &[(&str, &str)] = &[
     ("migrations.ts", include_str!("../sdk/src/migrations.ts")),
     ("web.d.ts", include_str!("../sdk/src/web.d.ts")),
 ];
+
+/// The embedded SDK file `name`.
+pub(crate) fn source(name: &str) -> &'static str {
+    SOURCES.iter().find(|(file, _)| *file == name).map(|(_, source)| *source).expect("an embedded SDK file")
+}
 
 /// Materializes the embedded SDK and schema-bound declarations for editor use.
 /// Does not execute project code, type-check, or start services.

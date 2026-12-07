@@ -30,8 +30,8 @@ struct Query {
 /// Subscribes to the queries `arguments` names, each called as `caller` in `deployment`, returning their keys.
 pub(super) async fn subscribe(
     backend: &Backend,
-    deployment: &chunk_js::DeploymentId,
-    caller: &chunk_js::Json,
+    deployment: &chunk_backend::DeploymentId,
+    caller: &chunk_backend::Json,
     arguments: &[u8],
 ) -> Result<(Vec<String>, GroupSubscription), Error> {
     let queries: BTreeMap<String, Query> = serde_json::from_slice(arguments)

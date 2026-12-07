@@ -80,7 +80,7 @@ async fn calls_are_refused_before_they_run_once_the_send_budget_is_nearly_full_b
     // The spinning mutation holds the backend, so the next one is admitted, then waits while the budget runs out.
     let spin = tokio::spawn({
         let backend = backend.clone();
-        let deployment = chunk_js::DeploymentId::new("test").unwrap();
+        let deployment = chunk_backend::DeploymentId::new("test").unwrap();
         let caller = serde_json::json!({"kind": "cli"}).into();
         let call = chunk_backend::Call {
             deployment,

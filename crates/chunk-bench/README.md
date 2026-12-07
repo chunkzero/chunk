@@ -70,9 +70,6 @@ The `fanout` summary reports stream updates, changed entries, encoded bytes, err
 `reply_to_observed_us`, from a write's reply to each prompt stream observing it; pairs still unobserved two seconds
 after the last write are `unobserved_pairs`.
 
-`cargo bench -p chunk-js --bench engines -- target/bench/<run>/bundle` compares chunk-js's engine with a plain V8
-context on a backend workload's compiled bundle.
-
 ## Measurement and output
 
 The target runs in a child process; clients and synthetic services run in the parent, and their CPU and memory are
@@ -92,7 +89,8 @@ Each run writes to `target/bench/<timestamp>-<pid>/`:
 - `summary.json`: counts, error categories, latency and scheduler-delay percentiles, throughput and resource samples.
 - `warmup-*.hdr` and `measured-*.hdr`: HdrHistogram V2 data in microseconds (`latency`, `success`, `scheduler`), plus
   `measured-phase-<name>-ns.hdr` for backend phases and `measured-observed.hdr` for `sync-queries`.
-- `bundle/`, for backend workloads: the compiled `source.mjs`, its source map, `contract.json` and `deployment.json`.
+- `bundle/`, for backend workloads: the compiled `backend.wasm`, `contract.json` and `deployment.json`, which the module
+  stays beside.
 - `failure.json`, if setup, warmup or shutdown fails. A measured overload can still exit successfully; read the failure
   and drop counts, not just the exit status.
 

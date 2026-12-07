@@ -31,6 +31,7 @@ pub(crate) struct ModuleInner<H: Host> {
     pub(crate) pre: InstancePre<State<H>>,
     pub(crate) reactor: bool,
     pub(crate) init: bool,
+    pub(crate) describe: bool,
     hash: [u8; 32],
 }
 
@@ -87,10 +88,10 @@ impl<H: Host> Runtime<H> {
         }
         let module =
             wasmtime::Module::new(&self.shared.engine, wasm).map_err(|error| Error::Compile(error.to_string()))?;
-        let (reactor, init) = check_exports(&module)?;
+        let Exports { reactor, init, describe } = check_exports(&module)?;
         let linker = self.link(&module)?;
         let pre = linker.instantiate_pre(&module).map_err(|error| Error::Abi(error.to_string()))?;
-        let inner = Arc::new(ModuleInner { shared: self.shared.clone(), pre, reactor, init, hash });
+        let inner = Arc::new(ModuleInner { shared: self.shared.clone(), pre, reactor, init, describe, hash });
         let mut modules = self.modules.lock().unwrap_or_else(PoisonError::into_inner);
         modules.retain(|_, module| module.strong_count() > 0);
         if let Some(existing) = modules.get(&hash).and_then(Weak::upgrade) {
@@ -136,9 +137,16 @@ impl<H: Host> Runtime<H> {
     }
 }
 
-/// Validates the exports the runtime calls and reports whether the module
-/// exports `_initialize` and `chunk_init`.
-fn check_exports(module: &wasmtime::Module) -> Result<(bool, bool), Error> {
+/// Which optional exports a module has.
+struct Exports {
+    reactor: bool,
+    init: bool,
+    describe: bool,
+}
+
+/// Validates the exports the runtime calls and reports which optional ones the
+/// module has.
+fn check_exports(module: &wasmtime::Module) -> Result<Exports, Error> {
     match module.get_export("memory") {
         Some(ExternType::Memory(memory)) if !memory.is_64() && !memory.is_shared() => {}
         _ => return Err(Error::Abi("missing a 32-bit `memory` export".into())),
@@ -147,18 +155,24 @@ fn check_exports(module: &wasmtime::Module) -> Result<(bool, bool), Error> {
         Some(ExternType::Func(ty)) => Some((ty.params().collect::<Vec<_>>(), ty.results().collect::<Vec<_>>())),
         _ => None,
     };
-    match signature("chunk_invoke") {
-        Some((params, results)) if params.is_empty() && matches!(results[..], [wasmtime::ValType::F64]) => {}
-        _ => {
-            return Err(Error::Abi("missing a `chunk_invoke: () -> f64` export".into()));
-        }
+    let status = |name| match signature(name) {
+        None => Ok(false),
+        Some((params, results)) if params.is_empty() && matches!(results[..], [wasmtime::ValType::F64]) => Ok(true),
+        Some(_) => Err(Error::Abi(format!("`{name}` must be () -> f64"))),
+    };
+    if !status("chunk_invoke")? {
+        return Err(Error::Abi("missing a `chunk_invoke: () -> f64` export".into()));
     }
     let optional = |name| match signature(name) {
         None => Ok(false),
         Some((params, results)) if params.is_empty() && results.is_empty() => Ok(true),
         Some(_) => Err(Error::Abi(format!("`{name}` must be () -> ()"))),
     };
-    Ok((optional("_initialize")?, optional("chunk_init")?))
+    Ok(Exports {
+        reactor: optional("_initialize")?,
+        init: optional("chunk_init")?,
+        describe: status("chunk_describe")?,
+    })
 }
 
 impl<H: Host> Module<H> {

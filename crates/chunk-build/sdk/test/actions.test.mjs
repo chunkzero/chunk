@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { action, internalAction, mutation, query, v } from "../src/index.ts";
 
-test("actions expose scoped typed calls, preserving caller and invocation identity", async () => {
+test("actions expose scoped typed calls, preserving caller and invocation identity", () => {
   const reference = {
     path: "profiles/read",
     kind: "query",
@@ -14,20 +14,20 @@ test("actions expose scoped typed calls, preserving caller and invocation identi
   const definition = action.withContext(({ caller }) => ({ player: caller.player }))({
     args: {},
     returns: v.string(),
-    handler: async (ctx) => {
+    handler: (ctx) => {
       assert.equal("db" in ctx, false);
       assert.equal(ctx.invocationId, "action-1");
-      await ctx.sleep(10);
+      ctx.sleep(10);
       return ctx.runQuery(reference, { count: 2 });
     },
   });
   assert.equal(definition.contract.kind, "action");
-  const result = await definition.handler(
+  const result = definition.handler(
     {
       caller: { player: "alice" },
       invocationId: "action-1",
-      sleep: async (milliseconds) => calls.push(milliseconds),
-      runQuery: async (path, args) => {
+      sleep: (milliseconds) => calls.push(milliseconds),
+      runQuery: (path, args) => {
         calls.push([path, args]);
         return "alice";
       },
@@ -39,7 +39,7 @@ test("actions expose scoped typed calls, preserving caller and invocation identi
   assert.equal(internalAction({ args: {}, returns: v.null(), handler: () => null }).contract.visibility, "internal");
 });
 
-test("action references validate kind, arguments and results before application consumption", async () => {
+test("action references validate kind, arguments and results before application consumption", () => {
   const reference = {
     path: "profiles/read",
     kind: "query",
@@ -48,15 +48,15 @@ test("action references validate kind, arguments and results before application 
   };
   const invoke = (ref, args, result) =>
     action({ args: {}, returns: v.string(), handler: (ctx) => ctx.runQuery(ref, args) }).handler(
-      { caller: null, invocationId: "one", runQuery: async () => result },
+      { caller: null, invocationId: "one", runQuery: () => result },
       {},
     );
-  await assert.rejects(invoke({ ...reference, kind: "mutation" }, { count: 1 }, "okay"), /kind/);
-  await assert.rejects(invoke(reference, { count: "wrong" }, "okay"));
-  await assert.rejects(invoke(reference, { count: 1 }, 12));
+  assert.throws(() => invoke({ ...reference, kind: "mutation" }, { count: 1 }, "okay"), /kind/);
+  assert.throws(() => invoke(reference, { count: "wrong" }, "okay"));
+  assert.throws(() => invoke(reference, { count: 1 }, 12));
 });
 
-test("actions read env and fetch through the raw capability, failing on refused or uncertain effects", async () => {
+test("actions read env and fetch through the raw capability, failing on refused or uncertain effects", () => {
   const requests = [];
   const outcomes = [
     { state: "completed", url: "https://example.com/paid", status: 200, headers: { a: "b" }, body: '{"paid":true}' },
@@ -65,14 +65,14 @@ test("actions read env and fetch through the raw capability, failing on refused 
   const work = action({
     args: {},
     returns: v.string(),
-    handler: async (ctx) => {
-      const response = await ctx.fetch(new URL("https://example.com/status"), {
+    handler: (ctx) => {
+      const response = ctx.fetch(new URL("https://example.com/status"), {
         method: "POST",
         headers: { authorization: ctx.env.TOKEN },
       });
       assert.deepEqual([response.url, response.ok, response.headers], ["https://example.com/paid", true, { a: "b" }]);
-      assert.deepEqual(await response.json(), { paid: true });
-      await assert.rejects(ctx.fetch("http://10.0.0.1/"), /refused/);
+      assert.deepEqual(response.json(), { paid: true });
+      assert.throws(() => ctx.fetch("http://10.0.0.1/"), /refused/);
       return ctx.env.GREETING;
     },
   });
@@ -80,27 +80,27 @@ test("actions read env and fetch through the raw capability, failing on refused 
     caller: null,
     invocationId: "one",
     env: { GREETING: "hello", TOKEN: "fixture-token" },
-    fetch: async (request) => {
+    fetch: (request) => {
       requests.push(request);
       return outcomes.shift();
     },
   };
-  assert.equal(await work.handler(raw, {}), "hello");
+  assert.equal(work.handler(raw, {}), "hello");
   assert.deepEqual(requests, [
     { method: "POST", headers: { authorization: "fixture-token" }, url: "https://example.com/status" },
     { url: "http://10.0.0.1/" },
   ]);
 });
 
-test("actions move players through the platform, and queries and mutations cannot", async () => {
+test("actions move players through the platform, and queries and mutations cannot", () => {
   const player = "00000000-0000-0000-0000-000000000001";
   const destination = { key: "arena", session_type: "arena/default", machine_profile: "small" };
   const requests = [];
   const relocate = action({
     args: {},
     returns: v.string(),
-    handler: async (ctx) => {
-      const moved = await ctx.routing.move(player, destination);
+    handler: (ctx) => {
+      const moved = ctx.routing.move(player, destination);
       return moved.state === "accepted" ? moved.operationId : moved.reason;
     },
   });
@@ -109,16 +109,16 @@ test("actions move players through the platform, and queries and mutations canno
       {
         caller: null,
         invocationId: "one",
-        platform: async (request) => {
+        platform: (request) => {
           requests.push(request);
           return outcome;
         },
       },
       {},
     );
-  assert.equal(await run({ state: "accepted", operationId: "action/one/platform/1" }), "action/one/platform/1");
-  assert.equal(await run({ state: "refused", reason: "full" }), "full");
-  await assert.rejects(run({ state: "refused", reason: "busy" }));
+  assert.equal(run({ state: "accepted", operationId: "action/one/platform/1" }), "action/one/platform/1");
+  assert.equal(run({ state: "refused", reason: "full" }), "full");
+  assert.throws(() => run({ state: "refused", reason: "busy" }));
   assert.deepEqual(requests[0], { kind: "move", player, destination });
 
   for (const define of [query, mutation]) {

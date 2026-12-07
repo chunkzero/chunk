@@ -1,50 +1,57 @@
 use std::{fmt::Write, time::Duration};
 
+use crate::engine::DeploymentId;
 use chunk_contract::{Contracts, Deployment, Function, FunctionKind, RuntimeProfile, Schema, Visibility};
-use chunk_js::DeploymentId;
 use chunk_store::SqliteStore;
 use serde_json::json;
 
 use crate::{ActionEffects, ActionHandle, ActionStatus, Backend, Call, Error, Limit, limits::ACTION_BYTES};
 
-fn deployment(id: &str, increment: i32) -> Deployment {
-    let mut deployment = Deployment {
-        contracts: Contracts::default(),
-        contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: RuntimeProfile::TransactionalV1,
-        id: id.into(),
-        source: format!(
-            r"
+/// The source of a deployment whose mutations add `increment`.
+fn source(increment: i32) -> String {
+    let mut source = format!(
+        r"
 export function read(ctx) {{ return ctx.db.get('counts',ctx.caller.player)?.value ?? 0; }}
 export function increment(ctx) {{ const value=read(ctx)+{increment}; ctx.db.put('counts',ctx.caller.player,{{value}}); return value; }}
 export function canFinish(ctx) {{ return (ctx.db.get('counts','release-'+ctx.caller.player)?.value ?? 0) > 0; }}
-export async function flow(ctx, delay) {{
-  if ('db' in ctx || typeof fetch !== 'undefined' || typeof setTimeout !== 'undefined') throw Error('ambient capability');
-  await ctx.runMutation('increment', null);
+export function flow(ctx, delay) {{
+  if ('db' in ctx) throw Error('ambient capability');
+  ctx.runMutation('increment', null);
   if (delay < 0) {{
-    while (!await ctx.runQuery('canFinish', null)) await ctx.sleep(100);
-  }} else await ctx.sleep(delay);
-  await ctx.runMutation('increment', null);
+    while (!ctx.runQuery('canFinish', null)) ctx.sleep(100);
+  }} else ctx.sleep(delay);
+  ctx.runMutation('increment', null);
   return ctx.runQuery('privateRead', null);
 }}
-export async function tooMany(ctx) {{ await Promise.all(Array.from({{length:9}},()=>ctx.sleep(1000))); return 0; }}
-export async function spin(ctx) {{ await ctx.runMutation('increment', null); while(true) {{}} }}
+export function spin(ctx) {{ ctx.runMutation('increment', null); while(true) {{}} }}
 "
-        ),
+    );
+    for (index, export) in ["read", "read", "increment", "increment", "flow", "spin", "canFinish"].iter().enumerate() {
+        write!(source, "\nexport const f{index} = {export};").unwrap();
+    }
+    source
+}
+
+fn deployment(id: &str, increment: i32) -> Deployment {
+    Deployment {
+        contracts: Contracts::default(),
+        contract_version: chunk_contract::CONTRACT_VERSION,
+        runtime_profile: RuntimeProfile::WasmV1,
+        id: id.into(),
+        module: crate::tests::module(&source(increment)),
         tables: serde_json::from_value(json!({"counts":{"fields":{"value":{"schema":{"type":"integer"}}}}})).unwrap(),
         functions: [
-            ("read", "read", FunctionKind::Query, Visibility::Public),
-            ("privateRead", "read", FunctionKind::Query, Visibility::Internal),
-            ("increment", "increment", FunctionKind::Mutation, Visibility::Internal),
-            ("publicIncrement", "increment", FunctionKind::Mutation, Visibility::Public),
-            ("flow", "flow", FunctionKind::Action, Visibility::Public),
-            ("tooMany", "tooMany", FunctionKind::Action, Visibility::Public),
-            ("spin", "spin", FunctionKind::Action, Visibility::Public),
-            ("canFinish", "canFinish", FunctionKind::Query, Visibility::Internal),
+            ("read", FunctionKind::Query, Visibility::Public),
+            ("privateRead", FunctionKind::Query, Visibility::Internal),
+            ("increment", FunctionKind::Mutation, Visibility::Internal),
+            ("publicIncrement", FunctionKind::Mutation, Visibility::Public),
+            ("flow", FunctionKind::Action, Visibility::Public),
+            ("spin", FunctionKind::Action, Visibility::Public),
+            ("canFinish", FunctionKind::Query, Visibility::Internal),
         ]
         .into_iter()
         .enumerate()
-        .map(|(index, (name, _export, kind, visibility))| {
+        .map(|(index, (name, kind, visibility))| {
             // Deployment manifests require a unique export per descriptor.
             (
                 name.into(),
@@ -58,13 +65,7 @@ export async function spin(ctx) {{ await ctx.runMutation('increment', null); whi
             )
         })
         .collect(),
-    };
-    for (index, export) in
-        ["read", "read", "increment", "increment", "flow", "tooMany", "spin", "canFinish"].iter().enumerate()
-    {
-        write!(deployment.source, "\nexport const f{index} = {export};").unwrap();
     }
-    deployment
 }
 
 fn call(version: &str, function: &str, player: &str, arguments: serde_json::Value) -> Call {
@@ -137,7 +138,7 @@ async fn an_action_is_in_flight_from_its_start_until_its_outcome() {
 #[tokio::test]
 async fn actions_are_refused_once_queued_ones_wait_too_long_for_the_budget() {
     let directory = tempfile::tempdir().unwrap();
-    let backend = budgeted(&directory, 2 * chunk_js::Limits::default().heap_bytes);
+    let backend = budgeted(&directory, 2 * crate::engine::Limits::default().heap_bytes);
     backend.deploy(deployment("old", 1)).await.unwrap();
     let held = [hold(&backend, "a").await, hold(&backend, "b").await];
     let queued = {
@@ -164,7 +165,7 @@ async fn actions_are_refused_once_queued_ones_wait_too_long_for_the_budget() {
 #[tokio::test]
 async fn queued_duplicates_join_the_action_their_first_start_launches() {
     let directory = tempfile::tempdir().unwrap();
-    let backend = budgeted(&directory, 2 * chunk_js::Limits::default().heap_bytes);
+    let backend = budgeted(&directory, 2 * crate::engine::Limits::default().heap_bytes);
     backend.deploy(deployment("old", 1)).await.unwrap();
     let (mut finishing, _held) = (hold(&backend, "a").await, hold(&backend, "b").await);
     let id = backend.allocate_action_id().await.unwrap();
@@ -190,7 +191,7 @@ async fn queued_duplicates_join_the_action_their_first_start_launches() {
 #[tokio::test]
 async fn cancelled_queued_starts_release_their_request_memory_while_actions_run() {
     let directory = tempfile::tempdir().unwrap();
-    let backend = budgeted(&directory, chunk_js::Limits::default().heap_bytes);
+    let backend = budgeted(&directory, crate::engine::Limits::default().heap_bytes);
     backend.deploy(deployment("old", 1)).await.unwrap();
     let id = backend.allocate_action_id().await.unwrap();
     let held = backend.start_action(id, call("old", "flow", "held", json!(30_000))).await.unwrap();
@@ -282,11 +283,6 @@ async fn cancellation_expires_sleep_and_cpu_scopes_without_undoing_committed_wor
         assert!(tokio::time::timeout(Duration::from_secs(2), action.outcome()).await.unwrap().is_err());
         assert_eq!(&*backend.query(call("old", "read", function, json!(null))).await.unwrap().json, "1");
     }
-    let mut exhausted = backend
-        .start_action(backend.allocate_action_id().await.unwrap(), call("old", "tooMany", "alice", json!(null)))
-        .await
-        .unwrap();
-    assert!(exhausted.outcome().await.unwrap_err().to_string().contains("capacity"));
 }
 
 #[tokio::test]
@@ -317,8 +313,10 @@ async fn finished_action_outcomes_stay_retained_within_budget() {
     let directory = tempfile::tempdir().unwrap();
     let backend = backend(&directory);
     let mut version = deployment("old", 1);
-    version.source.push_str("\nexport function complete() { return 42; }");
-    version.source.push_str("\nexport function large(ctx, text) { return text; }");
+    version.module = crate::tests::module(&format!(
+        "{}\nexport function complete() {{ return 42; }}\nexport function large(ctx, text) {{ return text; }}",
+        source(1)
+    ));
     version.functions.insert(
         "large".into(),
         Function {

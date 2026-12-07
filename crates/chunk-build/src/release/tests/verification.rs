@@ -30,13 +30,14 @@ fn unpacked_releases_verify_and_reject_tampering() {
         }
     }
 
-    let map = directory.join("source.mjs.map");
-    fs::write(&map, b"tampered").unwrap();
+    let module = directory.join("backend.wasm");
+    let original = fs::read(&module).unwrap();
+    fs::write(&module, b"\0asm tampered").unwrap();
     assert!(verify_release(&directory).unwrap_err().to_string().contains("differ from its ID"));
-    fs::write(&map, b"{}").unwrap();
+    fs::write(&module, original).unwrap();
     let backend = directory.join("backend.json");
     let mut bundle: Value = serde_json::from_slice(&fs::read(&backend).unwrap()).unwrap();
-    bundle["source"] = json!("export function status() { return 2; }");
+    bundle["functions"]["status"]["export"] = json!("other");
     fs::write(&backend, serde_json::to_vec(&bundle).unwrap()).unwrap();
     assert!(verify_release(&directory).unwrap_err().to_string().contains("backend.json differs"));
 }
@@ -55,14 +56,14 @@ fn installs_keep_what_verifies_and_replace_tampered_installs() {
 
     install_release(&archive, &digest(&archive), &release.id, &directory).unwrap();
     assert!(matches!(installed_release(&directory, &release.id).unwrap(), Installed::Verified(_)));
-    let map = directory.join("source.mjs.map");
-    fs::write(&map, b"tampered").unwrap();
+    let module = directory.join("backend.wasm");
+    fs::write(&module, b"tampered").unwrap();
     let Installed::Invalid(error) = installed_release(&directory, &release.id).unwrap() else { panic!() };
     assert!(error.to_string().contains("differ from its ID"), "{error}");
     let mut corrupt = digest(&archive);
     corrupt.size -= 1;
     assert!(install_release(&archive, &corrupt, &release.id, &directory).is_err());
-    assert_eq!(fs::read(&map).unwrap(), b"tampered");
+    assert_eq!(fs::read(&module).unwrap(), b"tampered");
 
     assert_eq!(install_release(&archive, &digest(&archive), &release.id, &directory).unwrap().id, release.id);
     assert!(matches!(installed_release(&directory, &release.id).unwrap(), Installed::Verified(_)));
@@ -102,8 +103,7 @@ fn verification_rejects_consistently_signed_invalid_releases() {
     let id = publication::digest(files.iter().map(|(name, bytes)| (name.as_str(), bytes.as_slice())));
     let signed = serde_json::to_vec(&Manifest { id: &id, metadata: &metadata }).unwrap();
     fs::write(directory.join("release.json"), signed).unwrap();
-    let source = String::from_utf8(files["source.mjs"].clone()).unwrap();
-    let mut backend = verify::deployment(source, serde_json::from_value(contract).unwrap());
+    let mut backend = verify::deployment(files["backend.wasm"].clone(), serde_json::from_value(contract).unwrap());
     backend.id = id;
     fs::write(directory.join("backend.json"), serde_json::to_vec(&backend).unwrap()).unwrap();
 

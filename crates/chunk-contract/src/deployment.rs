@@ -11,11 +11,12 @@ const SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RuntimeProfile {
-    /// `source` is a JavaScript module the backend runs on V8.
-    TransactionalV1,
-    /// `source` is a chunk-wasm module, base64-encoded.
+    /// `module` is a chunk-wasm module that scriptc compiled from the SDK.
     WasmV1,
 }
+
+/// The largest deployment module.
+pub const MODULE_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -42,15 +43,18 @@ pub struct Function {
     pub result: Schema,
 }
 
-/// Immutable bundle and language-independent metadata. Paths identify functions;
+/// An immutable module and language-independent metadata. Paths identify functions;
 /// schema composition keys identify environment tables across deployments.
+///
+/// The JSON form leaves out the module, which releases and stores keep beside it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Deployment {
     pub contract_version: u32,
     pub runtime_profile: RuntimeProfile,
     pub id: String,
-    pub source: String,
+    #[serde(skip)]
+    pub module: Vec<u8>,
     pub tables: DatabaseSchema,
     pub functions: BTreeMap<String, Function>,
     #[serde(flatten)]
@@ -85,7 +89,10 @@ impl Deployment {
         if self.id.is_empty() || self.id.len() > 128 || self.id.contains('\0') {
             return Err("invalid deployment id");
         }
-        if self.source.len() > 4 * 1024 * 1024
+        if !self.module.starts_with(b"\0asm") {
+            return Err("deployment module is not WebAssembly");
+        }
+        if self.module.len() > MODULE_BYTES
             || self.functions.len() > 256
             || serde_json::to_vec(self).map_err(|_| "invalid deployment")?.len() > 5 * 1024 * 1024
         {

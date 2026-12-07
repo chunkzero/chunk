@@ -4,7 +4,7 @@ import test from "node:test";
 import { command, commandArg, commandRoute, invokeCommand, isCommand } from "../src/commands.ts";
 import { sessionMethod, v } from "../src/index.ts";
 
-test("command routes retain named parser order and independently typed handlers", async () => {
+test("command routes retain named parser order and independently typed handlers", () => {
   let observed;
   const party = command("party", {
     aliases: ["p"],
@@ -30,7 +30,7 @@ test("command routes retain named parser order and independently typed handlers"
       { name: "count", parser: "integer", min: 1, max: 8 },
     ],
   });
-  await party.routes[0].handler({}, { player: "Alex", count: 2 });
+  party.routes[0].handler({}, { player: "Alex", count: 2 });
   assert.deepEqual(observed, { player: "Alex", count: 2 });
   assert.throws(() => party.contract.aliases.push("other"));
 });
@@ -49,18 +49,18 @@ test("command grammar rejects ambiguous routes and unsupported parser shapes", (
   assert.throws(() => command("party", { args: { message: { parser: "minecraft:message" } }, handler }));
 });
 
-test("compiled command adapters preserve authenticated context and route identity", async () => {
+test("compiled command adapters preserve authenticated context and route identity", () => {
   const captured = [];
   const descriptor = command("party", {
     routes: [
       commandRoute(["invite"], {
         args: { target: commandArg.word() },
-        handler: async (ctx, args) => {
+        handler: (ctx, args) => {
           assert.equal(Object.isFrozen(ctx.player), true);
           assert.deepEqual(ctx.caller, { player: "trusted" });
           assert.equal(typeof ctx.routing.enter, "function");
           assert.equal("move" in ctx.routing, false);
-          await ctx.runMutation(
+          ctx.runMutation(
             {
               path: "shared/invite",
               kind: "mutation",
@@ -75,15 +75,15 @@ test("compiled command adapters preserve authenticated context and route identit
   });
   const raw = {
     caller: { player: "trusted" },
-    runMutation: async (path, args) => {
+    runMutation: (path, args) => {
       captured.push([path, args]);
       return null;
     },
   };
   const payload = { route: 0, arguments: { target: "Alex" }, player: { uuid: "id", username: "Other" } };
-  assert.equal(await invokeCommand(descriptor, raw, payload), null);
+  assert.equal(invokeCommand(descriptor, raw, payload), null);
   assert.deepEqual(captured, [["shared/invite", { target: "Alex", from: "id" }]]);
-  await assert.rejects(invokeCommand(descriptor, raw, { ...payload, route: 1 }), /Unknown command route/);
+  assert.throws(() => invokeCommand(descriptor, raw, { ...payload, route: 1 }), /Unknown command route/);
 });
 
 test("literal and argument children need distinct names at the same route prefix", () => {
@@ -96,7 +96,7 @@ test("literal and argument children need distinct names at the same route prefix
   assert.doesNotThrow(() => command("travel", { routes: [route, commandRoute(["public", "list"], { handler })] }));
 });
 
-test("command effects keep captured targets and validate typed method calls", async () => {
+test("command effects keep captured targets and validate typed method calls", () => {
   const method = sessionMethod({
     app: "lobby",
     session: "default",
@@ -106,24 +106,24 @@ test("command effects keep captured targets and validate typed method calls", as
   });
   const requests = [];
   const descriptor = command("greet", {
-    handler: async (ctx) => {
+    handler: (ctx) => {
       assert.equal(ctx.invocationId, "command/one");
-      const receipt = await ctx.player.message("Hello");
+      const receipt = ctx.player.message("Hello");
       assert.deepEqual(receipt, { state: "accepted", operationId: "effect/1" });
-      assert.equal(await ctx.session.call(method, { name: "Alex" }), "Hello Alex");
-      await ctx.session.send(method, { name: "Other" });
-      await ctx.routing.enter({ key: "main", session_type: "lobby/default", machine_profile: "small" });
-      await assert.rejects(ctx.session.call(method, { name: 1 }));
+      assert.equal(ctx.session.call(method, { name: "Alex" }), "Hello Alex");
+      ctx.session.send(method, { name: "Other" });
+      ctx.routing.enter({ key: "main", session_type: "lobby/default", machine_profile: "small" });
+      assert.throws(() => ctx.session.call(method, { name: 1 }));
       assert.throws(() => ctx.player.title("x".repeat(4097)));
       assert.equal(Object.isFrozen(ctx.session), true);
     },
   });
-  await invokeCommand(
+  invokeCommand(
     descriptor,
     {
       caller: { kind: "proxy" },
       invocationId: "command/one",
-      platform: async (request) => {
+      platform: (request) => {
         requests.push(request);
         return request.kind === "session_call"
           ? "Hello Alex"

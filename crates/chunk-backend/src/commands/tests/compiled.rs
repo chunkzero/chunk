@@ -27,8 +27,9 @@ async fn compile_command() -> Deployment {
     let mut metadata: serde_json::Value =
         serde_json::from_slice(&fs::read(output.join("contract.json")).unwrap()).unwrap();
     metadata["id"] = json!("commands");
-    metadata["source"] = json!(fs::read_to_string(output.join("source.mjs")).unwrap());
-    serde_json::from_value(metadata).unwrap()
+    let mut deployment: Deployment = serde_json::from_value(metadata).unwrap();
+    deployment.module = fs::read(output.join("backend.wasm")).unwrap();
+    deployment
 }
 
 #[tokio::test]

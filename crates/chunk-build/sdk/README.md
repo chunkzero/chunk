@@ -37,11 +37,18 @@ A project's backend sources are:
 For example, `export const stats` in `server/players.ts` is `shared/players/stats`. `.mts` files work too.
 
 `chunk build` type-checks these sources with the native TypeScript compiler shipped with the CLI, bundles them with
-Rolldown into one ES module, and runs that module in chunk's bounded JavaScript engine to extract the contract: tables,
-functions, hooks, commands, destinations and session methods. Imports of Node built-ins are rejected. Handlers run on
-embedded V8 with the globals in [`web.d.ts`](src/web.d.ts) (`TextEncoder`, `URL`, `crypto`, `console` and a few more),
-without Node, filesystem or network access. Module top-level code also runs at build time, so keep it free of side
-effects; module globals are not database state.
+Rolldown, and compiles the bundle to WebAssembly with scriptc, which it downloads on the first build. It then asks the
+module for its contract: tables, functions, hooks, commands, destinations and session methods. Imports of Node built-ins
+are rejected. Handlers run with ES2023 and the globals in [`web.d.ts`](src/web.d.ts) (`TextEncoder`, `URL`,
+`crypto.getRandomValues`, `console` and a few more), without Node, filesystem or network access.
+
+The SDK is synchronous: database calls, `runQuery`, `runMutation`, `fetch`, `sleep`, scheduling and command effects
+return their results, and a handler that needs one waits for it. `async` functions, `await`, generators and timers don't
+compile. Module top-level code runs at build time and again at the start of every call, always with the clock at zero,
+no platform access beyond `console`, and the same log, memory and time limits as a query, so it declares the same thing
+both times; keep it cheap and free of side effects; module globals are not state, and nothing survives from one call to
+the next. Top-level code can't use randomness (`Math.random`, `crypto`): the build fails if it does, and handlers draw
+from the invocation's seed.
 
 ## Schema
 
@@ -179,7 +186,7 @@ an explicit `null` in an optional field is treated as absent. `Infer<typeof vali
 ### Context providers
 
 `.withContext(provider)` returns a builder whose handlers receive extra fields. Providers run in order on every
-invocation, share its reader or writer, may be async, and can reject the call by throwing:
+invocation, share its reader or writer, and can reject the call by throwing:
 
 ```ts
 import { query, v } from "#chunk";
@@ -247,8 +254,8 @@ under `chunk dev`.
 export const checkout = action({
   args: { item: v.string() },
   returns: v.boolean(),
-  handler: async (ctx, { item }) => {
-    const response = await ctx.fetch("https://store.example.com/v1/checkout", {
+  handler: (ctx, { item }) => {
+    const response = ctx.fetch("https://store.example.com/v1/checkout", {
       method: "POST",
       headers: { authorization: `Bearer ${ctx.env.STORE_API_KEY}`, "content-type": "application/json" },
       body: JSON.stringify({ item }),
@@ -275,12 +282,12 @@ a lost result may still have taken effect.
 policy like a command's `ctx.routing.enter`:
 
 ```ts
-const result = await ctx.routing.move(player, apps.arena.destinations.large);
+const result = ctx.routing.move(player, apps.arena.destinations.large);
 if (result.state === "refused") console.log(result.reason);
 ```
 
-It resolves to `{ state: "accepted", operationId }` once the move is queued; the player's gateway then carries it out,
-and the destination's login and `player.beforeMove` hooks may still turn the player away. Otherwise it resolves to
+It returns `{ state: "accepted", operationId }` once the move is queued; the player's gateway then carries it out, and
+the destination's login and `player.beforeMove` hooks may still turn the player away. Otherwise it returns
 `{ state: "refused", reason }`, where `reason` is `"offline"`, `"stale"` (the player is still arriving or already
 moving), `"full"` (a `"reject"` destination whose one session is full) or `"unknown_destination"` (the release declares
 no such destination). Only actions move players; queries, mutations, hooks and commands can't.
@@ -410,9 +417,9 @@ import { apps } from "#chunk/apps";
 
 export const travel = command("travel", {
   args: { destination: commandArg.word({ suggestions: ["lobby", "arena"] }) },
-  handler: async (ctx, { destination }) => {
+  handler: (ctx, { destination }) => {
     const selected = destination === "lobby" ? apps.lobby.destinations.main : apps.arena.destinations.standard;
-    await ctx.routing.enter(selected);
+    ctx.routing.enter(selected);
   },
 });
 ```
@@ -426,9 +433,10 @@ are `aliases`, `permission` (a query reference taking `{}` and returning `boolea
 
 Handlers get the action context, without `routing.move`, plus `ctx.player` (`uuid`, `username`, `message(text)`,
 `actionBar(text)`, `title(title, subtitle?)`), `ctx.routing.enter(destination)`, and `ctx.session.call(method, args)` or
-`ctx.session.send(method, args)` for session methods. Effects resolve to `{ state: "accepted", operationId }`, which
-means the gateway accepted them, not that the player saw them. A backend command must not share a name or alias with the
-app's JVM commands; on a clash the gateway logs a warning and players see only the JVM's commands.
+`ctx.session.send(method, args)` for session methods. Effects return `{ state: "accepted", operationId }`, which means
+the gateway accepted them, not that the player saw them. Each effect waits for the gateway before the handler continues,
+so a command's effects run one at a time. A backend command must not share a name or alias with the app's JVM commands;
+on a clash the gateway logs a warning and players see only the JVM's commands.
 
 ### Session methods
 
@@ -450,8 +458,8 @@ export const population = sessionMethod({
 
 The JVM build generates a `SessionMethods.Lobby.Default.Population` interface for the session class to implement; see
 the [Gradle plugin](../../../jvm/gradle-plugin/README.md#session-methods). A command calls it with
-`await ctx.session.call(population, {})`, which targets the session the player was in when the command started. The
-method runs on that session's tick thread. A lost reply leaves its effect unknown, and nothing retries it automatically.
+`ctx.session.call(population, {})`, which targets the session the player was in when the command started. The method
+runs on that session's tick thread. A lost reply leaves its effect unknown, and nothing retries it automatically.
 
 Destinations that do not belong to an app can be declared with
 `defineDestination({ key, session_type, machine_profile })` as named exports of `server/destinations.ts`.

@@ -62,10 +62,12 @@ CLI and the checkout must have the same version.
 
 ### `build`
 
-`chunk build` runs the project's Gradle wrapper with `chunkArtifacts`, passing its own executable as
-`-Pchunk.executable`, so Gradle's backend compilation and client generation use the same CLI. It then publishes the
-release directory and its archive into `PROJECT/dist`, or into `--output DIR`, and prints the archive's path. A failed
-or cancelled Gradle build publishes nothing. [`chunk-build`](../chunk-build/README.md) describes what a release holds.
+`chunk build` first downloads the pinned scriptc toolchain, which compiles backend code to WebAssembly, if this machine
+doesn't have it yet (about 220 MB, once; `chunk dev` does the same). It then runs the project's Gradle wrapper with
+`chunkArtifacts`, passing its own executable as `-Pchunk.executable`, so Gradle's backend compilation and client
+generation use the same CLI. It then publishes the release directory and its archive into `PROJECT/dist`, or into
+`--output DIR`, and prints the archive's path. A failed or cancelled Gradle build publishes nothing.
+[`chunk-build`](../chunk-build/README.md) describes what a release holds.
 
 ### `dev`
 

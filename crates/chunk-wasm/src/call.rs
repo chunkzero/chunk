@@ -65,14 +65,40 @@ impl<H: Host> Module<H> {
     ///
     /// Returns which way the call failed; see [`CallError`].
     pub async fn call(&self, host: H, function: &str, args: &[u8], deadline: Instant) -> Result<Vec<u8>, CallError> {
+        let limit = self.inner.shared.limits.message;
+        if function.len() > limit || args.len() > limit {
+            return Err(CallError::MessageTooLarge);
+        }
+        self.run(host, "chunk_invoke", [function.as_bytes().to_vec(), args.to_vec()], deadline).await
+    }
+
+    /// Runs the module's `chunk_describe` export in a fresh instance, returning
+    /// its output. Builds call this once to read what a module declares.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::call`], and [`CallError::Abi`] when the module has no
+    /// `chunk_describe`.
+    pub async fn describe(&self, host: H, deadline: Instant) -> Result<Vec<u8>, CallError> {
+        if !self.inner.describe {
+            return Err(CallError::Abi("the module exports no chunk_describe".into()));
+        }
+        self.run(host, "chunk_describe", [], deadline).await
+    }
+
+    /// Instantiates the module, initializes it, queues `inputs` and calls
+    /// `export`, a `() -> f64` that reports through `chunk.output`.
+    async fn run<const N: usize>(
+        &self,
+        host: H,
+        export: &str,
+        inputs: [Vec<u8>; N],
+        deadline: Instant,
+    ) -> Result<Vec<u8>, CallError> {
         if Instant::now() >= deadline {
             return Err(CallError::Deadline);
         }
         let module = &self.inner;
-        let limit = module.shared.limits.message;
-        if function.len() > limit || args.len() > limit {
-            return Err(CallError::MessageTooLarge);
-        }
         let state = State { host, deadline, pending: VecDeque::new(), output: None, limits: module.shared.limits };
         let mut store = Store::new(&module.shared.engine, state);
         store.limiter(|state| &mut state.limits);
@@ -98,25 +124,26 @@ impl<H: Host> Module<H> {
         if !store.data().pending.is_empty() {
             return Err(CallError::Abi("initialization left a message unread".into()));
         }
-        store.data_mut().pending.extend([function.as_bytes().to_vec(), args.to_vec()]);
-        let invoke = instance
-            .get_typed_func::<(), f64>(&mut store, "chunk_invoke")
+        store.data_mut().host.started();
+        store.data_mut().pending.extend(inputs);
+        let function = instance
+            .get_typed_func::<(), f64>(&mut store, export)
             .map_err(|error| CallError::Abi(error.to_string()))?;
-        let status = invoke.call_async(&mut store, ()).await.map_err(|error| classify(&error, CallError::Trap))?;
+        let status = function.call_async(&mut store, ()).await.map_err(|error| classify(&error, CallError::Trap))?;
         if Instant::now() >= deadline {
             return Err(CallError::Deadline);
         }
-        finish(status, store.into_data().output)
+        finish(export, status, store.into_data().output)
     }
 }
 
 #[allow(clippy::float_cmp, reason = "statuses are exact small integers")]
-fn finish(status: f64, output: Option<Vec<u8>>) -> Result<Vec<u8>, CallError> {
+fn finish(export: &str, status: f64, output: Option<Vec<u8>>) -> Result<Vec<u8>, CallError> {
     if status == 0.0 {
-        output.ok_or_else(|| CallError::Abi("chunk_invoke succeeded without chunk.output".into()))
+        output.ok_or_else(|| CallError::Abi(format!("{export} succeeded without chunk.output")))
     } else if status == 1.0 {
         Err(CallError::Failed(output.unwrap_or_default()))
     } else {
-        Err(CallError::Abi(format!("chunk_invoke returned unknown status {status}")))
+        Err(CallError::Abi(format!("{export} returned unknown status {status}")))
     }
 }

@@ -1,4 +1,4 @@
-/** Globals available in the transactional_v1 profile (use lib ES2023, without DOM). */
+/** Globals backend code can use beyond ES2023, which scriptc's WebAssembly runtime provides. */
 interface TextEncoder {
   readonly encoding: "utf-8";
   encode(input?: string): Uint8Array<ArrayBuffer>;
@@ -71,7 +71,4 @@ declare const crypto: {
   >(
     array: T,
   ): T;
-  readonly subtle: {
-    digest(algorithm: string | { name: string }, input: ArrayBuffer | ArrayBufferView): Promise<ArrayBuffer>;
-  };
 };

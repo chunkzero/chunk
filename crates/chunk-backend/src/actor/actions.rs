@@ -5,8 +5,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::engine::{ActionInvocation, Cancellation, DeploymentId, Json, Limits, Mode};
 use chunk_contract::{Deployment, Function, FunctionKind, validate_wire_value};
-use chunk_js::{ActionInvocation, Cancellation, DeploymentId, Json, Limits, Mode};
 use sha2::{Digest, Sha256};
 use tokio::sync::{Semaphore, mpsc, watch};
 
@@ -310,8 +310,7 @@ fn run_action(
     cancellation: &Cancellation,
 ) -> Result<Arc<str>> {
     let run = || -> Result<Arc<str>> {
-        let deployment_id = DeploymentId::new(&deployment.id)?;
-        let execution = crate::engine::action(&deployment_id, code, invocation, Arc::new(host), cancellation)?;
+        let execution = crate::engine::action(code, invocation, Arc::new(host), cancellation)?;
         for log in execution.logs {
             console!(
                 log.level.as_str(),
@@ -329,9 +328,9 @@ fn run_action(
         Ok(serde_json::to_string(&value)?.into())
     };
     run().map_err(|error| match error {
-        Error::JavaScript(ref inner) => match inner.as_ref() {
-            chunk_js::Error::JavaScript(message) => {
-                Error::from(chunk_js::Error::JavaScript(secrets.redact(message.clone())))
+        Error::Execution(ref inner) => match inner.as_ref() {
+            crate::engine::ExecutionError::Thrown(message) => {
+                Error::from(crate::engine::ExecutionError::Thrown(secrets.redact(message.clone())))
             }
             _ => error,
         },

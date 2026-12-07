@@ -34,7 +34,7 @@ interface RawQueryContext {
   readonly env: Readonly<Vars>;
   readonly db: RawReader;
 }
-interface RawMutationContext {
+export interface RawMutationContext {
   readonly scheduler: RawScheduler;
   readonly caller: JsonValue;
   readonly env: Readonly<Vars>;
@@ -51,10 +51,11 @@ export interface MutationContext<T extends Tables> {
   readonly env: Readonly<Vars>;
   readonly db: Writer<T>;
 }
-export interface AsyncContext {
+/** Runs queries and mutations as the caller, each in its own transaction. */
+export interface RunContext {
   readonly caller: JsonValue;
-  runQuery<A, R>(reference: FunctionReference<"query", A, R>, args: A): Promise<R>;
-  runMutation<A, R>(reference: FunctionReference<"mutation", A, R>, args: A): Promise<R>;
+  runQuery<A, R>(reference: FunctionReference<"query", A, R>, args: A): R;
+  runMutation<A, R>(reference: FunctionReference<"mutation", A, R>, args: A): R;
 }
 export interface FetchInit {
   readonly method?: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS";
@@ -68,8 +69,8 @@ export interface FetchResponse {
   readonly status: number;
   readonly ok: boolean;
   readonly headers: Readonly<Record<string, string>>;
-  text(): Promise<string>;
-  json(): Promise<unknown>;
+  text(): string;
+  json(): unknown;
 }
 type RawFetchOutcome =
   | {
@@ -80,22 +81,23 @@ type RawFetchOutcome =
       readonly body: string;
     }
   | { readonly state: "rejected" | "unknown"; readonly reason: string };
-export interface ActionContext extends AsyncContext {
+export interface ActionContext extends RunContext {
   readonly env: Readonly<Vars & Secrets>;
-  fetch(url: string | URL, init?: FetchInit): Promise<FetchResponse>;
+  /** Blocks until the response arrives; an action has one effect pending at a time. */
+  fetch(url: string | URL, init?: FetchInit): FetchResponse;
   readonly invocationId: string;
-  sleep(milliseconds: number): Promise<void>;
+  sleep(milliseconds: number): void;
   readonly routing: ActionRouting;
 }
 export interface RawActionContext {
   readonly env: Readonly<Vars & Secrets>;
-  fetch(request: FetchInit & { readonly url: string }): Promise<RawFetchOutcome>;
-  platform(request: unknown): Promise<unknown>;
+  fetch(request: FetchInit & { readonly url: string }): RawFetchOutcome;
+  platform(request: unknown): unknown;
   readonly caller: JsonValue;
   readonly invocationId: string;
-  runQuery(path: string, args: unknown): Promise<unknown>;
-  runMutation(path: string, args: unknown): Promise<unknown>;
-  sleep(milliseconds: number): Promise<void>;
+  runQuery(path: string, args: unknown): unknown;
+  runMutation(path: string, args: unknown): unknown;
+  sleep(milliseconds: number): void;
 }
 export type FunctionKind = "query" | "mutation" | "action";
 export type Visibility = "public" | "internal";
@@ -104,7 +106,7 @@ const definition = Symbol.for("@chunk/function");
 export interface FunctionDefinition<K extends FunctionKind = FunctionKind, A = never, R = unknown> {
   readonly [definition]: true;
   readonly contract: { kind: K; visibility: Visibility; arguments: Schema; result: Schema };
-  readonly handler: (ctx: RawContext<K>, args: A) => R | Promise<R>;
+  readonly handler: (ctx: RawContext<K>, args: A) => R;
 }
 
 export interface FunctionReference<K extends FunctionKind, A, R> {
@@ -119,7 +121,7 @@ type RawContext<K extends FunctionKind> = K extends "query"
   : K extends "mutation"
     ? RawMutationContext
     : RawActionContext;
-type Handler<C, A, R> = (ctx: C, args: A) => R | Promise<R>;
+type Handler<C, A, R> = (ctx: C, args: A) => R;
 type Wrapper<K extends FunctionKind, C> = <A, R>(handler: Handler<C, A, R>) => Handler<RawContext<K>, A, R>;
 type Addition<C, E> = E & { [P in keyof C]?: never };
 
@@ -129,9 +131,7 @@ export interface FunctionBuilder<K extends FunctionKind, C extends object> {
     returns: Validator<R>;
     handler: Handler<C, InferObject<S>, NoInfer<R>>;
   }): FunctionDefinition<K, InferObject<S>, R>;
-  withContext<E extends object>(
-    provider: (ctx: C) => Addition<C, E> | Promise<Addition<C, E>>,
-  ): FunctionBuilder<K, Readonly<C & E>>;
+  withContext<E extends object>(provider: (ctx: C) => Addition<C, E>): FunctionBuilder<K, Readonly<C & E>>;
 }
 
 function builder<K extends FunctionKind, C extends object>(
@@ -151,14 +151,9 @@ function builder<K extends FunctionKind, C extends object>(
     });
   return Object.freeze(
     Object.assign(build, {
-      withContext<E extends object>(
-        provider: (ctx: C) => Addition<C, E> | Promise<Addition<C, E>>,
-      ): FunctionBuilder<K, Readonly<C & E>> {
+      withContext<E extends object>(provider: (ctx: C) => Addition<C, E>): FunctionBuilder<K, Readonly<C & E>> {
         return builder<K, Readonly<C & E>>(kind, visibility, <A, R>(handler: Handler<Readonly<C & E>, A, R>) =>
-          wrap<A, R>(async (ctx, args) => {
-            const extra = await provider(ctx);
-            return handler(extendContext(ctx, extra), args);
-          }),
+          wrap<A, R>((ctx, args) => handler(extendContext(ctx, provider(ctx)), args)),
         );
       },
     }),
@@ -237,20 +232,15 @@ function actionBuilder(visibility: Visibility) {
 
 /** Compiler adapters share the typed transaction boundary of an action. */
 export function actionContext(ctx: RawActionContext): ActionContext {
-  const invoke = async <K extends "query" | "mutation", A, R>(
-    kind: K,
-    ref: FunctionReference<K, A, R>,
-    values: A,
-  ): Promise<R> => {
+  const invoke = <K extends "query" | "mutation", A, R>(kind: K, ref: FunctionReference<K, A, R>, values: A): R => {
     if (ref.kind !== kind) throw new Error("Function reference kind mismatch");
     const input = ref.arguments.parse(values);
-    const result = await (kind === "query" ? ctx.runQuery(ref.path, input) : ctx.runMutation(ref.path, input));
-    return ref.result.parse(result);
+    return ref.result.parse(kind === "query" ? ctx.runQuery(ref.path, input) : ctx.runMutation(ref.path, input));
   };
   return protect(ctx, {
     invocationId: ctx.invocationId,
-    fetch: async (url, init = {}) => {
-      const outcome = await ctx.fetch({ ...init, url: String(url) });
+    fetch: (url, init = {}) => {
+      const outcome = ctx.fetch({ ...init, url: String(url) });
       if (outcome.state !== "completed") throw new Error(outcome.reason);
       const { body, status } = outcome;
       return freeze({
@@ -258,8 +248,8 @@ export function actionContext(ctx: RawActionContext): ActionContext {
         status,
         ok: status >= 200 && status < 300,
         headers: outcome.headers,
-        text: async () => body,
-        json: async (): Promise<unknown> => JSON.parse(body),
+        text: () => body,
+        json: (): unknown => JSON.parse(body),
       });
     },
     runQuery: (ref, values) => invoke("query", ref, values),

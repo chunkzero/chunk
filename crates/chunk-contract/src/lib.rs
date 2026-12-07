@@ -26,7 +26,11 @@ mod effects;
 mod env;
 pub use domains::{DOMAIN_MANIFEST_VERSION, DomainManifest, DomainScope, Hook, HookEvent, domain_path};
 pub use effects::{Effect, EffectDestination, EffectMethod, MoveRefusal};
+mod logs;
+mod module;
 pub use env::{EnvManifest, MAX_ENV_ENTRIES, MAX_ENV_VALUE_BYTES, valid_env_name, valid_env_value};
+pub use logs::{Log, LogRefusal, Logs};
+pub use module::{MODULE_EXECUTION, MODULE_HEAP_BYTES, MODULE_MEMORY_BYTES, MODULE_MESSAGE_BYTES};
 mod index;
 mod migrations;
 pub use migrations::{Migration, MigrationKind, MigrationTable, migration_number, validate_migrations};
@@ -42,7 +46,8 @@ pub use session_methods::{SessionMethodDeclaration, SessionMethods};
 pub use connections::ControlConnection;
 
 pub use deployment::{
-    CONTRACT_VERSION, Contracts, Deployment, Function, FunctionKind, RuntimeProfile, Visibility, validate_wire_value,
+    CONTRACT_VERSION, Contracts, Deployment, Function, FunctionKind, MODULE_BYTES, RuntimeProfile, Visibility,
+    validate_wire_value,
 };
 pub use index::{IndexQuery, compare_index_values};
 pub use schema::{

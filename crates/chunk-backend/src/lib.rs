@@ -2,7 +2,7 @@
 //! run queries and subscriptions. Durable storage runs on a commit thread; replies and
 //! updates wait for its ordered acks.
 
-/// Logs a line JavaScript wrote through `console` at its method's level, so filters and log capture see its severity.
+/// Logs a line backend code wrote through `console` at its method's level, so filters and log capture see its severity.
 macro_rules! console {
     ($level:expr, $($fields:tt)*) => {
         match $level {
@@ -34,13 +34,13 @@ mod timing;
 
 pub use actions::{ActionHandle, ActionId, ActionIdentity, ActionStatus};
 pub use actor::MAX_DEPLOYMENTS;
-pub use chunk_js::DeploymentId;
 pub use commands::{
     CommandCatalog, CommandEffect, CommandEffects, CommandIdentity, CommandRequest, CommandScope,
     CommandSuggestionRequest,
 };
 pub use effects::{ActionEffects, Secrets};
-pub use limits::Limit;
+pub use engine::{DeploymentId, ExecutionError, Json};
+pub use limits::{ACTION_HEAP_BYTES, Limit};
 pub use moves::PlayerMoves;
 pub use send::{SendBudget, SendCharge};
 pub use service::{
@@ -82,8 +82,8 @@ pub enum Error {
     OperationMismatch,
     #[error("commit pipeline failed; recover the operation outcome after restarting the backend")]
     CommitFailed,
-    #[error("JavaScript: {0}")]
-    JavaScript(std::sync::Arc<chunk_js::Error>),
+    #[error("{0}")]
+    Execution(std::sync::Arc<ExecutionError>),
     #[error("storage: {0}")]
     Storage(std::sync::Arc<chunk_store::Error>),
     #[error("I/O: {0}")]
@@ -92,9 +92,9 @@ pub enum Error {
     Json(std::sync::Arc<serde_json::Error>),
 }
 
-impl From<chunk_js::Error> for Error {
-    fn from(error: chunk_js::Error) -> Self {
-        Self::JavaScript(error.into())
+impl From<ExecutionError> for Error {
+    fn from(error: ExecutionError) -> Self {
+        Self::Execution(error.into())
     }
 }
 impl From<chunk_store::Error> for Error {

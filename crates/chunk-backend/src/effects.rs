@@ -5,8 +5,8 @@ use std::{
     sync::{Arc, PoisonError, RwLock, Weak},
 };
 
+use crate::engine::Json;
 use chunk_contract::Deployment;
-use chunk_js::Json;
 
 use crate::{Error, Result};
 

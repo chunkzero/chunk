@@ -207,7 +207,7 @@ import { createHook } from "../src/index.ts";
 
 createHook(
   "player.login",
-  async (ctx) => {
+  (ctx) => {
     const identity: string = ctx.player.uuid;
     const candidate: string | undefined = ctx.destination?.session_type;
     void [identity, candidate];
@@ -282,17 +282,24 @@ const countReference = {
 action({
   args: {},
   returns: v.integer(),
-  handler: async (ctx) => {
+  handler: (ctx) => {
     // @ts-expect-error actions cannot retain database transactions
     void ctx.db;
     // @ts-expect-error query references cannot invoke mutations
-    await ctx.runMutation(countReference, { count: 1 });
+    ctx.runMutation(countReference, { count: 1 });
     // @ts-expect-error argument types come from the reference
-    await ctx.runQuery(countReference, { count: "wrong" });
-    const result: number = await ctx.runQuery(countReference, { count: 1 });
-    await ctx.sleep(10);
+    ctx.runQuery(countReference, { count: "wrong" });
+    const result: number = ctx.runQuery(countReference, { count: 1 });
+    ctx.sleep(10);
     return result;
   },
+});
+
+action({
+  args: {},
+  returns: v.integer(),
+  // @ts-expect-error handlers return their result rather than a promise of it
+  handler: async () => 1,
 });
 
 declare module "../src/functions.ts" {
@@ -308,19 +315,19 @@ declare module "../src/functions.ts" {
 action({
   args: {},
   returns: v.string(),
-  handler: async (ctx) => {
-    const response = await ctx.fetch("https://example.com/status", {
+  handler: (ctx) => {
+    const response = ctx.fetch("https://example.com/status", {
       method: "POST",
       headers: { authorization: ctx.env.TOKEN },
       body: ctx.env.GREETING,
     });
     // @ts-expect-error HTTP methods are a finite supported set
-    await ctx.fetch(new URL("https://example.com/"), { method: "CONNECT" });
+    ctx.fetch(new URL("https://example.com/"), { method: "CONNECT" });
     // @ts-expect-error variables only some environments set may be missing
     const region: string = ctx.env.REGION;
     // @ts-expect-error undeclared names are not typed
     void ctx.env.MISSING;
-    return response.ok ? `${region}${await response.text()}` : String(response.status);
+    return response.ok ? `${region}${response.text()}` : String(response.status);
   },
 });
 query({
@@ -407,8 +414,8 @@ query({
   },
 });
 command("travel", {
-  handler: async (ctx) => {
-    await ctx.routing.enter({ key: "arena", session_type: "arena/default", machine_profile: "small" });
+  handler: (ctx) => {
+    ctx.routing.enter({ key: "arena", session_type: "arena/default", machine_profile: "small" });
     // @ts-expect-error commands route only their own player
     void ctx.routing.move;
   },

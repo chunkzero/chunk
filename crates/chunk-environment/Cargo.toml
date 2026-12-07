@@ -17,7 +17,6 @@ chunk-backend = { path = "../chunk-backend" }
 chunk-build = { path = "../chunk-build", default-features = false }
 chunk-contract = { path = "../chunk-contract" }
 chunk-control = { path = "../chunk-control" }
-chunk-js = { path = "../chunk-js" }
 chunk-management = { path = "../chunk-management" }
 chunk-proto = { path = "../chunk-proto" }
 chunk-proxy = { path = "../chunk-proxy", default-features = false }

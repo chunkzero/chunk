@@ -79,12 +79,11 @@ export function releaseArchive(
     };
   });
   files.push([`backend/${"a".repeat(120)}.txt`, encoder.encode("hello")]);
-  const source = "export default {};\n";
-  const contract = { contract_version: 2, runtime_profile: "transactional_v1", tables: {}, functions: {} };
+  const contract = { contract_version: 2, runtime_profile: "wasm_v1", tables: {}, functions: {} };
   files.push(
-    ["source.mjs", encoder.encode(source)],
+    ["backend.wasm", new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0])],
     ["contract.json", encoder.encode(JSON.stringify(contract))],
-    ["backend.json", encoder.encode(JSON.stringify({ ...contract, id, source }))],
+    ["backend.json", encoder.encode(JSON.stringify({ ...contract, id }))],
   );
   const manifest = {
     id,

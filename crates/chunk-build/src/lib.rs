@@ -6,7 +6,7 @@ pub use codegen::{GenerationTarget, generate};
 #[cfg(feature = "compiler")]
 mod compiler;
 #[cfg(feature = "compiler")]
-pub use compiler::{compile, compile_with};
+pub use compiler::{compile, compile_script, compile_with};
 #[cfg(feature = "compiler")]
 pub mod migrations;
 #[cfg(feature = "compiler")]
@@ -15,7 +15,7 @@ mod publication;
 mod release;
 pub use release::{
     ArchiveDigest, Installed, JavaRuntime, JvmDescriptor, UnpackLimits, VerifiedRelease, install_release,
-    install_trusted_release, installed_release, read_jvm_descriptor, unpack_release, verify_release,
+    install_trusted_release, installed_release, read_backend, read_jvm_descriptor, unpack_release, verify_release,
 };
 #[cfg(feature = "compiler")]
 pub use release::{Release, ReleaseInputs, publish_release};

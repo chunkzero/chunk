@@ -24,6 +24,9 @@ pub trait Host: Send + 'static {
         max_reply: usize,
     ) -> impl Future<Output = Result<Vec<u8>, HostError>> + Send;
 
+    /// Called once the module's initialization has finished, before the call's export runs.
+    fn started(&mut self) {}
+
     /// Receives bytes the guest wrote to stdout or stderr.
     fn log(&mut self, stream: LogStream, bytes: &[u8]);
 
@@ -32,7 +35,12 @@ pub trait Host: Send + 'static {
 
     /// Answers WASI `random_get`, filling at most 64 KiB in place; larger
     /// requests get `EINVAL` without reaching the host.
-    fn random(&mut self, bytes: &mut [u8]);
+    ///
+    /// # Errors
+    ///
+    /// A refusal traps the guest and fails the call with
+    /// [`CallError::Host`](crate::CallError::Host), carrying its message.
+    fn random(&mut self, bytes: &mut [u8]) -> Result<(), String>;
 }
 
 /// Why [`Host::call`] did not produce a reply.

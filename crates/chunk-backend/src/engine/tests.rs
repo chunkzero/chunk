@@ -1,15 +1,11 @@
 use std::{
-    path::Path,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use chunk_build::scriptc::{Toolchain, compile};
 use chunk_contract::{
     Contracts, Deployment, EnvManifest, Field, Function, FunctionKind, RuntimeProfile, Schema, Visibility,
 };
-use chunk_js::{ActionHost, ActionInvocation, Cancellation, DeploymentId, HostFuture, Json, Limits, Mode};
 use chunk_store::{DocumentKey, Revision, SqliteStore, Storage, Write};
 use serde_json::{Value, json};
 use tokio::{
@@ -17,28 +13,42 @@ use tokio::{
     net::TcpListener,
 };
 
-use super::{Code, Engine};
+use super::{
+    Engine, compile,
+    guest::{Capabilities, Guest, State},
+    transaction::{Profile, Transaction},
+};
+use crate::engine::{
+    ActionHost, ActionInvocation, Cancellation, DeploymentId, HostFuture, Json, Key, Limits, Mode, ReadHost,
+};
 use crate::{
     ActionEffects, Backend, Call,
     evaluate::{Target, evaluate},
     reads::View,
 };
+use chunk_wasm::{Clock, Host as _, HostError};
 
-/// `fixture/server/main.ts` compiled by scriptc, or `None` where its toolchain isn't cached.
-fn guest() -> Option<&'static [u8]> {
-    static GUEST: OnceLock<Option<Vec<u8>>> = OnceLock::new();
-    let guest = GUEST.get_or_init(|| {
-        let Ok(Some(toolchain)) = Toolchain::cached() else { return None };
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/engine/fixture");
-        Some(compile(&toolchain, &fixture, Path::new("server/main.ts")).unwrap())
-    });
-    if guest.is_none() {
-        eprintln!(
-            "skipped: scriptc isn't cached for this host; run `cargo test -p chunk-build scriptc -- --ignored` once to \
-             download it"
-        );
-    }
-    guest.as_deref()
+const SOURCE: &str = r"
+function counter(ctx) { return ctx.db.get('counters', 'a')?.value ?? 0; }
+export function count(ctx) { return counter(ctx) + '/' + ctx.db.scan('counters').length; }
+export function increment(ctx) { const value = counter(ctx) + 1; ctx.db.put('counters', 'a', {value}); return value; }
+export function bump(ctx, {url}) {
+  const count = ctx.runMutation('increment', null);
+  const outcome = ctx.fetch({url});
+  return count + ' ' + outcome.state + ' ' + outcome.body;
+}
+export function nap(ctx) { ctx.sleep(10000); return null; }
+export function env(ctx) { return JSON.stringify(ctx.env); }
+export function secretEnv(ctx) { return ctx.env.GREETING + ' ' + ctx.env.TOKEN; }
+";
+
+const STARTUP: &str = r"
+const born = Date.now();
+export function startup() { return JSON.stringify({born, now: Date.now()}); }
+";
+
+fn wasm() -> Vec<u8> {
+    crate::tests::module(SOURCE)
 }
 
 fn deployment(wasm: &[u8]) -> Deployment {
@@ -50,6 +60,7 @@ fn deployment(wasm: &[u8]) -> Deployment {
         ("nap", FunctionKind::Action, Schema::Null, Schema::Null),
         ("env", FunctionKind::Query, Schema::Null, Schema::String),
         ("secretEnv", FunctionKind::Action, Schema::Null, Schema::String),
+        ("startup", FunctionKind::Query, Schema::Null, Schema::String),
     ];
     let env = EnvManifest {
         vars: [("GREETING".into(), "hello".into())].into(),
@@ -60,7 +71,7 @@ fn deployment(wasm: &[u8]) -> Deployment {
         contract_version: chunk_contract::CONTRACT_VERSION,
         runtime_profile: RuntimeProfile::WasmV1,
         id: "wasm".into(),
-        source: STANDARD.encode(wasm),
+        module: wasm.to_vec(),
         tables: serde_json::from_value(json!({"counters": {"fields": {"value": {"schema": {"type": "integer"}}}}}))
             .unwrap(),
         functions: functions
@@ -104,7 +115,7 @@ fn text(json: &str) -> String {
 
 #[test]
 fn a_query_reads_its_snapshot_and_records_its_read_set() {
-    let Some(wasm) = guest() else { return };
+    let wasm = &wasm();
     let directory = tempfile::tempdir().unwrap();
     let mut store = SqliteStore::open(directory.path().join("reads.db"), "test").unwrap();
     let deployment = deployment(wasm);
@@ -117,7 +128,7 @@ fn a_query_reads_its_snapshot_and_records_its_read_set() {
     );
     let mut engine = Engine::new().unwrap();
     let id = DeploymentId::new("wasm").unwrap();
-    engine.register(id, &Code::of(&deployment, &mut None).unwrap(), Limits::default(), Json::empty()).unwrap();
+    engine.register(id, &compile(&deployment.module, &mut None).unwrap(), Limits::default(), Json::empty()).unwrap();
 
     let call = call("count", Value::Null);
     let target =
@@ -134,7 +145,7 @@ fn a_query_reads_its_snapshot_and_records_its_read_set() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_mutation_commits_its_writes() {
-    let Some(wasm) = guest() else { return };
+    let wasm = &wasm();
     let directory = tempfile::tempdir().unwrap();
     let backend = backend(&directory, wasm).await;
     assert_eq!(&*backend.mutate("first".into(), call("increment", Value::Null)).await.unwrap().json, "1");
@@ -144,7 +155,7 @@ async fn a_mutation_commits_its_writes() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_action_runs_a_mutation_and_fetches() {
-    let Some(wasm) = guest() else { return };
+    let wasm = &wasm();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/", listener.local_addr().unwrap());
     let server = tokio::spawn(async move {
@@ -175,8 +186,8 @@ fn a_deadline_ends_an_action_parked_on_its_host() {
             Box::pin(std::future::pending())
         }
     }
-    let Some(wasm) = guest() else { return };
-    let code = Code::of(&deployment(wasm), &mut None).unwrap();
+    let wasm = &wasm();
+    let code = compile(wasm, &mut None).unwrap();
     let started = Instant::now();
     let invocation = ActionInvocation {
         id: "nap".into(),
@@ -189,20 +200,68 @@ fn a_deadline_ends_an_action_parked_on_its_host() {
         env: Json::empty(),
     };
 
-    let result =
-        super::action(&DeploymentId::new("wasm").unwrap(), &code, invocation, Arc::new(Idle), &Cancellation::default());
+    let result = super::action(&code, invocation, Arc::new(Idle), &Cancellation::default());
 
-    assert!(matches!(result, Err(chunk_js::Error::Deadline)), "{result:?}");
+    assert!(matches!(result, Err(crate::engine::ExecutionError::Deadline)), "{result:?}");
     assert!(started.elapsed() < Duration::from_secs(5));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn queries_see_variables_and_actions_also_see_secrets() {
-    let Some(wasm) = guest() else { return };
+    let wasm = &wasm();
     let directory = tempfile::tempdir().unwrap();
     let backend = backend(&directory, wasm).await;
     let query = backend.query(call("env", Value::Null)).await.unwrap();
-    assert_eq!(text(&query.json), r#"{"GREETING":"hello"} [] null"#);
+    assert_eq!(text(&query.json), r#"{"GREETING":"hello"}"#);
     let action = act(&backend, call("secretEnv", Value::Null)).await.unwrap();
-    assert_eq!(text(&action), r#"{"GREETING":"hello"} ["TOKEN"] "s3cret""#);
+    assert_eq!(text(&action), "hello s3cret");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn top_level_code_sees_the_clock_at_zero_and_handlers_see_the_invocations() {
+    let wasm = &crate::tests::module(STARTUP);
+    let directory = tempfile::tempdir().unwrap();
+    let backend = backend(&directory, wasm).await;
+    let query = backend.query(call("startup", Value::Null)).await.unwrap();
+    let seen: Value = serde_json::from_str(&text(&query.json)).unwrap();
+    assert_eq!(seen["born"], 0);
+    assert!(seen["now"].as_i64().unwrap() > 0);
+}
+
+#[tokio::test]
+async fn a_guest_reaches_only_log_until_its_module_has_started() {
+    struct NoReads;
+    impl ReadHost for NoReads {
+        fn get(&mut self, _: &Key) -> Result<Option<Value>, String> {
+            Err("no reads".into())
+        }
+
+        fn scan(&mut self, _: &str, _: Option<&str>, _: Option<&str>) -> Result<Vec<(String, Value)>, String> {
+            Err("no reads".into())
+        }
+    }
+    let state = State {
+        started: false,
+        profile: Profile::new(5000, 7).unwrap(),
+        caller: Json::empty(),
+        env: Json::empty(),
+        capabilities: Capabilities::Transaction(Transaction::new(
+            Box::new(NoReads),
+            Mode::Query,
+            Cancellation::default(),
+        )),
+    };
+    let mut guest = Guest(Arc::new(Mutex::new(state)));
+    let refused = guest.call("env", b"null", 1024).await.unwrap_err();
+    assert!(matches!(refused, HostError::Reject(body) if body.starts_with(br#"{"name":"Error""#)));
+    assert!(guest.call("log", br#"{"level":"info","message":"hi"}"#, 1024).await.is_ok());
+    assert_eq!(guest.time(Clock::Realtime), 0);
+    let mut bytes = [0; 8];
+    assert!(guest.random(&mut bytes).is_err());
+
+    guest.started();
+    assert!(guest.call("env", b"null", 1024).await.is_ok());
+    assert_eq!(guest.time(Clock::Realtime), 5_000_000_000);
+    guest.random(&mut bytes).unwrap();
+    assert_ne!(bytes, [0; 8]);
 }

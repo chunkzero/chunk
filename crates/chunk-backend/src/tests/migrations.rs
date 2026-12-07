@@ -6,11 +6,11 @@ use std::{
     time::Duration,
 };
 
+use crate::engine::DeploymentId;
 use chunk_contract::{
     Contracts, DatabaseSchema, Deployment, Function, FunctionKind, Migration, MigrationKind, MigrationTable,
     RuntimeProfile, Schema, Visibility,
 };
-use chunk_js::DeploymentId;
 use chunk_store::SqliteStore;
 use serde_json::{Value, json};
 use tokio::sync::mpsc as signals;
@@ -76,9 +76,9 @@ fn deployment(id: &str, length: usize) -> Deployment {
     Deployment {
         contracts: Contracts { migrations: migrations.clone(), ..Contracts::default() },
         contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: RuntimeProfile::TransactionalV1,
+        runtime_profile: RuntimeProfile::WasmV1,
         id: id.into(),
-        source: SOURCE.into(),
+        module: crate::tests::module(SOURCE),
         tables: migrations.last().unwrap().schema.clone(),
         functions: [
             function("read", FunctionKind::Query),
@@ -211,7 +211,7 @@ async fn a_write_racing_the_backfill_commits_before_the_backfill_reaches_its_row
 fn transforming(id: &str, length: usize, body: &str) -> Deployment {
     let migrate = format!("export function __chunk_migrate(_, {{rows}}) {{ return rows.map((row) => ({{{body}}})); }}");
     let source = SOURCE.replacen("export function __chunk_migrate", "function unused", 1);
-    Deployment { source: format!("{source}\n{migrate}"), ..deployment(id, length) }
+    Deployment { module: crate::tests::module(&format!("{source}\n{migrate}")), ..deployment(id, length) }
 }
 
 #[tokio::test]
@@ -301,9 +301,9 @@ export function writeDisplay(ctx, id) { ctx.db.put('fighters', id, {name: id, di
     Deployment {
         contracts: Contracts { migrations: migrations.clone(), ..Contracts::default() },
         contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: RuntimeProfile::TransactionalV1,
+        runtime_profile: RuntimeProfile::WasmV1,
         id: id.into(),
-        source: source.into(),
+        module: crate::tests::module(source),
         tables: migrations.last().unwrap().schema.clone(),
         functions: [
             function("read", FunctionKind::Query),

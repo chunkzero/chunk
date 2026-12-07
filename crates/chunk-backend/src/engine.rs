@@ -1,83 +1,76 @@
-//! Runs each deployment on the engine its code needs: V8 for a JavaScript bundle, chunk-wasm for a module.
+//! Runs deployments' modules on chunk-wasm: queries and mutations on an engine thread's resident deployments, and
+//! each action on its own worker thread.
 
+mod actions;
 mod guest;
+mod http;
+mod model;
+pub(crate) mod transaction;
 mod wasm;
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use chunk_contract::{Deployment, RuntimeProfile};
-use chunk_js::{
-    ActionHost, ActionInvocation, Cancellation, DeploymentId, Execution, Invocation, Json, Limits, ReadHost,
+use chunk_contract::Deployment;
+
+pub(crate) use actions::{ActionHost, ActionInvocation, HostFuture};
+pub(crate) use http::{HttpOutcome, HttpRequest};
+pub(crate) use model::{
+    Cancellation, Execution, IndexRows, Invocation, Key, Limits, Log, Mode, ReadHost, ScheduleIntent, Write,
 };
-
-use crate::{Error, Result};
-
+pub use model::{DeploymentId, ExecutionError, Json};
 pub(crate) use wasm::Runtime;
 
-/// The code a deployment runs.
-#[derive(Clone)]
-pub(crate) enum Code {
-    Js(String),
-    Wasm(wasm::Module),
+use crate::Result;
+
+/// A deployment's compiled module.
+pub(crate) type Code = wasm::Module;
+
+/// Compiles `deployment`'s module in `runtime`, which starts on first use.
+pub(crate) fn load(deployment: &Deployment, runtime: &mut Option<Runtime>) -> Result<Code> {
+    compile(&deployment.module, runtime)
 }
 
-impl Code {
-    /// `deployment`'s code. A module compiles in `runtime`, which starts on first use.
-    pub fn of(deployment: &Deployment, runtime: &mut Option<Runtime>) -> Result<Self> {
-        match deployment.runtime_profile {
-            RuntimeProfile::TransactionalV1 => Ok(Self::Js(deployment.source.clone())),
-            RuntimeProfile::WasmV1 => {
-                let wasm = STANDARD.decode(&deployment.source).map_err(|_| Error::Invalid("module is not base64"))?;
-                let runtime = match runtime {
-                    Some(runtime) => runtime,
-                    None => runtime.insert(wasm::runtime()?),
-                };
-                Ok(Self::Wasm(wasm::load(runtime, &wasm)?))
-            }
-        }
-    }
+/// Compiles `module` in `runtime`, which starts on first use.
+pub(crate) fn compile(module: &[u8], runtime: &mut Option<Runtime>) -> Result<Code> {
+    let runtime = match runtime {
+        Some(runtime) => runtime,
+        None => runtime.insert(wasm::runtime()?),
+    };
+    wasm::load(runtime, module)
 }
 
 struct Loaded {
-    module: wasm::Module,
+    code: Code,
     limits: Limits,
     env: Json,
 }
 
-/// The deployments one engine thread has loaded, and what runs them.
+/// The deployments one engine thread has loaded, and the executor their calls run on.
 pub(crate) struct Engine {
-    js: chunk_js::Engine,
-    wasm: BTreeMap<DeploymentId, Loaded>,
+    loaded: BTreeMap<DeploymentId, Loaded>,
     executor: tokio::runtime::Runtime,
 }
 
 impl Engine {
     pub fn new() -> Result<Self> {
         Ok(Self {
-            js: chunk_js::Engine::new()?,
-            wasm: BTreeMap::new(),
+            loaded: BTreeMap::new(),
             executor: tokio::runtime::Builder::new_current_thread().enable_time().build()?,
         })
     }
 
     /// Loads deployment `id`, whose queries and mutations read `env` as `ctx.env`.
     pub fn register(&mut self, id: DeploymentId, code: &Code, limits: Limits, env: Json) -> Result<()> {
-        match code {
-            Code::Js(source) => self.js.register_with_env(id, source.clone(), limits, env)?,
-            Code::Wasm(module) => {
-                if self.wasm.contains_key(&id) {
-                    return Err(chunk_js::Error::Invalid("deployment already registered").into());
-                }
-                self.wasm.insert(id, Loaded { module: module.clone(), limits, env });
-            }
+        if self.loaded.contains_key(&id) {
+            return Err(ExecutionError::Invalid("deployment already registered").into());
         }
+        self.loaded.insert(id, Loaded { code: code.clone(), limits, env });
         Ok(())
     }
 
     /// Unloads deployment `id`, returning whether it was loaded.
     pub fn release(&mut self, id: &DeploymentId) -> bool {
-        self.wasm.remove(id).is_some() || self.js.release(id)
+        self.loaded.remove(id).is_some()
     }
 
     /// Runs one query or mutation of deployment `id`, whose arguments and result may each hold `json_bytes` of JSON.
@@ -88,38 +81,27 @@ impl Engine {
         host: Box<dyn ReadHost + Send>,
         cancellation: &Cancellation,
         json_bytes: usize,
-    ) -> std::result::Result<Execution, chunk_js::Error> {
-        match self.wasm.get(id) {
-            Some(loaded) => wasm::transaction(
-                &self.executor,
-                (&loaded.module, loaded.limits, &loaded.env),
-                invocation,
-                host,
-                cancellation,
-                json_bytes,
-            ),
-            None => self.js.execute_sized(id, invocation, host, cancellation, json_bytes),
-        }
+    ) -> std::result::Result<Execution, ExecutionError> {
+        let loaded = self.loaded.get(id).ok_or(ExecutionError::UnknownDeployment)?;
+        wasm::transaction(
+            &self.executor,
+            (&loaded.code, loaded.limits, &loaded.env),
+            invocation,
+            host,
+            cancellation,
+            json_bytes,
+        )
     }
 }
 
-/// Runs an action of deployment `id`, whose code is `code`, on an engine of its own. Call this on the action's worker
-/// thread.
+/// Runs an action of the deployment whose module is `code`. Call this on the action's worker thread.
 pub(crate) fn action(
-    id: &DeploymentId,
     code: &Code,
     invocation: ActionInvocation,
     host: Arc<dyn ActionHost>,
     cancellation: &Cancellation,
-) -> std::result::Result<Execution, chunk_js::Error> {
-    match code {
-        Code::Js(source) => {
-            let mut engine = chunk_js::Engine::new()?;
-            engine.register(id.clone(), source.clone(), Limits::default())?;
-            engine.execute_action(id, invocation, host, cancellation)
-        }
-        Code::Wasm(module) => wasm::action(module, invocation, host, cancellation),
-    }
+) -> std::result::Result<Execution, ExecutionError> {
+    wasm::action(code, invocation, host, cancellation)
 }
 
 #[cfg(test)]

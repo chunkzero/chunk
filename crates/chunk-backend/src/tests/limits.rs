@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use chunk_js::Limits;
+use crate::engine::Limits;
 use serde_json::json;
 
 use super::{call, id, open};
@@ -15,7 +15,7 @@ export function fast() { return 1; }
 async fn queries_are_refused_once_queued_ones_wait_too_long_for_a_read_engine() {
     let directory = tempfile::tempdir().unwrap();
     let backend = Backend::with_readers("local".into(), Box::new(open(&directory)), 1).unwrap();
-    backend.register(id(), SOURCE.into(), Limits::default()).await.unwrap();
+    backend.register(id(), crate::tests::module(SOURCE), Limits::default()).await.unwrap();
     let slow: Vec<_> = (0..40)
         .map(|_| {
             let backend = backend.clone();
@@ -76,7 +76,7 @@ async fn mutation_admission_charges_retained_operation_ids() {
 async fn action_status_admission_charges_retained_ids_and_callers() {
     let (backend, _incoming, memory) = Backend::held_ingress();
     let id = crate::ActionId { incarnation: "test-incarnation".into(), sequence: 1 };
-    let caller: chunk_js::Json = json!({"player": "x".repeat(4096)}).into();
+    let caller: crate::engine::Json = json!({"player": "x".repeat(4096)}).into();
     let bytes = id.incarnation.len() + caller.as_str().len();
     let mut status = Box::pin(backend.action_status(id, caller));
     super::pending(status.as_mut()).await;
@@ -87,7 +87,7 @@ async fn action_status_admission_charges_retained_ids_and_callers() {
 async fn job_status_admission_charges_retained_ids_and_callers() {
     let (backend, _incoming, memory) = Backend::held_ingress();
     let id = "j".repeat(256);
-    let caller: chunk_js::Json = json!({"player": "x".repeat(4096)}).into();
+    let caller: crate::engine::Json = json!({"player": "x".repeat(4096)}).into();
     let bytes = id.len() + caller.as_str().len();
     let mut status = Box::pin(backend.job(id, caller));
     super::pending(status.as_mut()).await;
@@ -98,7 +98,7 @@ async fn job_status_admission_charges_retained_ids_and_callers() {
 async fn forget_job_admission_charges_retained_ids_and_callers() {
     let (backend, _incoming, memory) = Backend::held_ingress();
     let id = "j".repeat(256);
-    let caller: chunk_js::Json = json!({"player": "x".repeat(4096)}).into();
+    let caller: crate::engine::Json = json!({"player": "x".repeat(4096)}).into();
     let bytes = id.len() + caller.as_str().len();
     let mut forgotten = Box::pin(backend.forget_job(id, caller));
     super::pending(forgotten.as_mut()).await;

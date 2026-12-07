@@ -7,8 +7,8 @@ use std::{
 
 use crate::PlatformTarget;
 use chunk_backend::{Backend, Call};
+use chunk_backend::{DeploymentId, Json};
 use chunk_contract::{Contracts, Deployment, Function, FunctionKind, RuntimeProfile, Schema, Visibility};
-use chunk_js::{DeploymentId, Json};
 use chunk_proto::sync::v1::{
     self as sync, CallResponse, PlayerIdentity, PrepareResult, SubscribeRequest, Update, call_response,
     core_server::{Core, CoreServer},
@@ -331,22 +331,25 @@ export function ban(ctx) { ctx.db.put('state','ban',{value:'yes'}); return null;
         );
         let body=match event {
             HookEvent::ServerPing=>"return {motd:'native',online:0,max:10};".into(),
-            HookEvent::PlayerRoute=>"await ctx.runMutation('record','route'); return {key:'lobby',session_type:'lobby/default',machine_profile:'local'};".into(),
+            HookEvent::PlayerRoute=>"ctx.runMutation('record','route'); return {key:'lobby',session_type:'lobby/default',machine_profile:'local'};".into(),
             HookEvent::PlayerConnect|HookEvent::DomainEnter=>{
                 let sleep = if scope == "games/arena" { 3000 } else { 300 };
-                format!("await ctx.runMutation('record','{name}-start'); await ctx.sleep({sleep}); await ctx.runMutation('record','{name}-end'); return null;")
+                format!("ctx.runMutation('record','{name}-start'); ctx.sleep({sleep}); ctx.runMutation('record','{name}-end'); return null;")
             }
             _ if denies=>"return {allow:false,reason:'Closed'};".into(),
-            _=>format!("await ctx.runMutation('record','{name}'); return {{allow:!(await ctx.runQuery('banned',null)),reason:'Banned'}};"),
+            _=>format!("ctx.runMutation('record','{name}'); return {{allow:!ctx.runQuery('banned',null),reason:'Banned'}};"),
         };
-        write!(source, "\nexport async function {export}(ctx) {{ {body} }}").unwrap();
+        write!(source, "\nexport function {export}(ctx) {{ {body} }}").unwrap();
     }
     Deployment {
         contracts: Contracts { domains: Some(manifest), ..Default::default() },
         contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: RuntimeProfile::TransactionalV1,
+        runtime_profile: RuntimeProfile::WasmV1,
         id: id.into(),
-        source,
+        // Compiling blocks on a runtime of its own, so it runs off the test's.
+        module: std::thread::scope(|scope| {
+            scope.spawn(|| chunk_build::compile_script(&source).unwrap()).join().unwrap()
+        }),
         tables: serde_json::from_value(json!({"state":{"fields":{"value":{"schema":{"type":"string"}}}}})).unwrap(),
         functions: [
             ("trace", FunctionKind::Query, Schema::Null, Schema::String),

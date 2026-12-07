@@ -292,17 +292,14 @@ fn publish(root: &Path, status: u8) -> std::path::PathBuf {
     .unwrap();
     fs::write(project.join("apps/lobby/app.toml"), "").unwrap();
     fs::write(project.join("apps/lobby/build.gradle.kts"), "").unwrap();
-    fs::write(
-        backend.join("source.mjs"),
-        format!(
-            "export function status() {{ return {status}; }}\n\
-             export function hold(ctx, args) {{ return ctx.scheduler.runAt(args.at, 'flow', null); }}\n\
-             export async function flow() {{ return null; }}\n\
-             export async function wait(ctx) {{ await ctx.sleep(30000); return null; }}"
-        ),
-    )
-    .unwrap();
-    fs::write(backend.join("contract.json"), r#"{"contract_version":3,"runtime_profile":"transactional_v1","tables":{},"functions":{"status":{"kind":"query","visibility":"public","export":"status","arguments":{"type":"null"},"result":{"type":"integer"}},"hold":{"kind":"mutation","visibility":"public","export":"hold","arguments":{"type":"object","fields":{"at":{"schema":{"type":"integer"}}}},"result":{"type":"string"}},"flow":{"kind":"action","visibility":"internal","export":"flow","arguments":{"type":"null"},"result":{"type":"null"}},"wait":{"kind":"action","visibility":"public","export":"wait","arguments":{"type":"null"},"result":{"type":"null"}}}}"#).unwrap();
+    let source = format!(
+        "export function status() {{ return {status}; }}\n\
+         export function hold(ctx, args) {{ return ctx.scheduler.runAt(args.at, 'flow', null); }}\n\
+         export function flow() {{ return null; }}\n\
+         export function wait(ctx) {{ ctx.sleep(30000); return null; }}"
+    );
+    fs::write(backend.join("backend.wasm"), crate::tests::module(&source)).unwrap();
+    fs::write(backend.join("contract.json"), r#"{"contract_version":3,"runtime_profile":"wasm_v1","tables":{},"functions":{"status":{"kind":"query","visibility":"public","export":"status","arguments":{"type":"null"},"result":{"type":"integer"}},"hold":{"kind":"mutation","visibility":"public","export":"hold","arguments":{"type":"object","fields":{"at":{"schema":{"type":"integer"}}}},"result":{"type":"string"}},"flow":{"kind":"action","visibility":"internal","export":"flow","arguments":{"type":"null"},"result":{"type":"null"}},"wait":{"kind":"action","visibility":"public","export":"wait","arguments":{"type":"null"},"result":{"type":"null"}}}}"#).unwrap();
     let mut jar = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let class = vec![0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 69, 1];
     for (name, bytes) in [
@@ -488,9 +485,9 @@ impl Harness {
             let bundle = chunk_contract::Deployment {
                 contracts: chunk_contract::Contracts::default(),
                 contract_version: chunk_contract::CONTRACT_VERSION,
-                runtime_profile: chunk_contract::RuntimeProfile::TransactionalV1,
+                runtime_profile: chunk_contract::RuntimeProfile::WasmV1,
                 id: format!("dep_abandoned_{index}"),
-                source: "export function status() { return 1; }".into(),
+                module: crate::tests::module("export function status() { return 1; }"),
                 tables: BTreeMap::new(),
                 functions: BTreeMap::from([("status".into(), status.clone())]),
             };
@@ -695,7 +692,7 @@ async fn restarts_retire_only_what_management_no_longer_needs() {
     fs::write(&abandoned_archive, b"partial").unwrap();
     fs::write(&unused_archive, b"unused").unwrap();
     let installed = harness.state().join("releases").join(&harness.release.0);
-    fs::write(installed.join("source.mjs"), "tampered").unwrap();
+    fs::write(installed.join("backend.wasm"), "tampered").unwrap();
     // Its download unavailable, dep_c's release is installed again from the archive kept for it.
     harness.deploy("dep_c", harness.valid_at("unavailable"));
     let (stop, running) = harness.start();
@@ -824,7 +821,7 @@ async fn a_restart_resumes_the_current_deployment_unchecked_unless_its_archive_i
 
     // Restarted, the core serves dep_a again without checking its install, which a check would have repaired.
     let installed = harness.state().join("releases").join(&harness.release.0);
-    fs::write(installed.join("source.mjs"), "tampered").unwrap();
+    fs::write(installed.join("backend.wasm"), "tampered").unwrap();
     let (stop, running) = harness.start();
     harness.expect(1, "dep_a", DeploymentState::Active).await;
     assert!(harness.serves("dep_a").await);

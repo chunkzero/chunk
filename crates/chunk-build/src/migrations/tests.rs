@@ -136,37 +136,8 @@ fn migrations_are_typed_from_snapshots_and_callable_from_the_bundle() {
 }
 
 fn migrate_to(output: &Path, name: &str) -> Result<String, String> {
-    use chunk_js::{Cancellation, DeploymentId, Engine, Invocation, Key, Limits, Mode, ReadHost};
-    struct Host;
-    impl ReadHost for Host {
-        fn get(&mut self, _: &Key) -> Result<Option<serde_json::Value>, String> {
-            Err("unexpected read".into())
-        }
-        fn scan(
-            &mut self,
-            _: &str,
-            _: Option<&str>,
-            _: Option<&str>,
-        ) -> Result<Vec<(String, serde_json::Value)>, String> {
-            Err("unexpected scan".into())
-        }
-    }
-    let mut engine = Engine::new().unwrap();
-    let id = DeploymentId::new("migration-test").unwrap();
-    engine.register(id.clone(), fs::read_to_string(output.join("source.mjs")).unwrap(), Limits::default()).unwrap();
     let rows = serde_json::json!({"migration": "0002_display_name", "table": "fighters", "direction": "to", "rows": [{"_id": "fighters:a", "name": name}]});
-    let invocation = Invocation {
-        export: "__chunk_migrate".into(),
-        arguments: rows.into(),
-        caller: serde_json::Value::Null.into(),
-        mode: Mode::Query,
-        timestamp: 0,
-        seed: 0,
-    };
-    engine
-        .execute(&id, invocation, Box::new(Host), &Cancellation::default())
-        .map(|run| run.value)
-        .map_err(|e| e.to_string())
+    crate::compiler::guest::invoke(output, "__chunk_migrate", &rows, |_, _| None).map(|value| value.to_string())
 }
 
 #[test]

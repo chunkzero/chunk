@@ -3,8 +3,8 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
+use crate::engine::{IndexRows, Key, ReadHost};
 use chunk_contract::IndexQuery;
-use chunk_js::{IndexRows, Key, ReadHost};
 use chunk_store::{
     Document, DocumentKey, IndexDefinition, IndexRange, KeyRange, ReadBudget, Revision, Snapshot, Write,
 };

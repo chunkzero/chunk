@@ -12,16 +12,19 @@ and checks it against the ABI, returning a `Module`. A module with the same SHA-
 alive. Compiling a 1 MB module takes hundreds of milliseconds, so load off the async executor.
 
 `Module::call(host, function, args, deadline)` instantiates the module and runs its `_initialize` and `chunk_init`
-exports, if any. It then dispatches `function` with JSON `args` and returns the guest's JSON result. Calls need a Tokio
-runtime with time enabled. A call fails with a `CallError` that says why: `Deadline`, `OutOfMemory`, `Trap`, `Abi` (the
-guest broke the protocol), `MessageTooLarge`, `Host` (the embedder returned `HostError::Fatal`), `Instantiate` (for
-example, the pool is full) or `Failed` (the guest reported an error body). The instance is always dropped after the
-call, so a failure never affects later calls. Dropping the call future cancels it.
+exports, if any, then calls `Host::started`, so the embedder can serve initialization differently from the call. It then
+dispatches `function` with JSON `args` and returns the guest's JSON result. `Module::describe(host, deadline)` runs
+`chunk_describe` the same way, without inputs, for builds that read what a module declares. Calls need a Tokio runtime
+with time enabled. A call fails with a `CallError` that says why: `Deadline`, `OutOfMemory`, `Trap`, `Abi` (the guest
+broke the protocol), `MessageTooLarge`, `Host` (the embedder returned `HostError::Fatal` or refused `random`),
+`Instantiate` (for example, the pool is full) or `Failed` (the guest reported an error body). The instance is always
+dropped after the call, so a failure never affects later calls. Dropping the call future cancels it.
 
 The embedder implements `Host` for each call: `call(op, request)` serves `chunk.call`; `log` receives stdout and stderr;
-`time` and `random` answer the WASI clock and random functions, so mutations can be deterministic. `call` receives the
-largest reply the call accepts and must refuse to build a bigger one. Its future is polled on the call's fiber stack, so
-it must not block, and deep or heavy work belongs on a spawned task that it awaits.
+`time` and `random` answer the WASI clock and random functions, so mutations can be deterministic; `random` may refuse,
+which fails the call with `Host`. `call` receives the largest reply the call accepts and must refuse to build a bigger
+one. Its future is polled on the call's fiber stack, so it must not block, and deep or heavy work belongs on a spawned
+task that it awaits.
 
 ## Limits
 
@@ -51,12 +54,13 @@ host requests are JSON by convention; the runtime moves bytes and parses none of
 
 ### Exports
 
-| Export         | Type          | Meaning                                                                                                                                    |
-| -------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `memory`       | 32-bit memory | The memory every pointer refers to.                                                                                                        |
-| `_initialize`  | `() -> ()`    | Optional. Runs once per instance before `chunk_invoke`.                                                                                    |
-| `chunk_init`   | `() -> ()`    | Optional. Runs once per instance after `_initialize`, before the call's inputs are queued; it may call the host but must read every reply. |
-| `chunk_invoke` | `() -> f64`   | Runs one function. Returns `0` on success, `1` on failure.                                                                                 |
+| Export           | Type          | Meaning                                                                                                                                    |
+| ---------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `memory`         | 32-bit memory | The memory every pointer refers to.                                                                                                        |
+| `_initialize`    | `() -> ()`    | Optional. Runs once per instance before `chunk_invoke`.                                                                                    |
+| `chunk_init`     | `() -> ()`    | Optional. Runs once per instance after `_initialize`, before the call's inputs are queued; it may call the host but must read every reply. |
+| `chunk_invoke`   | `() -> f64`   | Runs one function. Returns `0` on success, `1` on failure.                                                                                 |
+| `chunk_describe` | `() -> f64`   | Optional. Reports what the module declares through `chunk.output`, with the same statuses; only builds call it.                            |
 
 The guest needs no allocator export. The host never writes into guest memory except into a buffer the guest has just
 offered.
@@ -95,14 +99,14 @@ uncaught exception through `panic`, which fails the call with `Trap`. AssemblySc
 
 Only imports under `chunk` and `wasi_snapshot_preview1` link. Within preview 1:
 
-| Function                          | Behavior                                                                  |
-| --------------------------------- | ------------------------------------------------------------------------- |
-| `fd_write`                        | fds 1–2 go to `Host::log`: 1 MiB (short write), 1024 iovecs.              |
-| `fd_fdstat_get`                   | fds 0–2 are character devices; other fds are `EBADF`.                     |
-| `fd_prestat_get`                  | `EBADF`: there are no preopened directories.                              |
-| `clock_time_get`, `clock_res_get` | Realtime and monotonic come from `Host::time`; other clocks are `EINVAL`. |
-| `random_get`                      | Filled by `Host::random`, at most 64 KiB per call; larger gets `EINVAL`.  |
-| `args_*`, `environ_*`             | Empty.                                                                    |
-| `proc_exit`                       | Traps the call.                                                           |
-| `sched_yield`                     | Returns success.                                                          |
-| anything else returning an errno  | `ENOSYS`, including every path, socket, `fd_read` and `poll_oneoff` call. |
+| Function                          | Behavior                                                                                           |
+| --------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `fd_write`                        | fds 1–2 go to `Host::log`: 1 MiB (short write), 1024 iovecs.                                       |
+| `fd_fdstat_get`                   | fds 0–2 are character devices; other fds are `EBADF`.                                              |
+| `fd_prestat_get`                  | `EBADF`: there are no preopened directories.                                                       |
+| `clock_time_get`, `clock_res_get` | Realtime and monotonic come from `Host::time`; other clocks are `EINVAL`.                          |
+| `random_get`                      | Filled by `Host::random`, at most 64 KiB per call; larger gets `EINVAL`. A refusal traps the call. |
+| `args_*`, `environ_*`             | Empty.                                                                                             |
+| `proc_exit`                       | Traps the call.                                                                                    |
+| `sched_yield`                     | Returns success.                                                                                   |
+| anything else returning an errno  | `ENOSYS`, including every path, socket, `fd_read` and `poll_oneoff` call.                          |

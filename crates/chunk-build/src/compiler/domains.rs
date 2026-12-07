@@ -84,7 +84,9 @@ impl DomainEntries {
     }
 
     pub(super) fn bindings(&self, source: &mut String) -> io::Result<()> {
-        writeln!(source, "const boundDescriptors = new Set([{}]);", self.bound.join(",")).map_err(error)?;
+        // scriptc types the elements of `new Set([])` as numbers, so an empty set is written without its array.
+        let bound = if self.bound.is_empty() { String::new() } else { format!("[{}]", self.bound.join(",")) };
+        writeln!(source, "const boundDescriptors = new Set({bound});").map_err(error)?;
         for check in &self.unbound {
             writeln!(source, "{check}").map_err(error)?;
         }
@@ -111,7 +113,7 @@ impl DomainEntries {
                     quote(format!("{id} requires a {kind} descriptor"))
                 )
                 .map_err(error)?;
-                writeln!(source, "export const {binding} = (ctx,args) => invoke{kind}({descriptor},ctx,args);")
+                writeln!(source, "functions.{binding} = (ctx,args) => invoke{kind}({descriptor},ctx,args);")
                     .map_err(error)?;
                 self.bound.push(descriptor.clone());
                 descriptors.metadata.push(format!(
@@ -127,7 +129,12 @@ impl DomainEntries {
 
     pub(super) fn metadata(&self) -> io::Result<String> {
         let Some(manifest) = &self.manifest else { return Ok(String::new()) };
-        let mut source = format!(",domains:{{...{}", serde_json::to_string(manifest).map_err(error)?);
+        let mut manifest = serde_json::to_value(manifest).map_err(error)?;
+        let fields = manifest.as_object_mut().ok_or_else(|| error("domain manifest is not an object"))?;
+        for descriptors in &self.descriptors {
+            fields.remove(descriptors.module);
+        }
+        let mut source = format!(",domains:{{...{manifest}");
         for descriptors in &self.descriptors {
             write!(source, ",{}:Object.fromEntries([{}])", descriptors.module, descriptors.metadata.join(","))
                 .map_err(error)?;

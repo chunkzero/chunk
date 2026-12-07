@@ -47,8 +47,8 @@ openssl = { version = "0.10", features = ["vendored"], optional = true }
 
 [dev-dependencies]
 chunk-backend = { path = "../chunk-backend" }
+chunk-build = { path = "../chunk-build" }
 chunk-store = { path = "../chunk-store" }
-chunk-js = { path = "../chunk-js" }
 tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
 tokio-stream = { version = "0.1", features = ["net"] }

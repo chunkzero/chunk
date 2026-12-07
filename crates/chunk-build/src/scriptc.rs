@@ -12,9 +12,10 @@ use std::{
 use serde_json::json;
 pub use toolchain::Toolchain;
 
-/// Compiles `entry`, a TypeScript module inside `project`, into a WebAssembly reactor that implements chunk-wasm's ABI.
+/// Compiles `directory/entry.ts` into a WebAssembly reactor that implements chunk-wasm's ABI.
 ///
-/// The entry exports `invoke(): number`, which becomes `chunk_invoke`, and declares the host imports it uses:
+/// The entry exports `invoke(): number`, which becomes `chunk_invoke`, and `describe(): number`, which becomes
+/// `chunk_describe`. A module it imports declares the host imports it uses:
 ///
 /// ```ts
 /// declare function call(op: string, request: string, response: Uint8Array): number;
@@ -27,14 +28,15 @@ pub use toolchain::Toolchain;
 ///
 /// # Errors
 ///
-/// Returns scriptc's diagnostics, one per line, as `path(line,column): error code: message` with project-relative
-/// paths, or why scriptc couldn't run.
-pub fn compile(toolchain: &Toolchain, project: &Path, entry: &Path) -> io::Result<Vec<u8>> {
-    let project = project.canonicalize()?;
-    let entry = project.join(entry).canonicalize()?;
-    if !entry.starts_with(&project) {
-        return Err(io::Error::other(format!("{} is outside the project", entry.display())));
-    }
+/// Returns scriptc's errors, one per line, as `location: error code: message`, where `locate` names the location of
+/// a file, line and column, or why scriptc couldn't run.
+pub fn compile(
+    toolchain: &Toolchain,
+    directory: &Path,
+    locate: &dyn Fn(&Path, u32, u32) -> String,
+) -> io::Result<Vec<u8>> {
+    let directory = directory.canonicalize()?;
+    let entry = directory.join("entry.ts");
     let staging = tempfile::Builder::new().prefix("chunk-scriptc-").tempdir()?;
     let path = |name| staging.path().join(name);
     write_json(
@@ -70,7 +72,10 @@ pub fn compile(toolchain: &Toolchain, project: &Path, entry: &Path) -> io::Resul
                 { "name": "read", "params": ["bytes"], "returns": "f64" },
                 { "name": "output", "params": ["string"], "returns": "f64" },
             ],
-            "exports": [{ "export": "invoke", "symbol": "chunk_invoke", "params": [], "returns": "f64" }],
+            "exports": [
+                { "export": "invoke", "symbol": "chunk_invoke", "params": [], "returns": "f64" },
+                { "export": "describe", "symbol": "chunk_describe", "params": [], "returns": "f64" },
+            ],
         }),
     )?;
     let cache = toolchain.path("cache");
@@ -80,7 +85,7 @@ pub fn compile(toolchain: &Toolchain, project: &Path, entry: &Path) -> io::Resul
         .arg(path("profile.json"))
         .arg("-o")
         .arg(path("module.wasm"))
-        .current_dir(&project)
+        .current_dir(&directory)
         .env_clear()
         .env("PATH", toolchain.path("zig"))
         .env("SCRIPTC_TOOLCHAIN", path("toolchain.json"))
@@ -101,7 +106,7 @@ pub fn compile(toolchain: &Toolchain, project: &Path, entry: &Path) -> io::Resul
     let result = command.output()?;
     if !result.status.success() {
         let text = format!("{}{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
-        return Err(io::Error::other(diagnostics(&text, &project)));
+        return Err(io::Error::other(diagnostics(&text, locate)));
     }
     imports::into_chunk_namespace(&fs::read(path("module.wasm"))?)
 }
@@ -110,22 +115,18 @@ fn write_json(path: &PathBuf, value: &serde_json::Value) -> io::Result<()> {
     fs::write(path, serde_json::to_vec(value).map_err(io::Error::other)?)
 }
 
-/// Rewrites scriptc's rendered diagnostics (`/abs/path:line:column - error code: message` and a code frame) as
-/// TypeScript's plain `path(line,column): error code: message` lines. Other output is kept as it is.
-fn diagnostics(text: &str, project: &Path) -> String {
+/// Rewrites scriptc's rendered errors (`/abs/path:line:column - error code: message` and a code frame) as
+/// `location: error code: message` lines. Output without errors is kept as it is.
+fn diagnostics(text: &str, locate: &dyn Fn(&Path, u32, u32) -> String) -> String {
     let headers: Vec<_> = text
         .lines()
         .filter_map(|line| {
             let (location, message) = line.split_once(" - ")?;
-            let (severity, _) = message.split_once(' ')?;
-            if !matches!(severity, "error" | "warning") {
-                return None;
-            }
+            message.strip_prefix("error ")?;
             let (location, column) = location.rsplit_once(':')?;
             let (file, line) = location.rsplit_once(':')?;
-            line.parse::<u32>().ok().zip(column.parse::<u32>().ok())?;
-            let file = Path::new(file).strip_prefix(project).map_or_else(|_| file.into(), Path::to_string_lossy);
-            Some(format!("{file}({line},{column}): {message}"))
+            let location = locate(Path::new(file), line.parse().ok()?, column.parse().ok()?);
+            Some(format!("{location}: {message}"))
         })
         .collect();
     if headers.is_empty() { text.trim().to_owned() } else { headers.join("\n") }

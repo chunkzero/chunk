@@ -1,14 +1,8 @@
 use super::*;
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[test]
-fn action_declarations_compile_and_execute_in_the_isolated_runner() {
-    struct Host;
-    impl chunk_js::ActionHost for Host {
-        fn call(&self, _: u32, _: Mode, _: String, _: chunk_js::Json) -> chunk_js::HostFuture<String> {
-            Box::pin(async { Err("unexpected transaction".into()) })
-        }
-    }
+fn actions_compile_and_block_on_their_effects() {
     let project = tempfile::tempdir().unwrap();
     let output = tempfile::tempdir().unwrap();
     fs::create_dir_all(project.path().join("server/schema")).unwrap();
@@ -17,52 +11,69 @@ fn action_declarations_compile_and_execute_in_the_isolated_runner() {
         "import {defineSchema} from '#chunk/schema'; export default defineSchema({});",
     )
     .unwrap();
-    fs::write(project.path().join("server/tasks.ts"), "import {action,v} from '#chunk'; export const work=action({args:{},returns:v.string(),handler:async(ctx)=>{ await ctx.sleep(1); return ctx.invocationId; }});").unwrap();
+    fs::write(project.path().join("server/tasks.ts"), "import {action,v} from '#chunk'; export const work=action({args:{},returns:v.string(),handler:(ctx)=>{ ctx.sleep(1); return ctx.invocationId; }});").unwrap();
     compile(project.path(), output.path()).unwrap();
     let contract: BackendMetadata =
         serde_json::from_slice(&fs::read(output.path().join("contract.json")).unwrap()).unwrap();
     let function = &contract.functions["shared/tasks/work"];
     assert_eq!(function.kind, chunk_contract::FunctionKind::Action);
-    let mut engine = Engine::new().unwrap();
-    let id = DeploymentId::new("action-test").unwrap();
-    engine
-        .register(id.clone(), fs::read_to_string(output.path().join("source.mjs")).unwrap(), Limits::default())
-        .unwrap();
-    let result = engine
-        .execute_action(
-            &id,
-            chunk_js::ActionInvocation {
-                id: "accepted-id".into(),
-                export: function.export.clone(),
-                arguments: json!({}).into(),
-                caller: Value::Null.into(),
-                timestamp: 0,
-                seed: 0,
-                deadline: std::time::Instant::now() + std::time::Duration::from_secs(1),
-                env: chunk_js::Json::empty(),
-            },
-            std::sync::Arc::new(Host),
-            &Cancellation::default(),
-        )
-        .unwrap();
-    assert_eq!(result.value, "\"accepted-id\"");
-    assert!(result.writes.is_empty());
+    let slept = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let record = slept.clone();
+    let result = guest::invoke(output.path(), &function.export, &json!({}), move |op, request| match op {
+        "invocation" => Some(json!("accepted-id")),
+        "sleep" => {
+            *record.lock().unwrap() = Some(request);
+            Some(Value::Null)
+        }
+        _ => None,
+    });
+    assert_eq!(result.unwrap(), "accepted-id");
+    assert_eq!(*slept.lock().unwrap(), Some(json!({"milliseconds": 1})));
+}
+
+/// Builds a project whose only backend file is `functions`, returning the build's error.
+fn build_error(functions: &str) -> String {
+    let project = tempfile::tempdir().unwrap();
+    let output = tempfile::tempdir().unwrap();
+    fs::create_dir_all(project.path().join("server/schema")).unwrap();
+    fs::write(
+        project.path().join("server/schema/index.ts"),
+        "import {defineSchema} from '#chunk/schema'; export default defineSchema({});",
+    )
+    .unwrap();
+    fs::write(project.path().join("server/functions.ts"), functions).unwrap();
+    compile(project.path(), output.path()).unwrap_err().to_string()
+}
+
+#[test]
+fn top_level_randomness_fails_the_build() {
+    let error = build_error(
+        "import {query,v} from '#chunk'; const salt=Math.random(); \
+         export const salted=query({args:{},returns:v.number(),handler:()=>salt});",
+    );
+    assert!(error.contains("Top-level code can't use randomness; use it inside a handler"), "{error}");
+}
+
+#[test]
+fn top_level_logging_past_an_invocations_budget_fails_the_build() {
+    let error = build_error(
+        "import {query,v} from '#chunk'; for (let line=0; line<33; line++) console.log('line', line); \
+         export const quiet=query({args:{},returns:v.null(),handler:()=>null});",
+    );
+    assert!(error.contains("Invocation log limit exceeded"), "{error}");
+}
+
+#[test]
+fn a_top_level_message_past_an_invocations_limit_fails_the_build() {
+    let error = build_error(
+        "import {query,v} from '#chunk'; try { console.log('x'.repeat(3 * 1024 * 1024)); } catch {} \
+         export const quiet=query({args:{},returns:v.null(),handler:()=>null});",
+    );
+    assert!(error.contains("exceeded the call's byte limit"), "{error}");
 }
 
 #[test]
 fn scheduled_internal_actions_compile_from_a_fresh_project_without_generated_references() {
-    struct Host;
-    impl ReadHost for Host {
-        fn schedule_id(&self, sequence: u32) -> Result<String, String> {
-            Ok(format!("schedule-{sequence}"))
-        }
-        fn get(&mut self, _: &Key) -> Result<Option<Value>, String> {
-            Err("unexpected read".into())
-        }
-        fn scan(&mut self, _: &str, _: Option<&str>, _: Option<&str>) -> Result<Vec<(String, Value)>, String> {
-            Err("unexpected scan".into())
-        }
-    }
     let project = tempfile::tempdir().unwrap();
     let output = tempfile::tempdir().unwrap();
     fs::create_dir_all(project.path().join("server/schema")).unwrap();
@@ -79,29 +90,19 @@ fn scheduled_internal_actions_compile_from_a_fresh_project_without_generated_ref
     compile(project.path(), output.path()).unwrap();
     let contract: BackendMetadata =
         serde_json::from_slice(&fs::read(output.path().join("contract.json")).unwrap()).unwrap();
-    let mut engine = Engine::new().unwrap();
-    let id = DeploymentId::new("schedule-test").unwrap();
-    engine
-        .register(id.clone(), fs::read_to_string(output.path().join("source.mjs")).unwrap(), Limits::default())
-        .unwrap();
-    let result = engine
-        .execute(
-            &id,
-            Invocation {
-                export: contract.functions["shared/tasks/enqueue"].export.clone(),
-                arguments: json!({"at":10}).into(),
-                caller: json!(null).into(),
-                mode: Mode::Mutation,
-                timestamp: 1,
-                seed: 1,
-            },
-            Box::new(Host),
-            &Cancellation::default(),
-        )
-        .unwrap();
-    assert_eq!(result.value, r#""schedule-0""#);
-    assert!(
-        matches!(&result.jobs[..],[chunk_js::ScheduleIntent::RunAt {id:Some(id),at:10,function,arguments}] if id=="schedule-0" && function=="shared/tasks/work" && arguments==&json!({"name":"alice"}))
+    let scheduled = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let record = scheduled.clone();
+    let export = &contract.functions["shared/tasks/enqueue"].export;
+    let result = guest::invoke(output.path(), export, &json!({"at":10}), move |op, request| {
+        (op == "schedule").then(|| {
+            record.lock().unwrap().push(request);
+            json!("schedule-0")
+        })
+    });
+    assert_eq!(result.unwrap(), "schedule-0");
+    assert_eq!(
+        *scheduled.lock().unwrap(),
+        [json!({"kind":"run_at","at":10,"function":"shared/tasks/work","arguments":{"name":"alice"}})]
     );
 }
 
@@ -154,7 +155,7 @@ fn clean_typescript_compilation_produces_deterministic_executable_contracts() {
     let renames = [("profiles".into(), [("nick".into(), "name".into())].into())].into();
     crate::migrations::create(crate::migrations::pending(project.path()).unwrap(), "rename_nick", &renames).unwrap();
     compile(project.path(), output.path()).unwrap();
-    assert_eq!(fs::read_dir(output.path()).unwrap().count(), 3);
+    assert_eq!(fs::read_dir(output.path()).unwrap().count(), 2);
     check_editor(project.path());
     fs::create_dir_all(project.path().join("apps/unregistered/server")).unwrap();
     fs::write(project.path().join("apps/unregistered/server/ignored.ts"), "invalid TypeScript").unwrap();
@@ -162,35 +163,16 @@ fn clean_typescript_compilation_produces_deterministic_executable_contracts() {
     let decoded: BackendMetadata = serde_json::from_slice(&contract).unwrap();
     assert_eq!(decoded.functions.len(), 2);
     assert_eq!(decoded.tables["profiles"].indexes["by_player"], ["player"]);
-    let source = fs::read_to_string(output.path().join("source.mjs")).unwrap();
-    let mut engine = Engine::new().unwrap();
-    let id = DeploymentId::new("test").unwrap();
-    engine.register(id.clone(), source.clone(), Limits::default()).unwrap();
-    let result = engine
-        .execute(
-            &id,
-            Invocation {
-                export: decoded.functions["apps/duels/match/score"].export.clone(),
-                arguments: json!({"value":2}).into(),
-                caller: Value::Null.into(),
-                mode: Mode::Query,
-                timestamp: 0,
-                seed: 0,
-            },
-            Box::new(Declarations),
-            &Cancellation::default(),
-        )
-        .unwrap();
-    assert_eq!(result.value, "3");
-    drop(engine);
-    let source_map = fs::read(output.path().join("source.mjs.map")).unwrap();
+    let module = fs::read(output.path().join("backend.wasm")).unwrap();
+    let score = &decoded.functions["apps/duels/match/score"].export;
+    assert_eq!(guest::invoke(output.path(), score, &json!({"value":2}), |_, _| None).unwrap(), 3);
+    let source_map = fs::read(project.path().join(".chunk/scriptc/backend/bundle.js.map")).unwrap();
     assert!(String::from_utf8_lossy(&source_map).contains("\"server/migrations/0002_rename_nick.ts\""));
     fs::remove_file(project.path().join(".chunk/generated/index.ts")).unwrap();
     fs::write(project.path().join(".chunk/sdk/functions.ts"), "stale SDK").unwrap();
     compile(project.path(), output.path()).unwrap();
     assert_eq!(contract, fs::read(output.path().join("contract.json")).unwrap());
-    assert_eq!(source, fs::read_to_string(output.path().join("source.mjs")).unwrap());
-    assert_eq!(source_map, fs::read(output.path().join("source.mjs.map")).unwrap());
+    assert_eq!(module, fs::read(output.path().join("backend.wasm")).unwrap());
     let checkout = tempfile::tempdir().unwrap();
     for file in [
         "server/schema/index.ts",
@@ -209,11 +191,8 @@ fn clean_typescript_compilation_produces_deterministic_executable_contracts() {
     let rebuilt = checkout.path().join(".chunk/build");
     compile(checkout.path(), &rebuilt).unwrap();
     assert_eq!(contract, fs::read(rebuilt.join("contract.json")).unwrap());
-    assert_eq!(source, fs::read_to_string(rebuilt.join("source.mjs")).unwrap());
-    assert_eq!(source_map, fs::read(rebuilt.join("source.mjs.map")).unwrap());
+    assert_eq!(module, fs::read(rebuilt.join("backend.wasm")).unwrap());
     fs::write(project.path().join("server/bad.ts"), "// @ts-ignore\nimport 'node:fs'; export const value=1;").unwrap();
-    assert!(compile(project.path(), output.path()).is_err());
-    fs::write(project.path().join("server/bad.ts"), "export const value=Date.now();").unwrap();
     assert!(compile(project.path(), output.path()).is_err());
 }
 

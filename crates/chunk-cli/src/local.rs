@@ -217,7 +217,7 @@ async fn stage(
         result = java_version(&java, built.java.version) => result?,
     }
     let secrets = dev_vars::read(&project.root)?;
-    let mut bundle: chunk_contract::Deployment = chunk_service::read(&built.release.directory.join("backend.json"))?;
+    let mut bundle = chunk_build::read_backend(&built.release.directory)?;
     let missing: Vec<_> = bundle.contracts.env.secrets.iter().filter(|name| secrets.get(name).is_none()).collect();
     if !missing.is_empty() {
         let missing = missing.iter().map(|name| name.as_str()).collect::<Vec<_>>().join(", ");

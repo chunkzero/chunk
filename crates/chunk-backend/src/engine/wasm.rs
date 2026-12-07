@@ -1,12 +1,13 @@
-//! Runs queries, mutations and actions on chunk-wasm, one fresh instance per call, with the limits V8 has.
+//! Runs queries, mutations and actions on chunk-wasm, one fresh instance per call.
 
 use std::{
     sync::{Arc, Mutex, PoisonError},
     time::Instant,
 };
 
-use chunk_js::{
-    ActionHost, ActionInvocation, ActionScope, Cancellation, Error, Execution, Invocation, Json, Limits, ReadHost,
+use super::{
+    ActionHost, ActionInvocation, Cancellation, Execution, ExecutionError as Error, Invocation, Json, Limits, ReadHost,
+    actions::ActionScope,
     transaction::{MESSAGE_BYTES, Profile, Transaction, action_duration, check_action_input, check_input},
 };
 use chunk_wasm::CallError;
@@ -16,26 +17,22 @@ use super::guest::{Capabilities, Guest, State, nanoseconds};
 pub(crate) type Runtime = chunk_wasm::Runtime<Guest>;
 pub(crate) type Module = chunk_wasm::Module<Guest>;
 
-/// scriptc keeps its stack in linear memory, beside the heap.
-const SHADOW_STACK_BYTES: usize = 16 << 20;
-/// The longest message either way: a migration's row, which may be a maximum-size document, with its envelope.
-const MAX_MESSAGE_BYTES: usize = 2 << 20;
 /// The longest error message a failed call reports.
 const ERROR_BYTES: usize = 64 * 1024;
 
 pub(super) fn runtime() -> crate::Result<Runtime> {
     let config = chunk_wasm::Config {
-        max_memory: Limits::default().heap_bytes + SHADOW_STACK_BYTES,
-        max_message_bytes: MAX_MESSAGE_BYTES,
+        max_memory: chunk_contract::MODULE_MEMORY_BYTES,
+        max_message_bytes: chunk_contract::MODULE_MESSAGE_BYTES,
         // Host calls read the store on the call's fiber, so leave them room above the guest's frames.
         async_stack_size: 4 << 20,
         ..chunk_wasm::Config::default()
     };
-    Runtime::new(&config).map_err(|error| Error::JavaScript(error.to_string()).into())
+    Runtime::new(&config).map_err(|error| Error::Thrown(error.to_string()).into())
 }
 
 pub(super) fn load(runtime: &Runtime, wasm: &[u8]) -> crate::Result<Module> {
-    runtime.load(wasm).map_err(|error| Error::JavaScript(error.to_string()).into())
+    runtime.load(wasm).map_err(|error| Error::Thrown(error.to_string()).into())
 }
 
 /// Runs a query or mutation on `executor`.
@@ -53,6 +50,7 @@ pub(super) fn transaction(
     }
     let Invocation { export, arguments, caller, mode, timestamp, seed } = invocation;
     let state = State {
+        started: false,
         profile: Profile::new(timestamp, seed)?,
         caller,
         env: env.clone(),
@@ -83,6 +81,7 @@ pub(super) fn action(
     let duration = action_duration(deadline)?;
     let executor = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let state = State {
+        started: false,
         profile: Profile::new(timestamp, seed)?,
         caller,
         env,
@@ -130,22 +129,22 @@ fn result(output: Vec<u8>, json_bytes: usize) -> Result<String, Error> {
     if output.len() > json_bytes {
         return Err(Error::Invalid("result exceeds size limit"));
     }
-    let output = String::from_utf8(output).map_err(|error| Error::JavaScript(error.to_string()))?;
+    let output = String::from_utf8(output).map_err(|error| Error::Thrown(error.to_string()))?;
     // Durable outcomes use serde_json too; reject unsupported depth and Unicode before writes can commit.
-    serde_json::from_str::<serde_json::Value>(&output).map_err(|error| Error::JavaScript(error.to_string()))?;
+    serde_json::from_str::<serde_json::Value>(&output).map_err(|error| Error::Thrown(error.to_string()))?;
     Ok(output)
 }
 
-/// Reports a failed call the way V8 reports the same failure.
+/// The error a failed call reports.
 fn failure(error: CallError) -> Error {
     match error {
         CallError::Deadline => Error::Deadline,
         CallError::OutOfMemory => Error::Heap,
         CallError::MessageTooLarge => Error::Invalid("message exceeds size limit"),
         CallError::Instantiate(message) => Error::Io(std::io::Error::other(message)),
-        CallError::Failed(body) => Error::JavaScript(truncated(String::from_utf8_lossy(&body).into_owned())),
+        CallError::Failed(body) => Error::Thrown(truncated(String::from_utf8_lossy(&body).into_owned())),
         error @ (CallError::Trap(_) | CallError::Abi(_) | CallError::Host(_)) => {
-            Error::JavaScript(truncated(error.to_string()))
+            Error::Thrown(truncated(error.to_string()))
         }
     }
 }

@@ -36,10 +36,10 @@ impl Fixture {
             jar.write_all(bytes).unwrap();
         }
         fs::write(root.join("fixture/lobby.jar"), jar.finish().unwrap().into_inner()).unwrap();
-        fs::write(root.join("fixture/source.mjs"), "export const value = 1;").unwrap();
+        fs::write(root.join("fixture/backend.wasm"), b"\0asm\x01\0\0\0").unwrap();
         fs::write(
             root.join("fixture/contract.json"),
-            br#"{"contract_version":3,"runtime_profile":"transactional_v1","tables":{},"functions":{}}"#,
+            br#"{"contract_version":3,"runtime_profile":"wasm_v1","tables":{},"functions":{}}"#,
         )
         .unwrap();
         fs::write(
@@ -52,7 +52,7 @@ impl Fixture {
         )
         .unwrap();
         let fixture = Self { _directory: directory, root };
-        fixture.wrapper("printf '%s\\n' \"$PWD\" \"$@\" > wrapper-arguments.txt\nmkdir -p .chunk/build/backend .chunk/build/jvm\ncp fixture/source.mjs fixture/contract.json .chunk/build/backend/\ncp fixture/artifacts.json .chunk/build/jvm/artifacts.json\n");
+        fixture.wrapper("printf '%s\\n' \"$PWD\" \"$@\" > wrapper-arguments.txt\nmkdir -p .chunk/build/backend .chunk/build/jvm\ncp fixture/backend.wasm fixture/contract.json .chunk/build/backend/\ncp fixture/artifacts.json .chunk/build/jvm/artifacts.json\n");
         fixture
     }
 
@@ -98,6 +98,7 @@ async fn project_build_packages_only_after_the_requested_gradle_task_finishes() 
     assert_eq!(archive.parent().unwrap(), fixture.root.join("dist"));
     assert!(archive.is_file());
     assert!(built.release.directory.join("backend.json").is_file());
+    chunk_build::read_backend(&built.release.directory).unwrap().validate().unwrap();
     assert_eq!(built.java.version, 25);
     assert_eq!(built.java.executable, fixture.root.join("jdk/bin/java"));
     let explicit = prepare(&Options {

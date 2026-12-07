@@ -15,9 +15,9 @@ use chunk_backend::{
     ActionHandle, ActionId, ActionStatus, Backend, CommandEffects, CommandIdentity, CommandRequest, CommandScope,
     CommandSuggestionRequest, RequestCharge,
 };
+use chunk_backend::{DeploymentId, Json};
 use chunk_contract::DomainManifest;
 use chunk_control::{ArrivedClaim, Control};
-use chunk_js::{DeploymentId, Json};
 use chunk_proto::{
     minecraft::v1::{
         CommandArguments, CommandStarted, CommandsResult, EffectArguments, EffectResult, SuggestArguments,

@@ -1,7 +1,7 @@
 use std::{fs, time::Duration};
 
+use crate::engine::DeploymentId;
 use chunk_contract::Deployment;
-use chunk_js::DeploymentId;
 use chunk_store::SqliteStore;
 use serde_json::{Value, json};
 
@@ -46,8 +46,8 @@ async fn compiled_context_tracks_rank_changes_and_rolls_back_rejected_mutations(
         chunk_build::generate(&contract, &root.path().join(directory), target).unwrap();
     }
     metadata["id"] = json!("context-test");
-    metadata["source"] = json!(fs::read_to_string(output.join("source.mjs")).unwrap());
-    let deployment: Deployment = serde_json::from_value(metadata).unwrap();
+    let mut deployment: Deployment = serde_json::from_value(metadata).unwrap();
+    deployment.module = fs::read(output.join("backend.wasm")).unwrap();
     let store = SqliteStore::open(root.path().join("data.db"), "local").unwrap();
     let backend = Backend::new("local".into(), Box::new(store)).unwrap();
     backend.deploy(deployment).await.unwrap();

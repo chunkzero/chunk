@@ -2,6 +2,8 @@ use std::{sync::Arc, time::Duration};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Phase {
+    /// The first build downloads the compiler for backend code.
+    Toolchain,
     Compile,
     Release,
 }
@@ -9,8 +11,17 @@ pub(crate) enum Phase {
 impl Phase {
     pub fn name(self) -> &'static str {
         match self {
+            Self::Toolchain => "Toolchain",
             Self::Compile => "Compile",
             Self::Release => "Release",
+        }
+    }
+
+    pub fn detail(self) -> &'static str {
+        match self {
+            Self::Toolchain => "Downloading scriptc, which compiles backend code to WebAssembly (about 220 MB, once)",
+            Self::Compile => "Gradle chunkArtifacts",
+            Self::Release => "Packaging release",
         }
     }
 }

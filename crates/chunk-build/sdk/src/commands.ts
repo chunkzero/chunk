@@ -81,7 +81,7 @@ export const commandArg = freeze({
 
 interface RouteOptions<S extends CommandShape> {
   args?: S;
-  handler: (ctx: CommandContext, args: CommandArguments<S>) => void | Promise<void>;
+  handler: (ctx: CommandContext, args: CommandArguments<S>) => void;
 }
 
 export interface CommandRoute<A = never> {
@@ -90,7 +90,7 @@ export interface CommandRoute<A = never> {
     readonly literals: readonly string[];
     readonly arguments: readonly (CommandArgument & { readonly name: string })[];
   };
-  readonly handler: (ctx: CommandContext, args: A) => void | Promise<void>;
+  readonly handler: (ctx: CommandContext, args: A) => void;
 }
 
 /** A command route has fixed literal subcommands followed by required named arguments. */
@@ -192,11 +192,11 @@ export function isCommand(value: unknown): value is CommandDefinition {
 }
 
 /** Compiler adapter. The platform supplies the authorized route and authenticated player. */
-export async function invokeCommand(
+export function invokeCommand(
   descriptor: CommandDefinition,
   raw: RawActionContext,
   payload: { route: number; arguments: Record<string, unknown>; player: PlayerIdentity },
-): Promise<null> {
+): null {
   if (!Number.isInteger(payload.route) || payload.route < 0 || payload.route >= descriptor.routes.length)
     throw new Error("Unknown command route");
   const effects = commandEffects((request) => raw.platform(request));
@@ -207,6 +207,6 @@ export async function invokeCommand(
     routing: effects.routing,
   });
   const route = descriptor.routes[payload.route] as CommandRoute<Record<string, unknown>>;
-  await route.handler(context, freeze(payload.arguments));
+  route.handler(context, freeze(payload.arguments));
   return null;
 }
