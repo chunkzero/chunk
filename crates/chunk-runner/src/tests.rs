@@ -367,3 +367,31 @@ async fn connections_past_the_cap_or_without_a_stream_are_closed() {
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert_eq!(core.load(&wasm).await, "");
 }
+
+#[tokio::test]
+async fn a_connection_without_a_stream_is_closed_even_while_its_peer_reads_nothing() {
+    use tokio::io::AsyncWriteExt;
+    let mut config = Config::new(KEY.to_vec());
+    config.connections = 1;
+    config.idle_connection_timeout = Duration::from_millis(300);
+    let served = serve(config).await;
+
+    // The peer pings without reading the pongs, so the runner's writes to it block and it stops reading.
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(4096).unwrap();
+    let mut peer = socket.connect(served.address).await.unwrap();
+    let flood = tokio::spawn(async move {
+        let preface = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\0\0\0\x04\0\0\0\0\0";
+        let pings = [0, 0, 8, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0].repeat(1024);
+        let _ = peer.write_all(preface).await;
+        while peer.write_all(&pings).await.is_ok() {}
+    });
+
+    let attached = async {
+        while Core::attach(&served, &credential(KEY, "env/a")).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(3), attached).await.expect("the peer's connection slot is released");
+    flood.abort();
+}

@@ -37,7 +37,7 @@ pub(crate) fn incoming(
             tracing::debug!("too many connections; closing a new one");
             return None;
         };
-        Some(Ok(Connection { io, link: Link::default(), idle, closing: None, _permit: permit }))
+        Some(Ok(Connection { io, link: Link::default(), idle, closing: None, expired: false, _permit: permit }))
     })
 }
 
@@ -79,14 +79,25 @@ pub(crate) struct Connection {
     io: TcpStream,
     link: Link,
     idle: Duration,
-    /// Runs while no stream is attached; the connection fails reads once it fires.
+    /// Runs while no stream is attached.
     closing: Option<Pin<Box<Sleep>>>,
+    /// `closing` fired, so every read and write fails from now on.
+    expired: bool,
     _permit: OwnedSemaphorePermit,
 }
 
 impl Connection {
+    /// Fails once the connection has gone `idle` without an attached stream. Reads, writes, flushes and shutdowns all
+    /// check it and register the timer, so it fires however the connection is blocked, even on a peer that never reads.
+    fn check(&mut self, cx: &mut Context<'_>) -> io::Result<()> {
+        if !self.expired {
+            self.expired = self.went_idle(cx);
+        }
+        if self.expired { Err(io::Error::new(io::ErrorKind::TimedOut, "no stream attached")) } else { Ok(()) }
+    }
+
     /// Whether the connection has gone `idle` without an attached stream.
-    fn expired(&mut self, cx: &mut Context<'_>) -> bool {
+    fn went_idle(&mut self, cx: &mut Context<'_>) -> bool {
         let shared = &self.link.0;
         {
             let mut waker = shared.waker.lock().unwrap_or_else(PoisonError::into_inner);
@@ -114,8 +125,8 @@ impl Connected for Connection {
 
 impl AsyncRead for Connection {
     fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
-        if self.expired(cx) {
-            return Poll::Ready(Err(io::Error::new(io::ErrorKind::TimedOut, "no stream attached")));
+        if let Err(error) = self.check(cx) {
+            return Poll::Ready(Err(error));
         }
         Pin::new(&mut self.io).poll_read(cx, buf)
     }
@@ -123,6 +134,9 @@ impl AsyncRead for Connection {
 
 impl AsyncWrite for Connection {
     fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+        if let Err(error) = self.check(cx) {
+            return Poll::Ready(Err(error));
+        }
         Pin::new(&mut self.io).poll_write(cx, buf)
     }
 
@@ -131,6 +145,9 @@ impl AsyncWrite for Connection {
         cx: &mut Context<'_>,
         bufs: &[io::IoSlice<'_>],
     ) -> Poll<io::Result<usize>> {
+        if let Err(error) = self.check(cx) {
+            return Poll::Ready(Err(error));
+        }
         Pin::new(&mut self.io).poll_write_vectored(cx, bufs)
     }
 
@@ -139,10 +156,16 @@ impl AsyncWrite for Connection {
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        if let Err(error) = self.check(cx) {
+            return Poll::Ready(Err(error));
+        }
         Pin::new(&mut self.io).poll_flush(cx)
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        if let Err(error) = self.check(cx) {
+            return Poll::Ready(Err(error));
+        }
         Pin::new(&mut self.io).poll_shutdown(cx)
     }
 }

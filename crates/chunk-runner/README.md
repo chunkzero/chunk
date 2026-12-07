@@ -34,7 +34,8 @@ belongs on a private, encrypted network.
 | `CHUNK_RUNNER_CONNECTIONS`               | `1024`          | Transport connections open at once; one past it is closed when accepted.         |
 
 A connection that goes 10 s without an authenticated stream, from when it is accepted or its last stream ends, is
-closed, so only connections that carry a core's streams stay open. A core holds one.
+closed, whether the runner is waiting to read from it or to write to it, so only connections that carry a core's streams
+stay open. A core holds one.
 
 An invocation takes a slot of its environment, then one of the runner's, both first come first served, so a busy
 environment waits on its own slots and never holds more than its share of the runner's. Waiting counts against the
