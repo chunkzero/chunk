@@ -4,7 +4,6 @@
 mod connection;
 
 use std::{
-    hash::{DefaultHasher, Hash, Hasher},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -20,8 +19,6 @@ use connection::{Connection, Incoming, Lost};
 
 /// How long loading a module at deploy may take, its upload and compile included.
 const LOAD_TIMEOUT: Duration = Duration::from_mins(1);
-/// The longest wait between attempts to reach the runner.
-const MAX_BACKOFF: Duration = Duration::from_secs(1);
 
 /// What one call runs.
 pub(crate) struct Request<'a> {
@@ -72,12 +69,11 @@ impl Module {
     }
 
     /// Runs `request` on the runner until its deadline, serving its guest's operations with `guest`. A stream that
-    /// breaks runs it again on a new one, replaying the replies already served.
+    /// breaks runs it again on a new one, replaying the replies already served. The client spaces the attempts.
     pub async fn call(&self, mut guest: Guest, request: Request<'_>) -> Result<Vec<u8>, CallError> {
         let mut deadline = request.deadline;
         let mut served = Served::new(request.transcript_bytes);
         let mut loading = Duration::ZERO;
-        let mut backoff = Duration::from_millis(10);
         loop {
             let attempt = async {
                 let connection = self.client.connection().await?;
@@ -104,12 +100,7 @@ impl Module {
                     }
                 }
                 Ok((_, Err(Lost))) => {}
-                Err(error) => {
-                    tracing::warn!(%error, "function runner unavailable");
-                    let wait = tokio::time::sleep(backoff);
-                    tokio::time::timeout_at(deadline.into(), wait).await.map_err(|_| CallError::Deadline)?;
-                    backoff = (backoff * 2).min(MAX_BACKOFF);
-                }
+                Err(error) => tracing::warn!(%error, "function runner unavailable"),
             }
         }
     }
@@ -166,6 +157,9 @@ impl Module {
                     if !complete {
                         return Ok(Some(Err(violation("an outcome before its events were served"))));
                     }
+                    if result.is_some() {
+                        connection.completed();
+                    }
                     return Ok(result);
                 }
             }
@@ -194,7 +188,8 @@ struct Served {
     limit: usize,
 }
 
-type Record = (u64, Option<(bool, Bytes)>);
+/// An event's [`digest`], and the reply it got.
+type Record = ([u8; 32], Option<(bool, Bytes)>);
 
 impl Served {
     fn new(limit: usize) -> Self {
@@ -214,11 +209,8 @@ impl Served {
         kind: Kind,
     ) -> Result<Option<(bool, Bytes)>, CallError> {
         let digest = digest(&kind);
-        if let Some((served, reply)) = usize::try_from(sequence - 1).ok().and_then(|index| self.records.get(index)) {
-            if *served != digest {
-                return Err(violation("a re-sent invocation diverged from its first run"));
-            }
-            return Ok(reply.clone());
+        if let Some(reply) = self.replay(sequence, &digest) {
+            return reply;
         }
         let largest = if matches!(kind, Kind::Call(_)) { chunk_contract::MODULE_MESSAGE_BYTES } else { 0 };
         if self.bytes.saturating_add(size_of::<Record>()).saturating_add(largest) > self.limit {
@@ -249,17 +241,38 @@ impl Served {
         self.records.push((digest, reply.clone()));
         Ok(reply)
     }
+
+    /// The reply event `sequence` got if it was served, failing if it differs from the event served then.
+    fn replay(&self, sequence: u64, digest: &[u8; 32]) -> Option<Result<Option<(bool, Bytes)>, CallError>> {
+        let (served, reply) = usize::try_from(sequence - 1).ok().and_then(|index| self.records.get(index))?;
+        if served != digest {
+            return Some(Err(violation("a re-sent invocation diverged from its first run")));
+        }
+        Some(Ok(reply.clone()))
+    }
 }
 
-fn digest(kind: &Kind) -> u64 {
-    let mut hasher = DefaultHasher::new();
+/// The SHA-256 of an event's kind and contents, each variable-length field prefixed by its length.
+fn digest(kind: &Kind) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    let mut field = |bytes: &[u8]| {
+        hasher.update((bytes.len() as u64).to_le_bytes());
+        hasher.update(bytes);
+    };
     match kind {
-        Kind::Call(call) => (0u8, &call.op, &call.request).hash(&mut hasher),
-        Kind::Started(_) => 1u8.hash(&mut hasher),
-        Kind::ClockRead(_) => 2u8.hash(&mut hasher),
-        Kind::Output(output) => (3u8, output.stderr, &output.data).hash(&mut hasher),
+        Kind::Call(call) => {
+            field(&[0]);
+            field(call.op.as_bytes());
+            field(&call.request);
+        }
+        Kind::Started(_) => field(&[1]),
+        Kind::ClockRead(_) => field(&[2]),
+        Kind::Output(output) => {
+            field(&[3, u8::from(output.stderr)]);
+            field(&output.data);
+        }
     }
-    hasher.finish()
+    hasher.finalize().into()
 }
 
 fn violation(what: &str) -> CallError {
@@ -286,4 +299,28 @@ fn result(outcome: Outcome) -> Option<Result<Vec<u8>, CallError>> {
         Reason::Overloaded => CallError::Instantiate("function runner overloaded".into()),
         Reason::Unspecified => violation("a failure without a reason"),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use chunk_proto::runner::v1::Call;
+
+    use super::*;
+
+    fn call(op: &str, request: &[u8]) -> Kind {
+        Kind::Call(Call { op: op.into(), request: request.to_vec() })
+    }
+
+    #[test]
+    fn a_replayed_event_must_match_the_one_served() {
+        let mut served = Served::new(1 << 20);
+        served.records.push((digest(&call("read", b"ab")), Some((false, Bytes::from_static(b"reply")))));
+
+        let replayed = served.replay(1, &digest(&call("read", b"ab")));
+        assert!(matches!(replayed, Some(Ok(Some((false, body)))) if body == "reply"));
+        for diverged in [call("read", b"ac"), call("reada", b"b"), call("write", b"ab")] {
+            assert!(matches!(served.replay(1, &digest(&diverged)), Some(Err(CallError::Instantiate(_)))));
+        }
+        assert!(served.replay(2, &digest(&call("read", b"ab"))).is_none());
+    }
 }

@@ -4,9 +4,9 @@ use std::{
     collections::HashMap,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use bytes::Bytes;
@@ -42,6 +42,12 @@ const REQUEST_MESSAGES: usize = 16 * 1024;
 const REQUEST_QUEUE_BYTES: usize = 64 << 20;
 /// How long opening a stream may take, from connecting to the runner's response headers.
 const ATTACH_TIMEOUT: Duration = Duration::from_secs(10);
+/// The first and the longest wait between attempts to open a stream. Every attempt doubles the wait before the next,
+/// until a stream proves healthy.
+const MIN_BACKOFF: Duration = Duration::from_millis(10);
+const MAX_BACKOFF: Duration = Duration::from_secs(1);
+/// How long a stream must stay open to count as healthy without completing an invocation.
+const HEALTHY: Duration = Duration::from_secs(5);
 
 /// The stream broke, or never opened, and its invocations must run again on another.
 #[derive(Debug)]
@@ -57,7 +63,14 @@ pub(crate) struct Client {
     endpoint: Endpoint,
     credential: MetadataValue<Ascii>,
     runtime: Option<tokio::runtime::Runtime>,
-    current: tokio::sync::Mutex<Option<Arc<Connection>>>,
+    link: tokio::sync::Mutex<Link>,
+}
+
+/// The open stream, and when the next may be opened. Callers wait on the one lock, so they share the wait.
+struct Link {
+    current: Option<Arc<Connection>>,
+    backoff: Duration,
+    next_attempt: Instant,
 }
 
 impl Client {
@@ -75,7 +88,8 @@ impl Client {
             .thread_name("chunk-runner-io")
             .enable_all()
             .build()?;
-        Ok(Self { endpoint, credential, runtime: Some(runtime), current: tokio::sync::Mutex::default() })
+        let link = Link { current: None, backoff: MIN_BACKOFF, next_attempt: Instant::now() };
+        Ok(Self { endpoint, credential, runtime: Some(runtime), link: tokio::sync::Mutex::new(link) })
     }
 
     fn runtime(&self) -> &tokio::runtime::Runtime {
@@ -87,17 +101,29 @@ impl Client {
         self.runtime().block_on(future)
     }
 
-    /// The open stream, or a new one.
+    /// The open stream, or a new one once the backoff since the last attempt has passed. A stream that completed an
+    /// invocation or stayed open for [`HEALTHY`] resets the backoff once it closes.
     pub async fn connection(&self) -> Result<Arc<Connection>, String> {
-        let mut current = self.current.lock().await;
-        if let Some(connection) = current.as_ref().filter(|connection| !connection.closed()) {
-            return Ok(connection.clone());
+        let mut link = self.link.lock().await;
+        if let Some(connection) = link.current.take() {
+            if !connection.closed() {
+                link.current = Some(connection.clone());
+                return Ok(connection);
+            }
+            if connection.healthy() {
+                link.backoff = MIN_BACKOFF;
+                link.next_attempt = Instant::now();
+            }
         }
-        // A caller that gives up stops the attempt with it.
+        tokio::time::sleep_until(link.next_attempt.into()).await;
+        link.next_attempt = Instant::now() + link.backoff;
+        link.backoff = (link.backoff * 2).min(MAX_BACKOFF);
+        // A caller that gives up stops the attempt with it, dropping whatever it opened.
         let opening = attach(self.endpoint.clone(), self.credential.clone());
         let opening = AbortOnDropHandle::new(self.runtime().spawn(opening));
-        let connection = opening.await.map_err(|error| error.to_string())??;
-        *current = Some(connection.clone());
+        let (connection, responses) = opening.await.map_err(|error| error.to_string())??;
+        self.runtime().spawn(read(connection.clone(), responses));
+        link.current = Some(connection.clone());
         Ok(connection)
     }
 }
@@ -111,7 +137,11 @@ impl Drop for Client {
     }
 }
 
-async fn attach(endpoint: Endpoint, credential: MetadataValue<Ascii>) -> Result<Arc<Connection>, String> {
+/// Opens a stream, returning it with the runner's responses for a reader the caller starts once it holds both.
+async fn attach(
+    endpoint: Endpoint,
+    credential: MetadataValue<Ascii>,
+) -> Result<(Arc<Connection>, Streaming<AttachResponse>), String> {
     let handshake = async {
         let channel = endpoint.connect().await.map_err(|error| format!("cannot reach the function runner: {error}"))?;
         let mut client = RunnerClient::new(channel)
@@ -133,9 +163,10 @@ async fn attach(endpoint: Endpoint, credential: MetadataValue<Ascii>) -> Result<
             closing: CancellationToken::new(),
             state: Mutex::default(),
             next: AtomicU64::new(1),
+            opened: Instant::now(),
+            completed: AtomicBool::new(false),
         });
-        tokio::spawn(read(connection.clone(), responses.into_inner()));
-        Ok(connection)
+        Ok((connection, responses.into_inner()))
     };
     tokio::time::timeout(ATTACH_TIMEOUT, handshake)
         .await
@@ -242,6 +273,9 @@ pub(crate) struct Connection {
     closing: CancellationToken,
     state: Mutex<State>,
     next: AtomicU64,
+    opened: Instant,
+    /// An invocation completed on the stream.
+    completed: AtomicBool,
 }
 
 impl Connection {
@@ -251,6 +285,15 @@ impl Connection {
 
     fn closed(&self) -> bool {
         self.state().closed
+    }
+
+    fn healthy(&self) -> bool {
+        self.completed.load(Ordering::Acquire) || self.opened.elapsed() >= HEALTHY
+    }
+
+    /// Records that an invocation completed on the stream, so losing it later doesn't back off the next.
+    pub fn completed(&self) {
+        self.completed.store(true, Ordering::Release);
     }
 
     fn close(&self) {
@@ -472,6 +515,51 @@ mod tests {
 
         assert!(lost && connection.closed());
         assert!(connection.send(attach_request::Message::Cancel(Cancel { invocation: id })).is_err());
+    }
+
+    /// A runner that accepts every stream and ends it at once, counting them.
+    struct Closing(Arc<AtomicUsize>);
+
+    #[tonic::async_trait]
+    impl Runner for Closing {
+        type AttachStream = Pin<Box<dyn tokio_stream::Stream<Item = Result<AttachResponse, Status>> + Send>>;
+
+        async fn attach(&self, _: Request<Streaming<AttachRequest>>) -> Result<Response<Self::AttachStream>, Status> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(Response::new(Box::pin(tokio_stream::empty())))
+        }
+    }
+
+    #[tokio::test]
+    async fn streams_that_close_at_once_are_reopened_with_backoff() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let attaches = Arc::new(AtomicUsize::new(0));
+        tokio::spawn(
+            tonic::transport::Server::builder()
+                .add_service(RunnerServer::new(Closing(attaches.clone())))
+                .serve_with_incoming(TcpListenerStream::new(listener)),
+        );
+        let client = Arc::new(Client::new(&format!("http://{address}"), "credential").unwrap());
+        // Concurrent callers share one backoff, each reopening as soon as it lets them.
+        let callers = (0..4).map(|_| {
+            let client = client.clone();
+            tokio::spawn(async move {
+                loop {
+                    let connection = client.connection().await.unwrap();
+                    connection.closing.cancelled().await;
+                }
+            })
+        });
+        let callers: Vec<_> = callers.collect();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        for caller in callers {
+            caller.abort();
+        }
+
+        // 10, 20, 40, ... ms apart: 7 attempts fit in a second.
+        let attaches = attaches.load(Ordering::Relaxed);
+        assert!((2..=8).contains(&attaches), "{attaches} attaches");
     }
 
     #[tokio::test]
