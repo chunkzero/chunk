@@ -4,7 +4,7 @@ use chunk_service::{optional, required};
 
 /// Reads `CHUNK_RUNNER_KEY` (the key core credentials are signed with), `CHUNK_RUNNER_BIND`, and the optional limits
 /// `CHUNK_RUNNER_INSTANCES`, `CHUNK_RUNNER_INSTANCES_PER_ENVIRONMENT`, `CHUNK_RUNNER_STREAMS_PER_ENVIRONMENT`,
-/// `CHUNK_RUNNER_INVOCATIONS_PER_STREAM` and `CHUNK_RUNNER_MODULE_CACHE_BYTES`.
+/// `CHUNK_RUNNER_INVOCATIONS_PER_STREAM`, `CHUNK_RUNNER_MODULE_CACHE_BYTES` and `CHUNK_RUNNER_CONNECTIONS`.
 #[tokio::main]
 async fn main() -> io::Result<()> {
     chunk_service::logging();
@@ -25,6 +25,9 @@ async fn main() -> io::Result<()> {
     }
     if let Some(bytes) = optional("CHUNK_RUNNER_MODULE_CACHE_BYTES")? {
         config.module_cache_bytes = bytes;
+    }
+    if let Some(connections) = optional("CHUNK_RUNNER_CONNECTIONS")? {
+        config.connections = connections;
     }
     let runner = chunk_runner::Runner::new(config)?;
     let listener = tokio::net::TcpListener::bind(bind).await?;

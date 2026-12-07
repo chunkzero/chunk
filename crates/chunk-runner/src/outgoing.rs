@@ -14,7 +14,7 @@ use tokio_stream::Stream;
 use tokio_util::sync::CancellationToken;
 use tonic::Status;
 
-use crate::tenants::Charge;
+use crate::{connections::Attached, tenants::Charge};
 
 /// The most responses a stream may have queued, and the most bytes they may hold.
 const MESSAGES: usize = 16 * 1024;
@@ -60,17 +60,17 @@ pub(crate) struct Outgoing {
     queue: Arc<Queue>,
 }
 
-/// The responses of one stream, which end when it finishes or overflows. It keeps the environment's stream slot until
-/// the transport has dropped it.
+/// The responses of one stream, which end when it finishes or overflows. It keeps the environment's stream slot, and
+/// its connection open, until the transport has dropped it.
 pub(crate) struct Responses {
     queue: Arc<Queue>,
     reported: bool,
-    _attached: Arc<Charge>,
+    _attached: (Arc<Charge>, Option<Attached>),
 }
 
-pub(crate) fn channel(attached: Arc<Charge>) -> (Outgoing, Responses) {
+pub(crate) fn channel(attached: Arc<Charge>, connection: Option<Attached>) -> (Outgoing, Responses) {
     let queue = Arc::new(Queue { state: Mutex::default(), overflow: CancellationToken::new() });
-    (Outgoing { queue: queue.clone() }, Responses { queue, reported: false, _attached: attached })
+    (Outgoing { queue: queue.clone() }, Responses { queue, reported: false, _attached: (attached, connection) })
 }
 
 impl Outgoing {

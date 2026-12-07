@@ -335,3 +335,35 @@ async fn an_invocation_id_reused_after_a_cancel_stays_tracked() {
         eventually(|| served.runner.running() == 0).await;
     }
 }
+
+/// Whether the runner closes `connection` within `within`, reading past anything it sent first.
+async fn closes(mut connection: tokio::net::TcpStream, within: Duration) -> bool {
+    use tokio::io::AsyncReadExt;
+    let mut buffer = [0; 1024];
+    let read = async { while let Ok(1..) = connection.read(&mut buffer).await {} };
+    tokio::time::timeout(within, read).await.is_ok()
+}
+
+#[tokio::test]
+async fn connections_past_the_cap_or_without_a_stream_are_closed() {
+    let mut config = Config::new(KEY.to_vec());
+    config.connections = 1;
+    config.idle_connection_timeout = Duration::from_millis(300);
+    let served = serve(config).await;
+    let wasm = module("connections");
+
+    let idle = tokio::net::TcpStream::connect(served.address).await.unwrap();
+    assert!(closes(idle, Duration::from_secs(5)).await);
+
+    let mut core = loop {
+        if let Ok(core) = Core::attach(&served, &credential(KEY, "env/a")).await {
+            break core;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    let extra = tokio::net::TcpStream::connect(served.address).await.unwrap();
+    assert!(closes(extra, Duration::from_millis(200)).await);
+    // An attached stream keeps its connection open past the idle timeout.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(core.load(&wasm).await, "");
+}

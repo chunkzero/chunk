@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status, Streaming};
 
 use crate::{
-    Config, invocation,
+    Config, connections, invocation,
     modules::{Hash, Modules},
     outgoing::{self, Outgoing, Responses},
     tenants::{Charge, Tenant, Tenants},
@@ -53,7 +53,8 @@ impl runner_server::Runner for Service {
             .stream()
             .map(Arc::new)
             .ok_or_else(|| Status::resource_exhausted("the environment has too many streams open"))?;
-        let (outgoing, responses) = outgoing::channel(attached.clone());
+        let connection = request.extensions().get::<connections::Link>().map(connections::Link::attach);
+        let (outgoing, responses) = outgoing::channel(attached.clone(), connection);
         let (compiled, loaded) = mpsc::unbounded_channel();
         let stream = Stream {
             tenant,

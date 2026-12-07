@@ -2,6 +2,7 @@
 //! host operation back to the core that invoked it.
 
 mod auth;
+mod connections;
 mod invocation;
 mod modules;
 mod outgoing;
@@ -10,17 +11,16 @@ mod tenants;
 
 pub use auth::credential;
 
-use std::{io, sync::Arc};
+use std::{io, sync::Arc, time::Duration};
 
 use chunk_proto::runner::v1::runner_server::RunnerServer;
 use tokio::{net::TcpListener, sync::Semaphore};
-use tokio_stream::wrappers::TcpListenerStream;
 use tokio_util::sync::CancellationToken;
 
 /// The largest message a core sends: a module and its envelope.
 const REQUEST_BYTES: usize = chunk_contract::MODULE_BYTES + (64 << 10);
 /// How often each side checks the other is alive, and how long it waits for an answer.
-const KEEPALIVE: std::time::Duration = std::time::Duration::from_secs(10);
+const KEEPALIVE: Duration = Duration::from_secs(10);
 /// The largest message the runner sends: a host request or an output, and its envelope.
 const RESPONSE_BYTES: usize = chunk_contract::MODULE_MESSAGE_BYTES + (64 << 10);
 
@@ -41,6 +41,11 @@ pub struct Config {
     pub module_cache_bytes: usize,
     /// Modules that may compile at once.
     pub compiles: usize,
+    /// Transport connections open at once; one past it is closed as soon as it is accepted.
+    pub connections: usize,
+    /// How long a connection may go without an authenticated stream, from when it is accepted or its last stream
+    /// ends, before it is closed.
+    pub idle_connection_timeout: Duration,
 }
 
 impl Config {
@@ -55,6 +60,8 @@ impl Config {
             invocations_per_stream: 256,
             module_cache_bytes: 256 << 20,
             compiles: 2,
+            connections: 1024,
+            idle_connection_timeout: Duration::from_secs(10),
         }
     }
 }
@@ -88,6 +95,8 @@ impl Runner {
     /// # Errors
     /// Reports transport errors.
     pub async fn serve(&self, listener: TcpListener, stop: CancellationToken) -> io::Result<()> {
+        let config = &self.shared.config;
+        let incoming = connections::incoming(listener, config.connections, config.idle_connection_timeout);
         let service = stream::Service { shared: self.shared.clone(), stop: stop.clone() };
         let service = RunnerServer::new(service)
             .max_decoding_message_size(REQUEST_BYTES)
@@ -96,7 +105,7 @@ impl Runner {
             .http2_keepalive_interval(Some(KEEPALIVE))
             .http2_keepalive_timeout(Some(KEEPALIVE))
             .add_service(service)
-            .serve_with_incoming_shutdown(TcpListenerStream::new(listener), stop.cancelled_owned())
+            .serve_with_incoming_shutdown(incoming, stop.cancelled_owned())
             .await
             .map_err(io::Error::other)
     }
