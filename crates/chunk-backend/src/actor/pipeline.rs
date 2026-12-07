@@ -131,29 +131,28 @@ impl Actor {
         Ok(Operation { id, fingerprint: Sha256::digest(request).into() })
     }
 
-    /// Stages a validated execution's writes at the head of the view and sends them to the commit thread. Writes merge
-    /// the stored fields their deployment doesn't declare, and active migrations' transforms, from the latest view,
-    /// which no execution reads.
-    pub(super) fn stage(&mut self, mutation: &Mutation, execution: Execution) -> Result<()> {
-        if self.deploying.is_some() || self.releasing.is_some() {
-            return Err(Error::Busy);
-        }
+    /// What `writes` change once committed: merged with the stored fields their deployment doesn't declare, and
+    /// transformed by active migrations, from the latest view, which no execution reads. `value_bytes` is the size of
+    /// the result they belong to.
+    pub(super) fn effective_writes(
+        &mut self,
+        deployment: &crate::engine::DeploymentId,
+        writes: Vec<crate::engine::Write>,
+        value_bytes: usize,
+    ) -> Result<Vec<Write>> {
         let view = self.view.clone();
-        let context = mutation.context.as_ref().ok_or(Error::Invalid("operation not prepared"))?;
-        let intents = self.scheduled_intents(&mutation.call, execution.jobs, context.timestamp)?;
-        let mut writes = execution
-            .writes
+        let mut writes = writes
             .into_iter()
             .map(|write| Ok(Write { key: DocumentKey::new(write.key.table, write.key.id)?, value: write.value }))
             .collect::<Result<Vec<_>>>()?;
-        if let Some(Some(contract)) = self.versions.get(&mutation.call.deployment).cloned() {
+        if let Some(Some(contract)) = self.versions.get(deployment).cloned() {
             let mut budget = crate::reads::read_budget();
             let staged: usize = if self.work.migrations.is_empty() {
                 0
             } else {
                 writes.iter().filter_map(|write| write.value.as_ref()).map(|value| value.to_string().len()).sum()
             };
-            let mut sync = super::migrations::Budget::new(self.pending_bytes + execution.value.len() + staged);
+            let mut sync = super::migrations::Budget::new(self.pending_bytes + value_bytes + staged);
             for write in &mut writes {
                 let table = contract.tables.get(&write.key.table).ok_or(Error::Contract)?;
                 if let Some(value) = &mut write.value {
@@ -180,6 +179,19 @@ impl Actor {
                 }
             }
         }
+        Ok(writes)
+    }
+
+    /// Stages a validated execution's [effective writes](Self::effective_writes) at the head of the view and sends
+    /// them to the commit thread.
+    pub(super) fn stage(&mut self, mutation: &Mutation, execution: Execution) -> Result<()> {
+        if self.deploying.is_some() || self.releasing.is_some() {
+            return Err(Error::Busy);
+        }
+        let view = self.view.clone();
+        let context = mutation.context.as_ref().ok_or(Error::Invalid("operation not prepared"))?;
+        let intents = self.scheduled_intents(&mutation.call, execution.jobs, context.timestamp)?;
+        let writes = self.effective_writes(&mutation.call.deployment, execution.writes, execution.value.len())?;
         let written = view.validate(&writes)?;
         let changes = view.changes(&writes)?;
         let old_bytes = changes

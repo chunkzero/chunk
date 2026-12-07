@@ -7,8 +7,6 @@ use std::{
     sync::Arc,
 };
 
-use chunk_store::{DocumentKey, Write};
-
 use super::{Actor, State, workers::Ticket};
 use crate::{
     Error, Result,
@@ -101,8 +99,9 @@ pub(super) struct Occ {
     contended: VecDeque<String>,
     /// The contended execution running, and what its mutation read in its previous execution.
     priority: Option<(u64, Dependencies)>,
-    /// Results whose writes would change what the priority execution read, validated once it is.
-    held: Vec<Executed>,
+    /// Results whose effective writes would change what the priority execution read, validated once it is, each with
+    /// the bytes it charges to the pending mutation budget until then.
+    held: Vec<(Executed, usize)>,
     /// Executions issued so far.
     issued: u64,
 }
@@ -117,7 +116,7 @@ impl Occ {
         self.ready.clear();
         self.contended.clear();
         self.priority = None;
-        for held in std::mem::take(&mut self.held) {
+        for (held, _) in std::mem::take(&mut self.held) {
             self.history.unpin(held.snapshot);
         }
     }
@@ -130,7 +129,7 @@ impl Occ {
 
 impl Actor {
     /// Starts executions on idle mutation workers: one contended mutation at a time, ahead of the rest, and fresh ones
-    /// while fewer results are held than there are workers.
+    /// while the results held and the other executions running, which may be held, are fewer than the workers.
     pub(super) fn dispatch_mutations(&mut self) {
         if self.failure.is_some() {
             return;
@@ -139,7 +138,7 @@ impl Actor {
             let contended = self.occ.priority.is_none() && !self.occ.contended.is_empty();
             let next = if contended {
                 self.occ.contended.pop_front()
-            } else if self.occ.held.len() < self.writers.count() {
+            } else if self.occ.held.len() + self.running_unprioritized() < self.writers.count() {
                 self.occ.ready.pop_front()
             } else {
                 None
@@ -149,6 +148,11 @@ impl Actor {
             };
             self.execute(operation, contended);
         }
+    }
+
+    /// Executions running other than the priority one.
+    fn running_unprioritized(&self) -> usize {
+        self.writers.busy() - usize::from(self.occ.priority.is_some())
     }
 
     fn execute(&mut self, operation: String, contended: bool) {
@@ -202,35 +206,55 @@ impl Actor {
         if !current {
             self.occ.history.unpin(executed.snapshot);
         } else if !priority && self.holds(&executed) {
-            if let Some(mutation) = self.mutations.get_mut(&executed.operation) {
-                mutation.state = State::Held;
-            }
-            self.occ.held.push(executed);
+            self.hold(executed);
         } else {
             self.validate(executed);
         }
         if priority {
             self.occ.priority = None;
-            for held in std::mem::take(&mut self.occ.held) {
+            for (held, bytes) in std::mem::take(&mut self.occ.held) {
+                self.pending_bytes -= bytes;
                 self.validate(held);
             }
         }
     }
 
-    /// Whether a contended execution is running and `executed`'s writes would change what its mutation read before.
-    fn holds(&self, executed: &Executed) -> bool {
-        let (Some((_, reads)), Ok(execution)) = (&self.occ.priority, &executed.result) else {
+    /// Holds a result, charging what it retains to the pending mutation budget until it is validated.
+    fn hold(&mut self, executed: Executed) {
+        if let Some(mutation) = self.mutations.get_mut(&executed.operation) {
+            mutation.state = State::Held;
+        }
+        let bytes = executed.result.as_ref().map_or(0, |execution| {
+            let writes: usize = execution
+                .writes
+                .iter()
+                .map(|write| {
+                    write.key.table.len() + write.key.id.len() + write.value.as_ref().map_or(0, |v| v.to_string().len())
+                })
+                .sum();
+            writes + execution.value.len()
+        });
+        self.pending_bytes += bytes;
+        self.occ.held.push((executed, bytes));
+    }
+
+    /// Whether a contended execution is running and `executed`'s effective writes, as staging would produce them,
+    /// would change what its mutation read before. A result whose writes can't be merged fails when validated.
+    fn holds(&mut self, executed: &Executed) -> bool {
+        let (Some(_), Ok(execution)) = (&self.occ.priority, &executed.result) else {
             return false;
         };
-        let writes: Option<Vec<_>> = execution
-            .writes
-            .iter()
-            .map(|write| {
-                let key = DocumentKey::new(&write.key.table, &write.key.id).ok()?;
-                Some(Write { key, value: write.value.clone() })
-            })
-            .collect();
-        writes.and_then(|writes| self.view.changes(&writes).ok()).is_some_and(|changes| reads.affected(&changes))
+        let Some(deployment) = self.mutations.get(&executed.operation).map(|mutation| mutation.call.deployment.clone())
+        else {
+            return false;
+        };
+        let Ok(writes) = self.effective_writes(&deployment, execution.writes.clone(), execution.value.len()) else {
+            return false;
+        };
+        let (Some((_, reads)), Ok(changes)) = (&self.occ.priority, self.view.changes(&writes)) else {
+            return false;
+        };
+        reads.affected(&changes)
     }
 
     /// Stages a result whose reads still hold, runs a conflicting one again, and replies to a failed one.

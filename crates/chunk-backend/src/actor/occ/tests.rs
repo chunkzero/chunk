@@ -1,6 +1,9 @@
 use std::sync::Arc;
 
-use chunk_contract::{Deployment, Function, FunctionKind, Schema, Visibility};
+use chunk_contract::{
+    Contracts, DatabaseSchema, Deployment, Function, FunctionKind, Migration, MigrationKind, MigrationTable, Schema,
+    Visibility,
+};
 use chunk_store::{SqliteStore, Storage};
 use serde_json::{Value, json};
 use tokio::sync::{Semaphore, mpsc, oneshot};
@@ -84,7 +87,18 @@ impl Driver {
     }
 
     fn mutate(&mut self, operation: &str, function: &str, arguments: Value) -> oneshot::Receiver<Result<Update>> {
-        let call = Call { deployment: DeploymentId::new("build").unwrap(), ..crate::tests::call(function, arguments) };
+        self.mutate_on("build", operation, function, arguments)
+    }
+
+    fn mutate_on(
+        &mut self,
+        deployment: &str,
+        operation: &str,
+        function: &str,
+        arguments: Value,
+    ) -> oneshot::Receiver<Result<Update>> {
+        let call =
+            Call { deployment: DeploymentId::new(deployment).unwrap(), ..crate::tests::call(function, arguments) };
         self.command(|reply| Command::Mutate { operation: operation.into(), call, reply })
     }
 
@@ -308,4 +322,94 @@ async fn concurrent_mutations_on_a_hot_key_all_commit_beside_independent_ones() 
     hot.sort_unstable();
     assert_eq!(hot, (1..=24).collect::<Vec<_>>());
     tokio::task::spawn_blocking(move || drop(backend)).await.unwrap();
+}
+
+const RANKS: &str = r"
+export function __chunk_migrate(_, {direction, rows}) {
+  return rows.map((row) => (direction === 'to' ? {newRank: row.oldRank} : {oldRank: row.newRank}));
+}
+export function putOld(ctx) { ctx.db.put('ranks', 'old', {oldRank: 2}); return null; }
+export function putNew(ctx) { ctx.db.put('ranks', 'new', {newRank: 2}); return null; }
+export function tally(ctx) {
+  const query = {table: 'ranks', index: 'by_newRank', prefix: [], start: 1, end: 4, limit: 10};
+  const count = ctx.db.scanIndex(query).length;
+  ctx.db.put('ranks', 'tally', {newRank: 9});
+  return count;
+}
+";
+
+/// A deployment whose journal has the first `length` entries of a rename of `ranks.oldRank` to the indexed `newRank`.
+fn ranks(id: &str, length: usize) -> Deployment {
+    let schema = |field: &str, indexes: Value| -> DatabaseSchema {
+        serde_json::from_value(
+            json!({"ranks": {"fields": {field: {"schema": {"type": "integer"}}}, "indexes": indexes}}),
+        )
+        .unwrap()
+    };
+    let entry = |id: &str, kind, schema| {
+        let change = MigrationTable { added: vec!["newRank".into()], removed: vec!["oldRank".into()], back: true };
+        let tables = if kind == MigrationKind::Baseline {
+            std::collections::BTreeMap::new()
+        } else {
+            [("ranks".into(), change)].into()
+        };
+        Migration { id: id.into(), hash: "0".repeat(64), kind, finishes: None, tables, schema }
+    };
+    let mut migrations = vec![
+        entry("0001_init", MigrationKind::Baseline, schema("oldRank", json!({}))),
+        entry("0002_rank", MigrationKind::Expand, schema("newRank", json!({"by_newRank": ["newRank"]}))),
+    ];
+    migrations.truncate(length);
+    let function = |name: &str, result| {
+        let function = Function {
+            kind: FunctionKind::Mutation,
+            visibility: Visibility::Public,
+            export: name.into(),
+            arguments: Schema::Null,
+            result,
+        };
+        (name.to_owned(), function)
+    };
+    Deployment {
+        contracts: Contracts { migrations: migrations.clone(), ..Contracts::default() },
+        contract_version: chunk_contract::CONTRACT_VERSION,
+        runtime_profile: chunk_contract::RuntimeProfile::WasmV1,
+        id: id.into(),
+        module: crate::tests::module(RANKS),
+        tables: migrations.last().unwrap().schema.clone(),
+        functions: [
+            function("putOld", Schema::Null),
+            function("putNew", Schema::Null),
+            function("tally", Schema::Integer),
+        ]
+        .into(),
+    }
+}
+
+#[test]
+fn a_write_whose_migration_transform_lands_in_the_priority_scan_is_held_for_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut driver = Driver::new(Box::new(SqliteStore::open(directory.path().join("ranks.db"), "test").unwrap()), 3);
+    for (id, length) in [("old", 1), ("new", 2)] {
+        let mut installed = driver.command(|reply| Command::Install { deployment: Arc::new(ranks(id, length)), reply });
+        driver.settle(&mut installed).unwrap();
+        let mut ready = driver.command(|reply| Command::Ready { id: DeploymentId::new(id).unwrap(), reply });
+        driver.settle(&mut ready).unwrap();
+    }
+    let mut inside = driver.mutate_on("new", "inside", "putNew", json!(null));
+    let mut tally = driver.mutate_on("new", "tally", "tally", json!(null));
+    let mut old = driver.mutate_on("old", "old", "putOld", json!(null));
+    driver.execute(3);
+    driver.deliver("inside");
+    // The tally scanned the range before `inside` was staged into it, so it runs again as the priority execution.
+    driver.deliver("tally");
+    assert!(matches!(driver.state("tally"), Some(State::Running(_))));
+    // The old write has no `newRank`, but staging transforms its `oldRank` into the scanned range.
+    driver.deliver("old");
+    assert_eq!(driver.state("old"), Some(State::Held));
+    driver.deliver("tally");
+    assert_eq!(driver.state("tally"), Some(State::Staged));
+    assert_eq!(driver.value(&mut tally), json!(1));
+    driver.settle(&mut inside).unwrap();
+    driver.settle(&mut old).unwrap();
 }

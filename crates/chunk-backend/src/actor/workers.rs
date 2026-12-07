@@ -130,6 +130,11 @@ impl Workers {
         self.workers.iter().any(|worker| worker.busy.is_none() && worker.jobs.is_some())
     }
 
+    /// How many workers are running a task.
+    pub fn busy(&self) -> usize {
+        self.workers.iter().filter(|worker| worker.busy.is_some()).count()
+    }
+
     pub fn references(&self, deployment: &DeploymentId) -> bool {
         self.workers.iter().any(|worker| worker.busy.as_ref() == Some(deployment))
     }
