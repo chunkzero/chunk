@@ -173,10 +173,13 @@ pub fn connection(core: &chunk_environment::Core) -> Result<sync::Connection> {
     })
 }
 
-/// Starts a function runner on loopback that serves until the target exits, returning the executor that uses it.
+/// Starts a function runner on loopback that serves until the target exits, returning the executor that uses it. Its
+/// one environment may use every instance.
 async fn function_runner() -> Result<chunk_backend::Executor> {
     const KEY: &[u8] = b"bench";
-    let runner = chunk_runner::Runner::new(chunk_runner::Config::new(KEY.to_vec()))?;
+    let mut config = chunk_runner::Config::new(KEY.to_vec());
+    config.instances_per_environment = config.instances;
+    let runner = chunk_runner::Runner::new(config)?;
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     tokio::spawn(async move { runner.serve(listener, CancellationToken::new()).await });
