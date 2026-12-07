@@ -20,11 +20,14 @@ async fn hold(backend: &Backend) -> Vec<ActionHandle> {
     holds
 }
 
-/// Holds the backend with a mutation that spins until its execution limit, for a second.
-async fn busy(backend: &Backend) -> JoinHandle<chunk_backend::Result<chunk_backend::Update>> {
+/// Holds the backend with a suggestion query, which runs on its environment thread, that spins until its execution
+/// limit, for a second.
+async fn busy(gateway: &Gateway) -> JoinHandle<bool> {
     let spin = tokio::spawn({
-        let backend = backend.clone();
-        async move { backend.mutate("spin".into(), cli_call("spin", serde_json::Value::Null)).await }
+        let gateway = gateway.clone();
+        let arguments =
+            SuggestArguments { command_id: SAY.into(), query: "choices".into(), input: "say spin".into(), cursor: 8 };
+        async move { matches!(gateway.call("", "minecraft:suggest", &arguments).await.outcome, Some(Outcome::Error(_))) }
     });
     tokio::time::sleep(Duration::from_millis(100)).await;
     spin
@@ -146,7 +149,7 @@ async fn a_command_start_is_charged_for_its_payload_before_it_waits_for_the_back
     let arrived = arrived().await;
     let (gateway, backend) = (arrived.gateway.clone(), arrived.fixture.backend.clone());
     let operation = gateway.prepare().await;
-    let spin = busy(&backend).await;
+    let spin = busy(&arrived.gateway).await;
     let idle = backend.request_bytes();
     let input = format!("say {}", "x".repeat(512 * 1024));
     let start = tokio::spawn(async move { gateway.say(&operation, &input).await });
@@ -154,7 +157,7 @@ async fn a_command_start_is_charged_for_its_payload_before_it_waits_for_the_back
     assert!(!spin.is_finished(), "the start was charged only once the backend was free");
     assert!(backend.request_bytes() < idle + 2 * 512 * 1024, "the start was charged twice");
     start.await.unwrap();
-    assert!(spin.await.unwrap().is_err());
+    assert!(spin.await.unwrap());
     arrived.stop().await;
 }
 
@@ -196,7 +199,7 @@ async fn a_subscription_from_a_superseded_gateway_stream_never_displaces_the_cur
 async fn a_suggestion_is_charged_for_its_input_before_it_waits_for_the_backend() {
     let arrived = arrived().await;
     let (gateway, backend) = (arrived.gateway.clone(), arrived.fixture.backend.clone());
-    let spin = busy(&backend).await;
+    let spin = busy(&arrived.gateway).await;
     let idle = backend.request_bytes();
     let input = format!("say {}", "x".repeat(512 * 1024));
     let arguments = SuggestArguments { command_id: SAY.into(), query: "choices".into(), input, cursor: 5 };
@@ -204,7 +207,7 @@ async fn a_suggestion_is_charged_for_its_input_before_it_waits_for_the_backend()
     until(|| backend.request_bytes() >= idle + 512 * 1024).await;
     assert!(!spin.is_finished(), "the suggestion was charged only once the backend was free");
     suggest.await.unwrap();
-    assert!(spin.await.unwrap().is_err());
+    assert!(spin.await.unwrap());
     arrived.stop().await;
 }
 

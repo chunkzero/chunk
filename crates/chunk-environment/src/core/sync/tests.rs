@@ -40,7 +40,7 @@ export function whoami(ctx) { ctx.runMutation('add', 1); return JSON.stringify(c
 export function hidden(ctx) { return 0; }
 export function fill(ctx, text) { return text; }
 export function login(ctx) { return {allow: true, reason: JSON.stringify(ctx.caller)}; }
-export function choices(ctx) { return ['one', 'two']; }
+export function choices(ctx, {input}) { if (input === 'say spin') for (;;) {} return ['one', 'two']; }
 export function permit(ctx) {
   const {kind, player, ...rest} = ctx.caller;
   return kind === 'gateway' && player === '00000000-0000-0000-0000-000000000001' && Object.keys(rest).length === 0;

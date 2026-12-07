@@ -636,14 +636,14 @@ async fn rejected_commit_drains_suffix_before_reusing_revisions() {
     assert_eq!(harness.controls.notices.recv().await.unwrap(), Notice::Preparing);
     // With b's preparation held, a's commit queues before this scheduling command.
     // Scheduling ends its batch, so b's commit must belong to a later batch.
-    backend.query(call("get", json!({"id":"other"}))).await.unwrap();
+    backend.staged(1).await;
     let mut boundary = Box::pin(backend.acknowledge_wake(0, None));
     pending(boundary.as_mut()).await;
     backend.query(call("get", json!({"id":"other"}))).await.unwrap();
     harness.controls.prepares[1].send(()).unwrap();
     assert_eq!(harness.controls.notices.recv().await.unwrap(), Notice::Commit(0));
     // b's prepare reply precedes a's rejection, so the actor stages the suffix first.
-    backend.query(call("get", json!({"id":"other"}))).await.unwrap();
+    backend.staged(2).await;
     harness.controls.commits[0].send(()).unwrap();
     assert!(matches!(first.await, Err(Error::Retry)));
     assert!(matches!(second.await, Err(Error::Retry)));
