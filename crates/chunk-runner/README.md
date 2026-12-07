@@ -35,8 +35,9 @@ belongs on a private, encrypted network.
 An invocation takes a slot of its environment, then one of the runner's, both first come first served, so a busy
 environment waits on its own slots and never holds more than its share of the runner's. Waiting counts against the
 invocation's deadline. A stream's waiting and running invocations hold at most 64 MiB of arguments, and its waiting
-loads at most two maximum-size modules, so an environment's memory on the runner is bounded by its streams. Modules compile on blocking threads, two at a time and one per stream, and a stream remembers its
-64 most recent modules. Busy guests yield every epoch tick, so they share threads fairly.
+loads at most two maximum-size modules, so an environment's memory on the runner is bounded by its streams. Modules
+compile on blocking threads, two at a time and one per stream, and a stream remembers its 64 most recent modules. Busy
+guests yield every epoch tick, so they share threads fairly.
 
 ## Failure
 
