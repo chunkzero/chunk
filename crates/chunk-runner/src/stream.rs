@@ -65,6 +65,7 @@ impl runner_server::Runner for Service {
             tasks: JoinSet::new(),
             charged: HashMap::new(),
             invocation_bytes: 0,
+            last_invocation: None,
             proven: Proven::default(),
             loads: VecDeque::new(),
             compiling: None,
@@ -119,6 +120,9 @@ struct Stream {
     tasks: JoinSet<()>,
     charged: HashMap<task::Id, Charged>,
     invocation_bytes: usize,
+    /// The highest invocation ID the core has used. Each invocation must use a higher one, so a cancelled invocation's
+    /// late messages never name a live one.
+    last_invocation: Option<u64>,
     proven: Proven,
     loads: VecDeque<Pending>,
     /// The load being compiled. Closing the stream drops it if it still waits for its turn.
@@ -218,9 +222,10 @@ impl Stream {
 
     fn invoke(&mut self, invoke: Invoke) -> Result<(), Status> {
         let id = invoke.invocation;
-        if self.invocations.contains_key(&id) {
-            return Err(Status::invalid_argument("invocation ID in use"));
+        if self.last_invocation.is_some_and(|last| id <= last) {
+            return Err(Status::invalid_argument("invocation IDs must increase"));
         }
+        self.last_invocation = Some(id);
         let bytes = invoke.function.len() + invoke.arguments.len();
         if bytes > chunk_contract::MODULE_MESSAGE_BYTES {
             self.outgoing.send(invocation::refused(id, Reason::MessageTooLarge, ""));
@@ -255,14 +260,12 @@ impl Stream {
         Ok(())
     }
 
-    /// Releases an ended task's charges, and forgets its invocation unless the ID now names another.
+    /// Releases an ended task's charges and forgets its invocation.
     fn ended(&mut self, ended: Result<(task::Id, ()), JoinError>) {
         let task = ended.map_or_else(|error| error.id(), |(task, ())| task);
         let Some(Charged { invocation, bytes }) = self.charged.remove(&task) else { return };
         self.invocation_bytes -= bytes;
-        if self.invocations.get(&invocation).is_some_and(|running| running.task.id() == task) {
-            self.invocations.remove(&invocation);
-        }
+        self.invocations.remove(&invocation);
     }
 
     /// Starts compiling the oldest waiting load, unless one is compiling.

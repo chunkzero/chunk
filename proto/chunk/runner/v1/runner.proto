@@ -11,7 +11,9 @@
 // hasn't loaded, or the runner no longer holds, fails with REASON_MODULE_MISSING; the core loads it and invokes again.
 //
 // Invocations. Each invocation sends Events, numbered from 1, then one Outcome. A Call event waits for the core's
-// Reply with its sequence; the other events need none. An invocation is deterministic in its module, function,
+// Reply with its sequence; the other events need none. Invocation IDs increase strictly within a stream, and an Invoke
+// that doesn't use a higher ID than every earlier one ends the stream. So events a cancelled invocation sent before it
+// stopped name no live invocation, and the core drops messages for invocations it no longer routes. An invocation is deterministic in its module, function,
 // arguments, timestamp, seed and replies, so a core whose stream breaks may invoke it again on a new one and answer the
 // calls it already served with the replies it gave.
 syntax = "proto3";
@@ -42,7 +44,7 @@ message AttachResponse {
 // Runs `function` of a module in a fresh instance. The guest's realtime clock reads `timestamp` once its module has
 // initialized, and its randomness is drawn from `seed`.
 message Invoke {
-  // Unique within the stream.
+  // Greater than every invocation ID used earlier on the stream.
   uint64 invocation = 1;
   // The module's SHA-256.
   bytes module = 2;
@@ -79,7 +81,7 @@ message Loaded {
   string error = 2;
 }
 
-// Stops an invocation. Its outcome is never sent.
+// Stops an invocation. Its outcome is never sent, but events it sent before stopping may still arrive.
 message Cancel {
   uint64 invocation = 1;
 }

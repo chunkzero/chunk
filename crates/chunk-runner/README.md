@@ -40,15 +40,17 @@ stay open. A core holds one.
 An invocation takes a slot of its environment, then one of the runner's, both first come first served, so a busy
 environment waits on its own slots and never holds more than its share of the runner's. Waiting counts against the
 invocation's deadline, which the runner caps at 30 s, the longest any function may run. A cancelled invocation counts
-against its stream's limits until its task has ended. A stream's waiting and running invocations hold at most 64 MiB of
-arguments, and the responses it hasn't read are bounded too: past 16,384 messages or 64 MiB, the runner drops them and
-ends the stream with `RESOURCE_EXHAUSTED`. An environment's uploaded modules wait and compile within 32 MiB across its
-streams, charged from the upload's arrival until its compile ends or its stream closes before it starts. Closing a
-stream drops its uploads still waiting for a compile slot, but a compile already running keeps its bytes and its slot
-until it finishes. An environment's budgets last while a stream, invocation or upload charged to them does, so
-reconnecting doesn't reset them. An upload whose hash isn't 32 bytes or whose module is over the size limit (16 MiB) is
-refused on arrival. Modules compile on blocking threads, two at a time and one per stream, and a stream remembers its 64
-most recent modules. Busy guests yield every epoch tick, so they share threads fairly.
+against its stream's limits until its task has ended. Invocation IDs must increase within a stream, and an invocation
+that reuses or lowers one ends the stream, so a cancelled invocation's late events never name a live invocation. A
+stream's waiting and running invocations hold at most 64 MiB of arguments, and the responses it hasn't read are bounded
+too: past 16,384 messages or 64 MiB, the runner drops them and ends the stream with `RESOURCE_EXHAUSTED`. An
+environment's uploaded modules wait and compile within 32 MiB across its streams, charged from the upload's arrival
+until its compile ends or its stream closes before it starts. Closing a stream drops its uploads still waiting for a
+compile slot, but a compile already running keeps its bytes and its slot until it finishes. An environment's budgets
+last while a stream, invocation or upload charged to them does, so reconnecting doesn't reset them. An upload whose hash
+isn't 32 bytes or whose module is over the size limit (16 MiB) is refused on arrival. Modules compile on blocking
+threads, two at a time and one per stream, and a stream remembers its 64 most recent modules. Busy guests yield every
+epoch tick, so they share threads fairly.
 
 ## Failure
 

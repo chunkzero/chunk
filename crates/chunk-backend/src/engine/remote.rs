@@ -114,18 +114,17 @@ impl Module {
         deadline: Instant,
         served: &mut Served,
     ) -> Result<Option<Result<Vec<u8>, CallError>>, Lost> {
-        let (id, mut incoming) = connection.open()?;
-        let invocation = Invocation { connection, id };
         let timeout = deadline.saturating_duration_since(Instant::now());
-        connection.send(attach_request::Message::Invoke(Invoke {
-            invocation: id,
+        let (id, mut incoming) = connection.invoke(Invoke {
+            invocation: 0,
             module: self.hash.to_vec(),
             function: request.function.to_owned(),
             arguments: request.arguments.to_vec(),
             timestamp: request.timestamp,
             seed: request.seed,
             timeout_ms: u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX),
-        }))?;
+        })?;
+        let invocation = Invocation { connection, id };
         let mut seen = 0;
         while let Some(message) = incoming.recv().await {
             match message {

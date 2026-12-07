@@ -135,6 +135,18 @@ impl Core {
         }
     }
 
+    /// Reads past the stream's responses to the error that ends it.
+    async fn ended(&mut self) -> tonic::Status {
+        loop {
+            let response = tokio::time::timeout(Duration::from_secs(10), self.responses.message()).await;
+            match response.expect("a response in time") {
+                Ok(Some(_)) => {}
+                Ok(None) => panic!("the stream ended without an error"),
+                Err(status) => return status,
+            }
+        }
+    }
+
     async fn quiet(&mut self) {
         let next = tokio::time::timeout(Duration::from_millis(200), self.responses.message()).await;
         assert!(next.is_err(), "unexpected response {next:?}");
@@ -300,40 +312,28 @@ async fn a_stream_that_stops_reading_responses_is_closed() {
         core.invoke(invocation, &wasm);
     }
     tokio::time::sleep(Duration::from_secs(2)).await;
-    let status = loop {
-        let response = tokio::time::timeout(Duration::from_secs(10), core.responses.message()).await;
-        match response.expect("a response in time") {
-            Ok(Some(_)) => {}
-            Ok(None) => panic!("the stream ended without an error"),
-            Err(status) => break status,
-        }
-    };
-    assert_eq!(status.code(), Code::ResourceExhausted);
+    assert_eq!(core.ended().await.code(), Code::ResourceExhausted);
 }
 
 #[tokio::test]
-async fn an_invocation_id_reused_after_a_cancel_stays_tracked() {
+async fn an_invocation_id_not_above_every_earlier_one_ends_the_stream() {
     let served = serve(Config::new(KEY.to_vec())).await;
-    let wasm = module("reuse");
-    // The first invocation may end just before its cancel, racing its completion with the ID's reuse.
-    for _ in 0..20 {
-        let mut core = Core::attach(&served, &credential(KEY, "env/a")).await.unwrap();
-        assert_eq!(core.load(&wasm).await, "");
-        core.invoke(1, &wasm);
-        let sequence = core.call(1).await;
-        core.reply(1, sequence, b"1");
-        core.send(attach_request::Message::Cancel(Cancel { invocation: 1 }));
-        core.invoke(1, &wasm);
-        loop {
-            match core.next().await {
-                Message::Event(Event { kind: Some(Kind::Call(_)), .. }) => break,
-                Message::Event(_) | Message::Outcome(_) => {}
-                Message::Loaded(loaded) => panic!("unexpected {loaded:?}"),
-            }
-        }
-        drop(core);
-        eventually(|| served.runner.running() == 0).await;
-    }
+    let wasm = module("order");
+
+    let mut reused = Core::attach(&served, &credential(KEY, "env/a")).await.unwrap();
+    assert_eq!(reused.load(&wasm).await, "");
+    reused.invoke(2, &wasm);
+    reused.call(2).await;
+    reused.send(attach_request::Message::Cancel(Cancel { invocation: 2 }));
+    reused.invoke(2, &wasm);
+    assert_eq!(reused.ended().await.code(), Code::InvalidArgument);
+
+    let mut lower = Core::attach(&served, &credential(KEY, "env/a")).await.unwrap();
+    lower.invoke(2, &wasm);
+    assert_eq!(failure(&lower.outcome().await), Reason::ModuleMissing);
+    lower.invoke(1, &wasm);
+    assert_eq!(lower.ended().await.code(), Code::InvalidArgument);
+    eventually(|| served.runner.running() == 0).await;
 }
 
 /// Whether the runner closes `connection` within `within`, reading past anything it sent first.

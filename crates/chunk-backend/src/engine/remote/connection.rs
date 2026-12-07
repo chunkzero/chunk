@@ -11,7 +11,7 @@ use std::{
 
 use bytes::Bytes;
 use chunk_proto::runner::v1::{
-    AttachRequest, AttachResponse, Cancel, Event, Load, Outcome, attach_request, attach_response, event::Kind,
+    AttachRequest, AttachResponse, Cancel, Event, Invoke, Load, Outcome, attach_request, attach_response, event::Kind,
     runner_client::RunnerClient,
 };
 use prost::Message;
@@ -326,11 +326,17 @@ impl Connection {
         {
             route.waiting = false;
         }
-        let request = AttachRequest { message: Some(message) };
-        let size = request.encoded_len();
+        self.enqueue(|| Ok(message))
+    }
+
+    /// Queues the request `message` makes, closing the connection if the runner isn't reading. `message` runs while
+    /// the queue is locked, so requests reach the runner in the order their messages were made.
+    fn enqueue(&self, message: impl FnOnce() -> Result<attach_request::Message, Lost>) -> Result<(), Lost> {
         let accepted = {
             let outgoing = self.outgoing.lock().unwrap_or_else(PoisonError::into_inner);
             let outgoing = outgoing.as_ref().ok_or(Lost)?;
+            let request = AttachRequest { message: Some(message()?) };
+            let size = request.encoded_len();
             let queued = self.queued.fetch_add(size, Ordering::AcqRel) + size;
             queued <= REQUEST_QUEUE_BYTES && outgoing.try_send((request, size)).is_ok()
         };
@@ -342,16 +348,22 @@ impl Connection {
         Ok(())
     }
 
-    /// Starts routing a new invocation's messages, returning its ID.
-    pub fn open(&self) -> Result<(u64, Routed), Lost> {
+    /// Sends `invoke` under a new ID and routes its messages, returning the ID. IDs reach the runner in increasing
+    /// order, as the protocol requires.
+    pub fn invoke(&self, invoke: Invoke) -> Result<(u64, Routed), Lost> {
         let (incoming, receiver) = mpsc::unbounded_channel();
         let queued = Arc::new(AtomicUsize::new(0));
-        let id = self.next.fetch_add(1, Ordering::Relaxed);
-        let mut state = self.state();
-        if state.closed {
-            return Err(Lost);
-        }
-        state.routes.insert(id, Route { incoming, queued: queued.clone(), notices: 0, waiting: false });
+        let route = Route { incoming, queued: queued.clone(), notices: 0, waiting: false };
+        let mut id = 0;
+        self.enqueue(|| {
+            id = self.next.fetch_add(1, Ordering::Relaxed);
+            let mut state = self.state();
+            if state.closed {
+                return Err(Lost);
+            }
+            state.routes.insert(id, route);
+            Ok(attach_request::Message::Invoke(Invoke { invocation: id, ..invoke }))
+        })?;
         Ok((id, Routed { incoming: receiver, queued }))
     }
 
@@ -408,7 +420,7 @@ mod tests {
     use std::pin::Pin;
 
     use chunk_proto::runner::v1::{
-        AttachRequest, AttachResponse, Call, Event, Invoke,
+        AttachRequest, AttachResponse, Call, Event,
         runner_server::{Runner, RunnerServer},
     };
     use tokio::net::TcpListener;
@@ -457,8 +469,7 @@ mod tests {
         );
         let client = Client::new(&format!("http://{address}"), "credential").unwrap();
         let connection = client.connection().await.unwrap();
-        let (id, mut incoming) = connection.open().unwrap();
-        connection.send(attach_request::Message::Invoke(Invoke { invocation: id, ..Invoke::default() })).unwrap();
+        let (_, mut incoming) = connection.invoke(Invoke::default()).unwrap();
 
         assert!(matches!(incoming.recv().await, Some(Incoming::Event(Event { sequence: 1, .. }))));
         assert!(incoming.recv().await.is_none());
@@ -509,12 +520,11 @@ mod tests {
     async fn a_runner_that_stops_reading_requests_loses_the_connection() {
         let (client, _received) = stalled(false).await;
         let connection = client.connection().await.unwrap();
-        let (id, _incoming) = connection.open().unwrap();
-        let invoke = Invoke { invocation: id, arguments: vec![0; 1 << 20], ..Invoke::default() };
-        let lost = (0..1_000).any(|_| connection.send(attach_request::Message::Invoke(invoke.clone())).is_err());
+        let invoke = Invoke { arguments: vec![0; 1 << 20], ..Invoke::default() };
+        let lost = (0..1_000).any(|_| connection.invoke(invoke.clone()).is_err());
 
         assert!(lost && connection.closed());
-        assert!(connection.send(attach_request::Message::Cancel(Cancel { invocation: id })).is_err());
+        assert!(connection.send(attach_request::Message::Cancel(Cancel { invocation: 0 })).is_err());
     }
 
     /// A runner that accepts every stream and ends it at once, counting them.
