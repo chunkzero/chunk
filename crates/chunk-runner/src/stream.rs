@@ -6,7 +6,8 @@ use std::{
 };
 
 use chunk_proto::runner::v1::{
-    AttachRequest, AttachResponse, Invoke, Load, Loaded, Reason, attach_request, attach_response, runner_server,
+    AttachRequest, AttachResponse, Invoke, Load, Loaded, Outcome, Reason, attach_request, attach_response,
+    runner_server,
 };
 use tokio::{
     sync::{Semaphore, mpsc},
@@ -116,8 +117,9 @@ struct Stream {
     /// The invocations by ID, each until it ends or is cancelled.
     invocations: HashMap<u64, Running>,
     /// Every invocation's task, cancelled ones included, until it ends. Each counts against the stream's limits until
-    /// then, and closing the stream aborts them all.
-    tasks: JoinSet<()>,
+    /// then, and closing the stream aborts them all. A task returns its outcome, which the stream sends once it has
+    /// released the task's charges.
+    tasks: JoinSet<Option<Outcome>>,
     charged: HashMap<task::Id, Charged>,
     invocation_bytes: usize,
     /// The highest invocation ID the core has used. Each invocation must use a higher one, so a cancelled invocation's
@@ -231,6 +233,10 @@ impl Stream {
             self.outgoing.send(invocation::refused(id, Reason::MessageTooLarge, ""));
             return Ok(());
         }
+        // Tasks that have already ended don't count against the limits.
+        while let Some(ended) = self.tasks.try_join_next_with_id() {
+            self.ended(ended);
+        }
         if self.tasks.len() >= self.shared.config.invocations_per_stream
             || self.invocation_bytes + bytes > INVOCATION_BYTES_PER_STREAM
         {
@@ -260,12 +266,17 @@ impl Stream {
         Ok(())
     }
 
-    /// Releases an ended task's charges and forgets its invocation.
-    fn ended(&mut self, ended: Result<(task::Id, ()), JoinError>) {
-        let task = ended.map_or_else(|error| error.id(), |(task, ())| task);
+    /// Releases an ended task's charges, then sends its outcome unless its invocation was cancelled. So the core
+    /// never sees an outcome while the invocation still counts against the stream's limits.
+    fn ended(&mut self, ended: Result<(task::Id, Option<Outcome>), JoinError>) {
+        let (task, outcome) = ended.unwrap_or_else(|error| (error.id(), None));
         let Some(Charged { invocation, bytes }) = self.charged.remove(&task) else { return };
         self.invocation_bytes -= bytes;
-        self.invocations.remove(&invocation);
+        if self.invocations.remove(&invocation).is_some()
+            && let Some(outcome) = outcome
+        {
+            self.outgoing.send(AttachResponse { message: Some(attach_response::Message::Outcome(outcome)) });
+        }
     }
 
     /// Starts compiling the oldest waiting load, unless one is compiling.

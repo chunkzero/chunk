@@ -29,9 +29,10 @@ pub(crate) struct Context {
     pub replies: mpsc::Receiver<Reply>,
 }
 
-/// Runs `invoke` once an instance slot of its environment and of the runner are free, then sends its outcome. It runs
-/// for at most its timeout, which is capped at the longest any function may run.
-pub(crate) async fn run(invoke: Invoke, context: Context) {
+/// Runs `invoke` once an instance slot of its environment and of the runner are free, returning its outcome, or none
+/// once its stream stopped routing replies to it. It runs for at most its timeout, which is capped at the longest any
+/// function may run.
+pub(crate) async fn run(invoke: Invoke, context: Context) -> Option<Outcome> {
     let Context { module, tenant, instances, outgoing, replies } = context;
     let timeout = Duration::from_millis(invoke.timeout_ms.into()).min(chunk_contract::MAX_EXECUTION);
     let deadline = Instant::now() + timeout;
@@ -45,7 +46,7 @@ pub(crate) async fn run(invoke: Invoke, context: Context) {
             .ok_or_else(|| CallError::Host("timestamp is outside the wasm clock's range".into()))?;
         let forward = Forward {
             invocation: invoke.invocation,
-            outgoing: outgoing.clone(),
+            outgoing,
             replies,
             events: events.clone(),
             started: false,
@@ -58,15 +59,13 @@ pub(crate) async fn run(invoke: Invoke, context: Context) {
     };
     let result = tokio::time::timeout_at(deadline.into(), call).await.unwrap_or(Err(CallError::Deadline));
     if matches!(&result, Err(CallError::Host(message)) if message == ABANDONED) {
-        return;
+        return None;
     }
     let result = match result {
         Ok(output) => Ended::Output(output),
         Err(error) => Ended::Failure(failure(error)),
     };
-    let outcome =
-        Outcome { invocation: invoke.invocation, events: events.load(Ordering::Acquire), result: Some(result) };
-    outgoing.send(AttachResponse { message: Some(Message::Outcome(outcome)) });
+    Some(Outcome { invocation: invoke.invocation, events: events.load(Ordering::Acquire), result: Some(result) })
 }
 
 /// An outcome that ends `invocation` before it runs.

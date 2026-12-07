@@ -395,3 +395,20 @@ async fn a_connection_without_a_stream_is_closed_even_while_its_peer_reads_nothi
     tokio::time::timeout(Duration::from_secs(3), attached).await.expect("the peer's connection slot is released");
     flood.abort();
 }
+
+#[tokio::test]
+async fn an_invocation_sent_once_the_previous_outcome_arrives_is_admitted() {
+    let mut config = Config::new(KEY.to_vec());
+    config.invocations_per_stream = 1;
+    let served = serve(config).await;
+    let wasm = module("admission");
+    let mut core = Core::attach(&served, &credential(KEY, "env/a")).await.unwrap();
+    assert_eq!(core.load(&wasm).await, "");
+    for invocation in 1..=50 {
+        core.invoke(invocation, &wasm);
+        let sequence = core.call(invocation).await;
+        core.reply(invocation, sequence, b"1");
+        let outcome = core.outcome().await;
+        assert_eq!((outcome.invocation, outcome.result), (invocation, Some(Ended::Output(b"1".to_vec()))));
+    }
+}
