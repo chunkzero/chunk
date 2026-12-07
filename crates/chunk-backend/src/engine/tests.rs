@@ -210,6 +210,12 @@ fn a_deadline_ends_an_action_parked_on_its_host() {
 
 #[test]
 fn a_guest_repeating_a_large_reply_fails_on_a_runner_instead_of_filling_core() {
+    struct Idle;
+    impl ActionHost for Idle {
+        fn call(&self, _: u32, _: Mode, _: String, _: Json) -> HostFuture<String> {
+            Box::pin(std::future::pending())
+        }
+    }
     // Asks for `env` a hundred times and keeps nothing; none of those replies is charged to an effect or read budget.
     let guest = wat::parse_str(
         r#"(module
@@ -229,12 +235,6 @@ fn a_guest_repeating_a_large_reply_fails_on_a_runner_instead_of_filling_core() {
                 (f64.const 0)))"#,
     )
     .unwrap();
-    struct Idle;
-    impl ActionHost for Idle {
-        fn call(&self, _: u32, _: Mode, _: String, _: Json) -> HostFuture<String> {
-            Box::pin(std::future::pending())
-        }
-    }
     let runner = crate::tests::remote::TestRunner::start();
     let code = Loader::new(&runner.executor()).unwrap().load(&guest, true).unwrap();
     let invocation = ActionInvocation {
