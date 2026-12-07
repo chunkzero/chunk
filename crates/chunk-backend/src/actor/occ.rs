@@ -23,7 +23,7 @@ const HISTORY_BYTES: usize = 16 * 1024 * 1024;
 const ENTRY_BYTES: usize = 256;
 
 /// Bookkeeping charged per job intent or log beyond its text.
-const ITEM_BYTES: usize = 64;
+pub(super) const ITEM_BYTES: usize = 64;
 
 /// What a worker returned for one execution of a mutation.
 pub(super) struct Executed {

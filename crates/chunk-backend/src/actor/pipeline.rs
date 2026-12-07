@@ -199,7 +199,7 @@ impl Actor {
             .filter_map(|c| c.before.as_ref())
             .map(|before| serde_json::to_vec(before).map(|bytes| bytes.len()))
             .sum::<serde_json::Result<usize>>()?;
-        let bytes = written + execution.value.len() + old_bytes;
+        let bytes = written + execution.value.len() + old_bytes + intent_bytes(&intents);
         if self.pending_memory() + bytes > MUTATION_BYTES {
             return Err(Limit::MutationMemory.exceeded());
         }
@@ -327,4 +327,26 @@ impl Actor {
         }
         self.watches.changed(update.revision, pending.changes, pending.bytes);
     }
+}
+
+/// What a staged commit's job intents retain until the commit thread acknowledges it.
+fn intent_bytes(intents: &[chunk_store::JobIntent]) -> usize {
+    intents
+        .iter()
+        .map(|intent| {
+            super::occ::ITEM_BYTES
+                + match intent {
+                    chunk_store::JobIntent::Schedule(job) => {
+                        job.id.len()
+                            + job.deployment.len()
+                            + job.function.len()
+                            + job.arguments.to_string().len()
+                            + job.caller.to_string().len()
+                            + job.result.as_ref().map_or(0, |result| result.to_string().len())
+                    }
+                    chunk_store::JobIntent::Cancel { id, caller }
+                    | chunk_store::JobIntent::Retry { id, caller, .. } => id.len() + caller.to_string().len(),
+                }
+        })
+        .sum()
 }
