@@ -36,6 +36,7 @@ chunk-build = { path = "../chunk-build" }
 chunk-runner = { path = "../chunk-runner" }
 rusqlite = "0.40.2"
 tempfile = "3"
+wat = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 

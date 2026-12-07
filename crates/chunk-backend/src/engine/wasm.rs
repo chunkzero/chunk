@@ -61,8 +61,15 @@ pub(super) fn transaction(
         capabilities: Capabilities::Transaction(Transaction::new(host, mode, cancellation.clone())),
     };
     let deadline = Instant::now() + limits.execution;
-    let call =
-        remote::Request { function: &export, arguments: arguments.as_str().as_bytes(), timestamp, seed, deadline };
+    let call = remote::Request {
+        function: &export,
+        arguments: arguments.as_str().as_bytes(),
+        timestamp,
+        seed,
+        deadline,
+        load_exempt: true,
+        transcript_bytes: limits.heap_bytes,
+    };
     let (output, state) = run(executor, module, state, call, cancellation)?;
     let value = result(output, json_bytes)?;
     let (writes, jobs) = match state.capabilities {
@@ -93,8 +100,15 @@ pub(super) fn action(
         env,
         capabilities: Capabilities::Action(ActionScope::new(id, host, cancellation.clone(), duration)),
     };
-    let call =
-        remote::Request { function: &export, arguments: arguments.as_str().as_bytes(), timestamp, seed, deadline };
+    let call = remote::Request {
+        function: &export,
+        arguments: arguments.as_str().as_bytes(),
+        timestamp,
+        seed,
+        deadline,
+        load_exempt: false,
+        transcript_bytes: crate::limits::ACTION_HEAP_BYTES,
+    };
     let ran = run(&executor, module, state, call, cancellation);
     if cancellation.is_cancelled() {
         return Err(Error::Cancelled);

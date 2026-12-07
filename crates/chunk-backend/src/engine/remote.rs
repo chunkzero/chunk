@@ -30,6 +30,13 @@ pub(crate) struct Request<'a> {
     pub timestamp: i64,
     pub seed: u64,
     pub deadline: Instant,
+    /// Whether the time spent loading the module on the runner is added to the deadline, as compiling it in process
+    /// happens at deploy. Loading is bounded by [`LOAD_TIMEOUT`] either way; a call that isn't exempt waits for it
+    /// within its deadline.
+    pub load_exempt: bool,
+    /// The most bytes of replies and event records the call may keep for replay: the memory its guest would use in
+    /// process, which a runner's guest uses on the runner instead.
+    pub transcript_bytes: usize,
 }
 
 /// A deployment's module on the runner, which this core uploads whenever the runner asks for it.
@@ -65,11 +72,11 @@ impl Module {
     }
 
     /// Runs `request` on the runner until its deadline, serving its guest's operations with `guest`. A stream that
-    /// breaks runs it again on a new one, replaying the replies already served. Time spent loading the module on the
-    /// runner doesn't count toward the deadline, as compiling it in process happens at deploy.
+    /// breaks runs it again on a new one, replaying the replies already served.
     pub async fn call(&self, mut guest: Guest, request: Request<'_>) -> Result<Vec<u8>, CallError> {
         let mut deadline = request.deadline;
-        let mut served = Served::default();
+        let mut served = Served::new(request.transcript_bytes);
+        let mut loading = Duration::ZERO;
         let mut backoff = Duration::from_millis(10);
         loop {
             let attempt = async {
@@ -82,12 +89,19 @@ impl Module {
                 Ok((_, Ok(Some(result)))) => return result,
                 Ok((connection, Ok(None))) => {
                     let started = Instant::now();
-                    match tokio::time::timeout(LOAD_TIMEOUT, connection.load(&self.hash, self.wasm.clone())).await {
+                    let limit = started + LOAD_TIMEOUT.saturating_sub(loading);
+                    let until = if request.load_exempt { limit } else { limit.min(deadline) };
+                    let load = connection.load(&self.hash, self.wasm.clone());
+                    match tokio::time::timeout_at(until.into(), load).await {
                         Ok(Ok(Ok(())) | Err(Lost)) => {}
                         Ok(Ok(Err(error))) => return Err(CallError::Instantiate(error)),
+                        Err(_) if until < limit => return Err(CallError::Deadline),
                         Err(_) => return Err(CallError::Instantiate("loading the module timed out".into())),
                     }
-                    deadline += started.elapsed();
+                    loading += started.elapsed();
+                    if request.load_exempt {
+                        deadline += started.elapsed();
+                    }
                 }
                 Ok((_, Err(Lost))) => {}
                 Err(error) => {
@@ -172,16 +186,27 @@ impl Drop for Invocation<'_> {
     }
 }
 
-/// What an invocation's guest did and the replies it got, in order, so a re-sent invocation replays them.
-#[derive(Default)]
-struct Served(Vec<(u64, Option<(bool, Bytes)>)>);
+/// What an invocation's guest did and the replies it got, in order, so a re-sent invocation replays them. It holds at
+/// most `limit` bytes, counting each record's own size as well as its reply.
+struct Served {
+    records: Vec<Record>,
+    bytes: usize,
+    limit: usize,
+}
+
+type Record = (u64, Option<(bool, Bytes)>);
 
 impl Served {
-    fn len(&self) -> u64 {
-        self.0.len() as u64
+    fn new(limit: usize) -> Self {
+        Self { records: Vec::new(), bytes: 0, limit }
     }
 
-    /// Serves event `sequence`, or replays it if it was served, returning the reply a call gets.
+    fn len(&self) -> u64 {
+        self.records.len() as u64
+    }
+
+    /// Serves event `sequence`, or replays it if it was served, returning the reply a call gets. A new event is served
+    /// only once room for the largest reply it can get is reserved, so nothing runs that couldn't be replayed.
     async fn serve(
         &mut self,
         guest: &mut Guest,
@@ -189,11 +214,15 @@ impl Served {
         kind: Kind,
     ) -> Result<Option<(bool, Bytes)>, CallError> {
         let digest = digest(&kind);
-        if let Some((served, reply)) = usize::try_from(sequence - 1).ok().and_then(|index| self.0.get(index)) {
+        if let Some((served, reply)) = usize::try_from(sequence - 1).ok().and_then(|index| self.records.get(index)) {
             if *served != digest {
                 return Err(violation("a re-sent invocation diverged from its first run"));
             }
             return Ok(reply.clone());
+        }
+        let largest = if matches!(kind, Kind::Call(_)) { chunk_contract::MODULE_MESSAGE_BYTES } else { 0 };
+        if self.bytes.saturating_add(size_of::<Record>()).saturating_add(largest) > self.limit {
+            return Err(CallError::OutOfMemory);
         }
         let reply = match kind {
             Kind::Call(call) => {
@@ -216,7 +245,8 @@ impl Served {
                 None
             }
         };
-        self.0.push((digest, reply.clone()));
+        self.bytes += size_of::<Record>() + reply.as_ref().map_or(0, |(_, body)| body.len());
+        self.records.push((digest, reply.clone()));
         Ok(reply)
     }
 }
