@@ -16,7 +16,8 @@ use chunk_proto::runner::v1::{
 };
 use prost::Message;
 use tokio::sync::{mpsc, oneshot};
-use tokio_stream::wrappers::UnboundedReceiverStream;
+use tokio_stream::{StreamExt, wrappers::ReceiverStream};
+use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 use tonic::{
     Streaming,
     metadata::{Ascii, MetadataValue},
@@ -35,6 +36,12 @@ const REQUEST_BYTES: usize = chunk_contract::MODULE_BYTES + (64 << 10);
 /// The largest message a runner sends: a host request or an output, and its envelope.
 const RESPONSE_BYTES: usize = chunk_contract::MODULE_MESSAGE_BYTES + (64 << 10);
 const KEEPALIVE: Duration = Duration::from_secs(10);
+/// The most requests and bytes a stream may have queued for the runner to read. A runner that falls further behind
+/// loses its stream and the queue; the calls on it run again on a new one, within their deadlines.
+const REQUEST_MESSAGES: usize = 16 * 1024;
+const REQUEST_QUEUE_BYTES: usize = 64 << 20;
+/// How long opening a stream may take, from connecting to the runner's response headers.
+const ATTACH_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The stream broke, or never opened, and its invocations must run again on another.
 #[derive(Debug)]
@@ -86,8 +93,10 @@ impl Client {
         if let Some(connection) = current.as_ref().filter(|connection| !connection.closed()) {
             return Ok(connection.clone());
         }
+        // A caller that gives up stops the attempt with it.
         let opening = attach(self.endpoint.clone(), self.credential.clone());
-        let connection = self.runtime().spawn(opening).await.map_err(|error| error.to_string())??;
+        let opening = AbortOnDropHandle::new(self.runtime().spawn(opening));
+        let connection = opening.await.map_err(|error| error.to_string())??;
         *current = Some(connection.clone());
         Ok(connection)
     }
@@ -103,23 +112,45 @@ impl Drop for Client {
 }
 
 async fn attach(endpoint: Endpoint, credential: MetadataValue<Ascii>) -> Result<Arc<Connection>, String> {
-    let channel = endpoint.connect().await.map_err(|error| format!("cannot reach the function runner: {error}"))?;
-    let mut client =
-        RunnerClient::new(channel).max_decoding_message_size(RESPONSE_BYTES).max_encoding_message_size(REQUEST_BYTES);
-    let (outgoing, requests) = mpsc::unbounded_channel();
-    let mut request = tonic::Request::new(UnboundedReceiverStream::new(requests));
-    request.metadata_mut().insert("authorization", credential);
-    let responses = client.attach(request).await.map_err(|status| format!("function runner refused: {status}"))?;
-    let connection =
-        Arc::new(Connection { outgoing: Mutex::new(Some(outgoing)), state: Mutex::default(), next: AtomicU64::new(1) });
-    tokio::spawn(read(connection.clone(), responses.into_inner()));
-    Ok(connection)
+    let handshake = async {
+        let channel = endpoint.connect().await.map_err(|error| format!("cannot reach the function runner: {error}"))?;
+        let mut client = RunnerClient::new(channel)
+            .max_decoding_message_size(RESPONSE_BYTES)
+            .max_encoding_message_size(REQUEST_BYTES);
+        let (outgoing, requests) = mpsc::channel(REQUEST_MESSAGES);
+        let queued = Arc::new(AtomicUsize::new(0));
+        let unqueued = queued.clone();
+        let requests = ReceiverStream::new(requests).map(move |(request, size): (AttachRequest, usize)| {
+            unqueued.fetch_sub(size, Ordering::AcqRel);
+            request
+        });
+        let mut request = tonic::Request::new(requests);
+        request.metadata_mut().insert("authorization", credential);
+        let responses = client.attach(request).await.map_err(|status| format!("function runner refused: {status}"))?;
+        let connection = Arc::new(Connection {
+            outgoing: Mutex::new(Some(outgoing)),
+            queued,
+            closing: CancellationToken::new(),
+            state: Mutex::default(),
+            next: AtomicU64::new(1),
+        });
+        tokio::spawn(read(connection.clone(), responses.into_inner()));
+        Ok(connection)
+    };
+    tokio::time::timeout(ATTACH_TIMEOUT, handshake)
+        .await
+        .unwrap_or_else(|_| Err("the function runner didn't answer in time".into()))
 }
 
-/// Routes the runner's messages to the invocations and loads waiting for them, until the stream ends or the runner
-/// breaks the protocol.
+/// Routes the runner's messages to the invocations and loads waiting for them, until the stream ends, the connection
+/// closes or the runner breaks the protocol.
 async fn read(connection: Arc<Connection>, mut responses: Streaming<AttachResponse>) {
-    while let Ok(Some(AttachResponse { message: Some(message) })) = responses.message().await {
+    loop {
+        let message = tokio::select! {
+            () = connection.closing.cancelled() => break,
+            message = responses.message() => message,
+        };
+        let Ok(Some(AttachResponse { message: Some(message) })) = message else { break };
         let delivered = match message {
             attach_response::Message::Event(event) => {
                 connection.route(event.invocation, |route| route.admit_event(event))
@@ -127,7 +158,7 @@ async fn read(connection: Arc<Connection>, mut responses: Streaming<AttachRespon
             attach_response::Message::Outcome(outcome) => connection.finish(outcome),
             attach_response::Message::Loaded(loaded) => {
                 let result = if loaded.error.is_empty() { Ok(()) } else { Err(loaded.error) };
-                for waiter in connection.state().loads.remove(loaded.module.as_slice()).unwrap_or_default() {
+                for (_, waiter) in connection.state().loads.remove(loaded.module.as_slice()).unwrap_or_default() {
                     let _ = waiter.send(result.clone());
                 }
                 true
@@ -195,12 +226,18 @@ impl Routed {
 struct State {
     closed: bool,
     routes: HashMap<u64, Route>,
-    loads: HashMap<Vec<u8>, Vec<oneshot::Sender<Result<(), String>>>>,
+    /// The callers waiting for each module's load, by waiter ID. A caller that stops waiting leaves its entry.
+    loads: HashMap<Vec<u8>, Vec<(u64, oneshot::Sender<Result<(), String>>)>>,
 }
 
 /// One open stream to the runner.
 pub(crate) struct Connection {
-    outgoing: Mutex<Option<mpsc::UnboundedSender<AttachRequest>>>,
+    /// Requests for the runner to read, with their sizes, bounded in count and bytes.
+    outgoing: Mutex<Option<mpsc::Sender<(AttachRequest, usize)>>>,
+    /// The bytes of `outgoing` the runner hasn't read.
+    queued: Arc<AtomicUsize>,
+    /// Ends the read task once the connection closes, dropping the transport stream with it.
+    closing: CancellationToken,
     state: Mutex<State>,
     next: AtomicU64,
 }
@@ -216,6 +253,7 @@ impl Connection {
 
     fn close(&self) {
         self.outgoing.lock().unwrap_or_else(PoisonError::into_inner).take();
+        self.closing.cancel();
         let mut state = self.state();
         state.closed = true;
         state.routes.clear();
@@ -243,9 +281,20 @@ impl Connection {
         {
             route.waiting = false;
         }
-        let outgoing = self.outgoing.lock().unwrap_or_else(PoisonError::into_inner);
-        let outgoing = outgoing.as_ref().ok_or(Lost)?;
-        outgoing.send(AttachRequest { message: Some(message) }).map_err(|_| Lost)
+        let request = AttachRequest { message: Some(message) };
+        let size = request.encoded_len();
+        let accepted = {
+            let outgoing = self.outgoing.lock().unwrap_or_else(PoisonError::into_inner);
+            let outgoing = outgoing.as_ref().ok_or(Lost)?;
+            let queued = self.queued.fetch_add(size, Ordering::AcqRel) + size;
+            queued <= REQUEST_QUEUE_BYTES && outgoing.try_send((request, size)).is_ok()
+        };
+        if !accepted {
+            tracing::warn!("function runner isn't reading requests; reconnecting");
+            self.close();
+            return Err(Lost);
+        }
+        Ok(())
     }
 
     /// Starts routing a new invocation's messages, returning its ID.
@@ -271,19 +320,41 @@ impl Connection {
     /// Gives the runner module `hash`, waiting until it compiled it.
     pub async fn load(&self, hash: &[u8; 32], wasm: Bytes) -> Result<Result<(), String>, Lost> {
         let (loaded, receiver) = oneshot::channel();
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
         let first = {
             let mut state = self.state();
             if state.closed {
                 return Err(Lost);
             }
             let waiters = state.loads.entry(hash.to_vec()).or_default();
-            waiters.push(loaded);
+            waiters.push((id, loaded));
             waiters.len() == 1
         };
+        // A caller that stops waiting leaves, and the last to leave lets the next caller send the load again.
+        let _waiting = Waiting { connection: self, hash: hash.to_vec(), id };
         if first {
             self.send(attach_request::Message::Load(Load { module: hash.to_vec(), wasm }))?;
         }
         receiver.await.map_err(|_| Lost)
+    }
+}
+
+/// A caller's place among the waiters for a module's load.
+struct Waiting<'a> {
+    connection: &'a Connection,
+    hash: Vec<u8>,
+    id: u64,
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        let mut state = self.connection.state();
+        if let Some(waiters) = state.loads.get_mut(&self.hash) {
+            waiters.retain(|(id, _)| *id != self.id);
+            if waiters.is_empty() {
+                state.loads.remove(&self.hash);
+            }
+        }
     }
 }
 
@@ -296,7 +367,7 @@ mod tests {
         runner_server::{Runner, RunnerServer},
     };
     use tokio::net::TcpListener;
-    use tokio_stream::wrappers::TcpListenerStream;
+    use tokio_stream::wrappers::{TcpListenerStream, UnboundedReceiverStream};
     use tonic::{Request, Response, Status, Streaming};
 
     use super::*;
@@ -347,5 +418,71 @@ mod tests {
         assert!(matches!(incoming.recv().await, Some(Incoming::Event(Event { sequence: 1, .. }))));
         assert!(incoming.recv().await.is_none());
         assert!(connection.closed());
+    }
+
+    /// A runner that accepts streams and holds them open, reading requests only if `reads`, and never answers.
+    struct Stalled {
+        reads: bool,
+        requests: mpsc::UnboundedSender<AttachRequest>,
+    }
+
+    #[tonic::async_trait]
+    impl Runner for Stalled {
+        type AttachStream = Pin<Box<dyn tokio_stream::Stream<Item = Result<AttachResponse, Status>> + Send>>;
+
+        async fn attach(
+            &self,
+            request: Request<Streaming<AttachRequest>>,
+        ) -> Result<Response<Self::AttachStream>, Status> {
+            let mut requests = request.into_inner();
+            let (reads, forward) = (self.reads, self.requests.clone());
+            tokio::spawn(async move {
+                if !reads {
+                    std::future::pending::<()>().await;
+                }
+                while let Ok(Some(request)) = requests.message().await {
+                    let _ = forward.send(request);
+                }
+            });
+            Ok(Response::new(Box::pin(tokio_stream::pending())))
+        }
+    }
+
+    async fn stalled(reads: bool) -> (Client, mpsc::UnboundedReceiver<AttachRequest>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (requests, received) = mpsc::unbounded_channel();
+        tokio::spawn(
+            tonic::transport::Server::builder()
+                .add_service(RunnerServer::new(Stalled { reads, requests }))
+                .serve_with_incoming(TcpListenerStream::new(listener)),
+        );
+        (Client::new(&format!("http://{address}"), "credential").unwrap(), received)
+    }
+
+    #[tokio::test]
+    async fn a_runner_that_stops_reading_requests_loses_the_connection() {
+        let (client, _received) = stalled(false).await;
+        let connection = client.connection().await.unwrap();
+        let (id, _incoming) = connection.open().unwrap();
+        let invoke = Invoke { invocation: id, arguments: vec![0; 1 << 20], ..Invoke::default() };
+        let lost = (0..1_000).any(|_| connection.send(attach_request::Message::Invoke(invoke.clone())).is_err());
+
+        assert!(lost && connection.closed());
+        assert!(connection.send(attach_request::Message::Cancel(Cancel { invocation: id })).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_load_nobody_waits_for_anymore_is_sent_again_to_the_next_caller() {
+        let (client, mut received) = stalled(true).await;
+        let connection = client.connection().await.unwrap();
+        let hash = [7; 32];
+        for _ in 0..2 {
+            let load = connection.load(&hash, Bytes::from_static(b"wasm"));
+            assert!(tokio::time::timeout(Duration::from_millis(100), load).await.is_err());
+            let request = tokio::time::timeout(Duration::from_secs(5), received.recv()).await.unwrap().unwrap();
+            assert!(matches!(request.message, Some(attach_request::Message::Load(_))));
+        }
+        assert!(connection.state().loads.is_empty());
     }
 }

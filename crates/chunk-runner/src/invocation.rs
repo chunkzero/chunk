@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{modules::Module, outgoing::Outgoing};
+use crate::{modules::Module, outgoing::Outgoing, tenants::Tenant};
 use chunk_proto::runner::v1::{
     AttachResponse, Call, ClockRead, Event, Failure, Invoke, Outcome, Output, Reason, Reply, Started,
     attach_response::Message, event::Kind, outcome::Result as Ended,
@@ -22,7 +22,8 @@ const ABANDONED: &str = "the invocation's stream ended";
 /// What an invocation needs beside its request.
 pub(crate) struct Context {
     pub module: Module,
-    pub tenant: Arc<Semaphore>,
+    /// The environment, whose instance slot the invocation takes and keeps its budgets alive while it runs.
+    pub tenant: Arc<Tenant>,
     pub instances: Arc<Semaphore>,
     pub outgoing: Outgoing,
     pub replies: mpsc::Receiver<Reply>,
@@ -34,7 +35,7 @@ pub(crate) async fn run(invoke: Invoke, context: Context) {
     let deadline = Instant::now() + Duration::from_millis(invoke.timeout_ms.into());
     let events = Arc::new(AtomicU64::new(0));
     let call = async {
-        let _tenant = tenant.acquire().await.map_err(|_| CallError::Instantiate("runner stopped".into()))?;
+        let _tenant = tenant.slots.acquire().await.map_err(|_| CallError::Instantiate("runner stopped".into()))?;
         let _instance = instances.acquire().await.map_err(|_| CallError::Instantiate("runner stopped".into()))?;
         let timestamp = u64::try_from(invoke.timestamp)
             .ok()

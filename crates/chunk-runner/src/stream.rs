@@ -9,7 +9,7 @@ use chunk_proto::runner::v1::{
     AttachRequest, AttachResponse, Invoke, Load, Loaded, Reason, attach_request, attach_response, runner_server,
 };
 use tokio::{
-    sync::{OwnedSemaphorePermit, Semaphore, mpsc},
+    sync::{Semaphore, mpsc},
     task::AbortHandle,
 };
 use tokio_util::sync::CancellationToken;
@@ -19,7 +19,7 @@ use crate::{
     Config, invocation,
     modules::{Hash, Modules},
     outgoing::{self, Outgoing, Responses},
-    tenants::{Tenant, Tenants},
+    tenants::{Charge, Tenant, Tenants},
 };
 
 /// The most modules a stream may invoke at once; loading another forgets its oldest.
@@ -50,11 +50,9 @@ impl runner_server::Runner for Service {
         let environment = crate::auth::authenticate(&self.shared.config.key, &request)?;
         let tenant = self.shared.tenants.get(&environment);
         let attached = tenant
-            .streams
-            .clone()
-            .try_acquire_owned()
+            .stream()
             .map(Arc::new)
-            .map_err(|_| Status::resource_exhausted("the environment has too many streams open"))?;
+            .ok_or_else(|| Status::resource_exhausted("the environment has too many streams open"))?;
         let (outgoing, responses) = outgoing::channel(attached.clone());
         let (finished, done) = mpsc::unbounded_channel();
         let (compiled, loaded) = mpsc::unbounded_channel();
@@ -105,7 +103,7 @@ struct Stream {
     shared: Arc<Shared>,
     tenant: Arc<Tenant>,
     /// Holds one of the environment's streams.
-    _attached: Arc<OwnedSemaphorePermit>,
+    _attached: Arc<Charge>,
     outgoing: Outgoing,
     invocations: HashMap<u64, Running>,
     invocation_bytes: usize,
@@ -120,7 +118,7 @@ struct Stream {
 /// A load waiting to compile, holding its bytes' share of its environment's budget.
 struct Pending {
     load: Load,
-    charge: OwnedSemaphorePermit,
+    charge: Charge,
 }
 
 impl Stream {
@@ -183,7 +181,7 @@ impl Stream {
                 let charge = u32::try_from(load.wasm.len())
                     .ok()
                     .filter(|_| self.loads.len() < LOADS_PER_STREAM)
-                    .and_then(|bytes| self.tenant.loads.clone().try_acquire_many_owned(bytes).ok());
+                    .and_then(|bytes| self.tenant.load(bytes));
                 let Some(charge) = charge else {
                     self.loaded(load.module, Err("too many modules loading at once; load it again later".into()));
                     return Ok(());
@@ -228,7 +226,7 @@ impl Stream {
         let (replies, receiver) = mpsc::channel(1);
         let context = invocation::Context {
             module,
-            tenant: self.tenant.slots.clone(),
+            tenant: self.tenant.clone(),
             instances: self.shared.instances.clone(),
             outgoing: self.outgoing.clone(),
             replies: receiver,

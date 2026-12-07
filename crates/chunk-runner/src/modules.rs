@@ -9,9 +9,9 @@ use std::{
 
 use bytes::Bytes;
 use sha2::{Digest, Sha256};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::Semaphore;
 
-use crate::invocation::Forward;
+use crate::{invocation::Forward, tenants::Charge};
 
 pub(crate) type Module = chunk_wasm::Module<Forward>;
 pub(crate) type Hash = [u8; 32];
@@ -67,7 +67,7 @@ impl Modules {
     /// keeps it, and its compile slot, until the compile finishes.
     /// # Errors
     /// Reports bytes whose hash isn't `hash`, an oversized module, and one that doesn't compile or implement the ABI.
-    pub async fn load(self: &Arc<Self>, hash: Hash, wasm: Bytes, charge: OwnedSemaphorePermit) -> Result<(), String> {
+    pub async fn load(self: &Arc<Self>, hash: Hash, wasm: Bytes, charge: Charge) -> Result<(), String> {
         if wasm.len() > chunk_contract::MODULE_BYTES {
             return Err("module exceeds size limit".into());
         }

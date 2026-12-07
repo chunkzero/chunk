@@ -10,10 +10,11 @@ use std::{
 
 use chunk_proto::runner::v1::AttachResponse;
 use prost::Message;
-use tokio::sync::OwnedSemaphorePermit;
 use tokio_stream::Stream;
 use tokio_util::sync::CancellationToken;
 use tonic::Status;
+
+use crate::tenants::Charge;
 
 /// The most responses a stream may have queued, and the most bytes they may hold.
 const MESSAGES: usize = 16 * 1024;
@@ -64,10 +65,10 @@ pub(crate) struct Outgoing {
 pub(crate) struct Responses {
     queue: Arc<Queue>,
     reported: bool,
-    _attached: Arc<OwnedSemaphorePermit>,
+    _attached: Arc<Charge>,
 }
 
-pub(crate) fn channel(attached: Arc<OwnedSemaphorePermit>) -> (Outgoing, Responses) {
+pub(crate) fn channel(attached: Arc<Charge>) -> (Outgoing, Responses) {
     let queue = Arc::new(Queue { state: Mutex::default(), overflow: CancellationToken::new() });
     (Outgoing { queue: queue.clone() }, Responses { queue, reported: false, _attached: attached })
 }
