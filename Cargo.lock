@@ -806,6 +806,7 @@ dependencies = [
  "chunk-proto",
  "chunk-service",
  "chunk-wasm",
+ "prost",
  "sha2",
  "tokio",
  "tokio-stream",

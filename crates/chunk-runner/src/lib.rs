@@ -4,6 +4,7 @@
 mod auth;
 mod invocation;
 mod modules;
+mod outgoing;
 mod stream;
 mod tenants;
 

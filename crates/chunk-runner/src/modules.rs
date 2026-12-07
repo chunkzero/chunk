@@ -9,7 +9,7 @@ use std::{
 
 use bytes::Bytes;
 use sha2::{Digest, Sha256};
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::invocation::Forward;
 
@@ -33,7 +33,7 @@ pub(crate) struct Modules {
     runtime: Arc<chunk_wasm::Runtime<Forward>>,
     cache: Mutex<Cache>,
     budget: usize,
-    compiles: Semaphore,
+    compiles: Arc<Semaphore>,
 }
 
 impl Modules {
@@ -44,7 +44,12 @@ impl Modules {
             ..chunk_wasm::Config::default()
         };
         let runtime = chunk_wasm::Runtime::new(&config).map_err(io::Error::other)?;
-        Ok(Self { runtime: Arc::new(runtime), cache: Mutex::default(), budget, compiles: Semaphore::new(compiles) })
+        Ok(Self {
+            runtime: Arc::new(runtime),
+            cache: Mutex::default(),
+            budget,
+            compiles: Arc::new(Semaphore::new(compiles)),
+        })
     }
 
     /// The compiled module `hash`, if the cache holds it.
@@ -57,10 +62,12 @@ impl Modules {
         Some(entry.module.clone())
     }
 
-    /// Compiles `wasm` unless the cache holds it.
+    /// Compiles `wasm` unless the cache holds it. `charge` is the caller's claim on the upload, held until the compile
+    /// ends: a caller that gives up while waiting for its turn releases it at once, but one whose compile has started
+    /// keeps it, and its compile slot, until the compile finishes.
     /// # Errors
     /// Reports bytes whose hash isn't `hash`, an oversized module, and one that doesn't compile or implement the ABI.
-    pub async fn load(&self, hash: Hash, wasm: Bytes) -> Result<(), String> {
+    pub async fn load(self: &Arc<Self>, hash: Hash, wasm: Bytes, charge: OwnedSemaphorePermit) -> Result<(), String> {
         if wasm.len() > chunk_contract::MODULE_BYTES {
             return Err("module exceeds size limit".into());
         }
@@ -70,14 +77,17 @@ impl Modules {
         if self.get(&hash).is_some() {
             return Ok(());
         }
-        let _permit = self.compiles.acquire().await.map_err(|_| "runner stopped".to_owned())?;
-        let runtime = self.runtime.clone();
-        let module = tokio::task::spawn_blocking(move || runtime.load(&wasm).map(|module| (module, wasm.len())))
-            .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())?;
-        self.insert(hash, module);
-        Ok(())
+        let slot = self.compiles.clone().acquire_owned().await.map_err(|_| "runner stopped".to_owned())?;
+        let modules = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let _held = (slot, charge);
+            let module =
+                modules.runtime.load(&wasm).map(|module| (module, wasm.len())).map_err(|error| error.to_string())?;
+            modules.insert(hash, module);
+            Ok(())
+        })
+        .await
+        .map_err(|error| error.to_string())?
     }
 
     fn insert(&self, hash: Hash, (module, bytes): (Module, usize)) {

@@ -8,20 +8,16 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::{modules::Module, outgoing::Outgoing};
 use chunk_proto::runner::v1::{
     AttachResponse, Call, ClockRead, Event, Failure, Invoke, Outcome, Output, Reason, Reply, Started,
     attach_response::Message, event::Kind, outcome::Result as Ended,
 };
 use chunk_wasm::{CallError, Clock, HostError, LogStream};
 use tokio::sync::{Semaphore, mpsc};
-use tonic::Status;
-
-use crate::modules::Module;
 
 /// Why a call stopped once its stream stopped routing replies to it: the stream ended or cancelled it.
 const ABANDONED: &str = "the invocation's stream ended";
-
-pub(crate) type Outgoing = mpsc::UnboundedSender<Result<AttachResponse, Status>>;
 
 /// What an invocation needs beside its request.
 pub(crate) struct Context {
@@ -67,7 +63,7 @@ pub(crate) async fn run(invoke: Invoke, context: Context) {
     };
     let outcome =
         Outcome { invocation: invoke.invocation, events: events.load(Ordering::Acquire), result: Some(result) };
-    let _ = outgoing.send(Ok(AttachResponse { message: Some(Message::Outcome(outcome)) }));
+    outgoing.send(AttachResponse { message: Some(Message::Outcome(outcome)) });
 }
 
 /// An outcome that ends `invocation` before it runs.
@@ -113,7 +109,7 @@ impl Forward {
     fn send(&mut self, kind: Kind) -> u64 {
         let sequence = self.events.fetch_add(1, Ordering::AcqRel) + 1;
         let event = Event { invocation: self.invocation, sequence, kind: Some(kind) };
-        let _ = self.outgoing.send(Ok(AttachResponse { message: Some(Message::Event(event)) }));
+        self.outgoing.send(AttachResponse { message: Some(Message::Event(event)) });
         sequence
     }
 }

@@ -12,22 +12,20 @@ use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore, mpsc},
     task::AbortHandle,
 };
-use tokio_stream::wrappers::UnboundedReceiverStream;
 use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status, Streaming};
 
 use crate::{
-    Config,
-    invocation::{self, Outgoing},
+    Config, invocation,
     modules::{Hash, Modules},
+    outgoing::{self, Outgoing, Responses},
     tenants::{Tenant, Tenants},
 };
 
 /// The most modules a stream may invoke at once; loading another forgets its oldest.
 const MODULES_PER_STREAM: usize = 64;
-/// The most loads a stream may have waiting to compile, and the most bytes they may hold.
+/// The most loads a stream may have waiting to compile. Their bytes are charged to the environment.
 const LOADS_PER_STREAM: usize = 16;
-const LOAD_BYTES_PER_STREAM: usize = 2 * chunk_contract::MODULE_BYTES;
 /// The most bytes of function names and arguments a stream's invocations may hold while they wait or run.
 const INVOCATION_BYTES_PER_STREAM: usize = 64 << 20;
 
@@ -46,7 +44,7 @@ pub(crate) struct Service {
 
 #[tonic::async_trait]
 impl runner_server::Runner for Service {
-    type AttachStream = UnboundedReceiverStream<Result<AttachResponse, Status>>;
+    type AttachStream = Responses;
 
     async fn attach(&self, request: Request<Streaming<AttachRequest>>) -> Result<Response<Self::AttachStream>, Status> {
         let environment = crate::auth::authenticate(&self.shared.config.key, &request)?;
@@ -55,8 +53,9 @@ impl runner_server::Runner for Service {
             .streams
             .clone()
             .try_acquire_owned()
+            .map(Arc::new)
             .map_err(|_| Status::resource_exhausted("the environment has too many streams open"))?;
-        let (outgoing, responses) = mpsc::unbounded_channel();
+        let (outgoing, responses) = outgoing::channel(attached.clone());
         let (finished, done) = mpsc::unbounded_channel();
         let (compiled, loaded) = mpsc::unbounded_channel();
         let stream = Stream {
@@ -69,12 +68,11 @@ impl runner_server::Runner for Service {
             finished,
             proven: Proven::default(),
             loads: VecDeque::new(),
-            load_bytes: 0,
-            compiling: false,
+            compiling: None,
             compiled,
         };
         tokio::spawn(stream.run(request.into_inner(), done, loaded, self.stop.clone()));
-        Ok(Response::new(UnboundedReceiverStream::new(responses)))
+        Ok(Response::new(responses))
     }
 }
 
@@ -107,17 +105,22 @@ struct Stream {
     shared: Arc<Shared>,
     tenant: Arc<Tenant>,
     /// Holds one of the environment's streams.
-    _attached: OwnedSemaphorePermit,
+    _attached: Arc<OwnedSemaphorePermit>,
     outgoing: Outgoing,
     invocations: HashMap<u64, Running>,
     invocation_bytes: usize,
     finished: mpsc::UnboundedSender<u64>,
     proven: Proven,
-    loads: VecDeque<Load>,
-    /// The bytes of the waiting loads and the one compiling.
-    load_bytes: usize,
-    compiling: bool,
-    compiled: mpsc::UnboundedSender<(Hash, usize, Result<(), String>)>,
+    loads: VecDeque<Pending>,
+    /// The load being compiled. Closing the stream drops it if it still waits for its turn.
+    compiling: Option<AbortHandle>,
+    compiled: mpsc::UnboundedSender<(Hash, Result<(), String>)>,
+}
+
+/// A load waiting to compile, holding its bytes' share of its environment's budget.
+struct Pending {
+    load: Load,
+    charge: OwnedSemaphorePermit,
 }
 
 impl Stream {
@@ -125,23 +128,25 @@ impl Stream {
         mut self,
         mut incoming: Streaming<AttachRequest>,
         mut finished: mpsc::UnboundedReceiver<u64>,
-        mut compiled: mpsc::UnboundedReceiver<(Hash, usize, Result<(), String>)>,
+        mut compiled: mpsc::UnboundedReceiver<(Hash, Result<(), String>)>,
         stop: CancellationToken,
     ) {
+        let outgoing = self.outgoing.clone();
         loop {
             tokio::select! {
                 () = stop.cancelled() => break,
+                () = outgoing.overflowed() => break,
                 Some(invocation) = finished.recv() => self.forget(invocation),
-                Some((hash, bytes, result)) = compiled.recv() => self.compiled(hash, bytes, result),
+                Some((hash, result)) = compiled.recv() => self.compiled(hash, result),
                 message = incoming.message() => match message {
                     Ok(Some(AttachRequest { message: Some(message) })) => {
                         if let Err(status) = self.handle(message) {
-                            let _ = self.outgoing.send(Err(status));
+                            self.outgoing.end(status);
                             break;
                         }
                     }
                     Ok(Some(AttachRequest { message: None })) => {
-                        let _ = self.outgoing.send(Err(Status::invalid_argument("empty message")));
+                        self.outgoing.end(Status::invalid_argument("empty message"));
                         break;
                     }
                     Ok(None) | Err(_) => break,
@@ -151,6 +156,12 @@ impl Stream {
         for running in self.invocations.values() {
             running.task.abort();
         }
+        // A compile still waiting for its turn is dropped with its upload. One that started holds its charges until it
+        // ends.
+        if let Some(compiling) = &self.compiling {
+            compiling.abort();
+        }
+        self.outgoing.finish();
     }
 
     fn handle(&mut self, message: attach_request::Message) -> Result<(), Status> {
@@ -169,12 +180,15 @@ impl Stream {
                 }
             }
             attach_request::Message::Load(load) => {
-                if self.loads.len() >= LOADS_PER_STREAM || self.load_bytes + load.wasm.len() > LOAD_BYTES_PER_STREAM {
+                let charge = u32::try_from(load.wasm.len())
+                    .ok()
+                    .filter(|_| self.loads.len() < LOADS_PER_STREAM)
+                    .and_then(|bytes| self.tenant.loads.clone().try_acquire_many_owned(bytes).ok());
+                let Some(charge) = charge else {
                     self.loaded(load.module, Err("too many modules loading at once; load it again later".into()));
                     return Ok(());
-                }
-                self.load_bytes += load.wasm.len();
-                self.loads.push_back(load);
+                };
+                self.loads.push_back(Pending { load, charge });
                 self.compile_next();
             }
             attach_request::Message::Cancel(cancel) => {
@@ -194,13 +208,13 @@ impl Stream {
         }
         let bytes = invoke.function.len() + invoke.arguments.len();
         if bytes > chunk_contract::MODULE_MESSAGE_BYTES {
-            let _ = self.outgoing.send(Ok(invocation::refused(id, Reason::MessageTooLarge, "")));
+            self.outgoing.send(invocation::refused(id, Reason::MessageTooLarge, ""));
             return Ok(());
         }
         if self.invocations.len() >= self.shared.config.invocations_per_stream
             || self.invocation_bytes + bytes > INVOCATION_BYTES_PER_STREAM
         {
-            let _ = self.outgoing.send(Ok(invocation::refused(id, Reason::Overloaded, "too many invocations")));
+            self.outgoing.send(invocation::refused(id, Reason::Overloaded, "too many invocations"));
             return Ok(());
         }
         let module = <Hash>::try_from(invoke.module.as_slice())
@@ -208,7 +222,7 @@ impl Stream {
             .filter(|hash| self.proven.set.contains(hash))
             .and_then(|hash| self.shared.modules.get(&hash));
         let Some(module) = module else {
-            let _ = self.outgoing.send(Ok(invocation::refused(id, Reason::ModuleMissing, "load the module")));
+            self.outgoing.send(invocation::refused(id, Reason::ModuleMissing, "load the module"));
             return Ok(());
         };
         let (replies, receiver) = mpsc::channel(1);
@@ -237,27 +251,24 @@ impl Stream {
 
     /// Starts compiling the oldest waiting load, unless one is compiling.
     fn compile_next(&mut self) {
-        if self.compiling {
+        if self.compiling.is_some() {
             return;
         }
-        let Some(Load { module, wasm }) = self.loads.pop_front() else { return };
+        let Some(Pending { load: Load { module, wasm }, charge }) = self.loads.pop_front() else { return };
         let Ok(hash) = <Hash>::try_from(module.as_slice()) else {
-            self.load_bytes -= wasm.len();
             self.loaded(module, Err("a module is named by its SHA-256".into()));
             return self.compile_next();
         };
-        self.compiling = true;
         let (modules, compiled) = (self.shared.modules.clone(), self.compiled.clone());
-        tokio::spawn(async move {
-            let bytes = wasm.len();
-            let result = modules.load(hash, wasm).await;
-            let _ = compiled.send((hash, bytes, result));
+        let task = tokio::spawn(async move {
+            let result = modules.load(hash, wasm, charge).await;
+            let _ = compiled.send((hash, result));
         });
+        self.compiling = Some(task.abort_handle());
     }
 
-    fn compiled(&mut self, hash: Hash, bytes: usize, result: Result<(), String>) {
-        self.compiling = false;
-        self.load_bytes -= bytes;
+    fn compiled(&mut self, hash: Hash, result: Result<(), String>) {
+        self.compiling = None;
         if result.is_ok() {
             self.proven.insert(hash);
         }
@@ -267,6 +278,6 @@ impl Stream {
 
     fn loaded(&self, module: Vec<u8>, result: Result<(), String>) {
         let loaded = Loaded { module, error: result.err().unwrap_or_default() };
-        let _ = self.outgoing.send(Ok(AttachResponse { message: Some(attach_response::Message::Loaded(loaded)) }));
+        self.outgoing.send(AttachResponse { message: Some(attach_response::Message::Loaded(loaded)) });
     }
 }

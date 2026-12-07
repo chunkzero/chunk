@@ -13,6 +13,7 @@ chunk-contract = { path = "../chunk-contract" }
 chunk-proto = { path = "../chunk-proto" }
 chunk-service = { path = "../chunk-service" }
 chunk-wasm = { path = "../chunk-wasm" }
+prost = "0.14.3"
 sha2 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
 tokio-stream = { version = "0.1", features = ["net"] }

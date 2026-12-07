@@ -289,3 +289,24 @@ async fn an_environment_opens_at_most_its_streams() {
     }
     panic!("the closed stream's slot never freed");
 }
+
+#[tokio::test]
+async fn a_stream_that_stops_reading_responses_is_closed() {
+    let served = serve(Config::new(KEY.to_vec())).await;
+    let wasm = module("flood");
+    let mut core = Core::attach(&served, &credential(KEY, "env/a")).await.unwrap();
+    // Each refusal queues a response, and this core reads none until all are sent.
+    for invocation in 1..=100_000 {
+        core.invoke(invocation, &wasm);
+    }
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let status = loop {
+        let response = tokio::time::timeout(Duration::from_secs(10), core.responses.message()).await;
+        match response.expect("a response in time") {
+            Ok(Some(_)) => {}
+            Ok(None) => panic!("the stream ended without an error"),
+            Err(status) => break status,
+        }
+    };
+    assert_eq!(status.code(), Code::ResourceExhausted);
+}

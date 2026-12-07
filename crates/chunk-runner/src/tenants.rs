@@ -1,5 +1,5 @@
-//! Each environment's share of the runner: its instance slots, which every stream of that environment draws from, and
-//! the streams it may open.
+//! Each environment's share of the runner: its instance slots, which every stream of that environment draws from, the
+//! streams it may open and the module bytes it may have loading.
 
 use std::{
     collections::HashMap,
@@ -8,9 +8,15 @@ use std::{
 
 use tokio::sync::Semaphore;
 
+/// The module bytes one environment may have uploaded and not yet compiled, across its streams, and every compile
+/// still running for it.
+const LOAD_BYTES: usize = 2 * chunk_contract::MODULE_BYTES;
+
 pub(crate) struct Tenant {
     pub slots: Arc<Semaphore>,
     pub streams: Arc<Semaphore>,
+    /// One permit per byte of an upload, held from its arrival until its compile ends or it is dropped unstarted.
+    pub loads: Arc<Semaphore>,
 }
 
 pub(crate) struct Tenants {
@@ -34,6 +40,7 @@ impl Tenants {
         let tenant = Arc::new(Tenant {
             slots: Arc::new(Semaphore::new(self.slots)),
             streams: Arc::new(Semaphore::new(self.streams)),
+            loads: Arc::new(Semaphore::new(LOAD_BYTES)),
         });
         live.insert(environment.to_owned(), Arc::downgrade(&tenant));
         tenant
