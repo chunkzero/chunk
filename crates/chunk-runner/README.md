@@ -34,11 +34,11 @@ belongs on a private, encrypted network.
 
 An invocation takes a slot of its environment, then one of the runner's, both first come first served, so a busy
 environment waits on its own slots and never holds more than its share of the runner's. Waiting counts against the
-invocation's deadline. A stream's waiting and running invocations hold at most 64 MiB of arguments, and the responses
-it hasn't read are bounded too: past 16,384 messages or 64 MiB, the runner drops them and ends the stream with
+invocation's deadline. A stream's waiting and running invocations hold at most 64 MiB of arguments, and the responses it
+hasn't read are bounded too: past 16,384 messages or 64 MiB, the runner drops them and ends the stream with
 `RESOURCE_EXHAUSTED`. An environment's uploaded modules wait and compile within 32 MiB across its streams, charged from
-the upload's arrival until its compile ends, whatever happens to the stream. Closing a stream drops its uploads still
-waiting for a compile slot, but a compile already running keeps its bytes and its slot until it finishes. Modules
+the upload's arrival until its compile ends or its stream closes before it starts. Closing a stream drops its uploads
+still waiting for a compile slot, but a compile already running keeps its bytes and its slot until it finishes. Modules
 compile on blocking threads, two at a time and one per stream, and a stream remembers its 64 most recent modules. Busy
 guests yield every epoch tick, so they share threads fairly.
 

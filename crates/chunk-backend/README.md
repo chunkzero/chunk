@@ -209,8 +209,8 @@ policy. The runner draws randomness from the invocation's seed, answers the cloc
 and stderr writes, that initialization finished, and that the function read the clock.
 
 Deploying uploads and compiles the module on the runner, so one that doesn't compile fails the deploy; retained
-deployments load on first use after a restart. A runner that lost a module asks for it again. The upload takes at most
-a minute, and a query or mutation doesn't count it toward its deadline, as an in-process compile happens at deploy; an
+deployments load on first use after a restart. A runner that lost a module asks for it again. The upload takes at most a
+minute, and a query or mutation doesn't count it toward its deadline, as an in-process compile happens at deploy; an
 action or hook keeps its original deadline, uploads included. The backend enforces each deadline itself and cancels the
 runner's instance when a call is dropped. If the stream breaks, the backend reconnects and invokes again with the same
 inputs. Calls are deterministic in their inputs and replies, so it answers the ops it already served with the replies it
@@ -221,8 +221,8 @@ else fails the call.
 Neither side lets the other grow its memory. The backend keeps each call's replies for that replay, within the
 function's 32 MiB heap limit: every record counts its own size, room for the largest reply is reserved before an op is
 served, so an effect never runs unless it can be replayed, and a call past the limit fails as out of memory. A runner
-may have one `Call` outstanding per invocation, and a few notices (start, clock read, output) before it, each within
-the message limit; more, or a second `Call` before the reply, breaks the protocol and closes the stream, so the backend
+may have one `Call` outstanding per invocation, and a few notices (start, clock read, output) before it, each within the
+message limit; more, or a second `Call` before the reply, breaks the protocol and closes the stream, so the backend
 reconnects and invokes again.
 
 ## System tables
