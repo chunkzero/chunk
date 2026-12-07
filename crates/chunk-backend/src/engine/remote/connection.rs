@@ -222,12 +222,14 @@ impl Routed {
     }
 }
 
+type Loaded = oneshot::Sender<Result<(), String>>;
+
 #[derive(Default)]
 struct State {
     closed: bool,
     routes: HashMap<u64, Route>,
     /// The callers waiting for each module's load, by waiter ID. A caller that stops waiting leaves its entry.
-    loads: HashMap<Vec<u8>, Vec<(u64, oneshot::Sender<Result<(), String>>)>>,
+    loads: HashMap<Vec<u8>, Vec<(u64, Loaded)>>,
 }
 
 /// One open stream to the runner.
