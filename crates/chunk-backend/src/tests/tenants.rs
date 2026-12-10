@@ -106,32 +106,30 @@ async fn eventually(mut condition: impl FnMut() -> bool) {
 #[tokio::test]
 async fn a_busy_environment_leaves_another_room_to_run() {
     let mut config = config();
-    config.instances = 8;
-    config.instances_per_environment = 2;
-    config.running = 2;
+    config.instances_per_environment = 1;
+    config.running = 1;
     let runner = TestRunner::with(config);
     let directory = tempfile::tempdir().unwrap();
     let noisy = environment(&runner, &directory, "noisy", "").await;
     let quiet = environment(&runner, &directory, "quiet", "").await;
 
-    // The noisy environment's actions park on long effects, one more waiting for their slots, while busy loops hold
-    // its query slots and every turn to run, starting again as each reaches its deadline.
+    // The noisy environment's action slot holds an action parked on a long effect, with another waiting for it, while
+    // a busy loop holds its query slot and the runner's one turn to run, starting again whenever it reaches its
+    // deadline.
     let mut parked = Vec::new();
-    for _ in 0..3 {
+    for _ in 0..2 {
         let id = noisy.allocate_action_id().await.unwrap();
         parked.push(noisy.start_action(id, call("park", json!(20_000))).await.unwrap());
     }
-    let spinners: Vec<_> = (0..2)
-        .map(|_| {
-            let noisy = noisy.clone();
-            tokio::spawn(async move {
-                loop {
-                    let _ = noisy.query(call("spin", Value::Null)).await;
-                }
-            })
-        })
-        .collect();
-    eventually(|| runner.live() == 4).await;
+    let spinner = tokio::spawn({
+        let noisy = noisy.clone();
+        async move {
+            loop {
+                let _ = noisy.query(call("spin", Value::Null)).await;
+            }
+        }
+    });
+    eventually(|| runner.live() == 2).await;
 
     // Each mutation reads 50 rows, a call to its core for each.
     for n in 1..=10 {
@@ -142,9 +140,7 @@ async fn a_busy_environment_leaves_another_room_to_run() {
         let elapsed = started.elapsed();
         assert!(elapsed < Duration::from_secs(1), "a mutation and a query took {elapsed:?}");
     }
-    for spinner in spinners {
-        spinner.abort();
-    }
+    spinner.abort();
 }
 
 #[tokio::test]
