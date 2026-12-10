@@ -474,8 +474,11 @@ async function runCore(run: Run, environment: EnvironmentRow, active: CapacityRo
     );
     await notify(db, { kind: "environment", environmentId: id });
   }
-  // A restored core's predecessor's machines go first, so they never outlive the capacity that replaces them.
-  for (const request of superseded) await tearDown(run, request);
+  // A restored core's predecessor's machines go first, so they never outlive the capacity that replaces them. A
+  // removal that failed or is backing off leaves the new capacity waiting for a later run.
+  let tornDown = true;
+  for (const request of superseded) tornDown = (await tearDown(run, request)) && tornDown;
+  if (!tornDown) return;
   for (const request of active) await keepRunning(run, core, request);
 }
 
@@ -682,14 +685,15 @@ async function tearDownReleased(run: Run, id: string) {
 /**
  * Removes a releasing or failed request's machine by name, which also finds one whose ID was never saved; the request
  * never runs a machine again, so nothing reuses the name. A releasing request is released once its machine is gone, and
- * a removal that fails is retried by a later run.
+ * a removal that fails is retried by a later run. Returns whether the request is torn down; once it is, its environment
+ * runs again, as its new capacity may be waiting on it.
  */
-async function tearDown({ options: { provider }, fenced, retries }: Run, request: CapacityRow) {
+async function tearDown({ deps: { db }, options: { provider }, fenced, retries }: Run, request: CapacityRow) {
   retries.clear(capacityKey(request));
   const name = capacityMachineName(request);
   const what = `tearing down capacity ${request.request_id}`;
   const key = teardownKey(request);
-  if (!(await isolated(retries, key, what, () => provider.destroy(name).then(() => true)))) return;
+  if (!(await isolated(retries, key, what, () => provider.destroy(name).then(() => true)))) return false;
   retries.clear(key);
   await fenced((tx) =>
     tx
@@ -705,6 +709,8 @@ async function tearDown({ options: { provider }, fenced, retries }: Run, request
         ),
       ),
   );
+  await notify(db, { kind: "environment", environmentId: request.environment_id });
+  return true;
 }
 
 /**

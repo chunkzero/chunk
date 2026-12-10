@@ -314,6 +314,23 @@ describe.skipIf(!databaseUrl)("cells", () => {
     expect(machines.get(restoredName)?.machine.state).toBe("running");
     expect(calls.indexOf(`destroy ${firstName}`)).toBeGreaterThanOrEqual(0);
     expect(calls.indexOf(`destroy ${firstName}`)).toBeLessThan(calls.indexOf(`create ${restoredName}`));
+
+    // A removal that fails holds the new capacity back until a later pass removes the old machine.
+    await e1.attach();
+    await e1.client.ensureCapacity(capacity(e1.lease(), "again"));
+    hooks.destroy = (name) => {
+      if (name === restoredName) throw new Error("host unreachable");
+    };
+    try {
+      await pass();
+    } finally {
+      hooks.destroy = undefined;
+    }
+    expect(machines.has(restoredName)).toBe(true);
+    expect(machineOf(e1.environmentId, "again")).toBe("");
+    await pass();
+    expect(machines.has(restoredName)).toBe(false);
+    expect(machines.get(machineOf(e1.environmentId, "again"))?.machine.state).toBe("running");
     for (const env of [e1, e2, e3, e4]) env.close();
   });
 
