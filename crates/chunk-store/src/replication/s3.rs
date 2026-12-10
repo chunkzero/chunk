@@ -14,6 +14,9 @@ use object_store::{
 use super::{Listed, ObjectStorage};
 use crate::{Error, Result};
 
+/// How much of a streamed object [`S3::get_into`] collects before each write.
+const READ_BATCH_BYTES: usize = 1 << 20;
+
 /// Where an S3-compatible bucket keeps the log.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct S3Bucket {
@@ -221,6 +224,27 @@ impl ObjectStorage for S3 {
     fn get(&self, key: &str) -> io::Result<Vec<u8>> {
         let (store, path) = (self.store.clone(), Path::from(key));
         self.run("get", key, async move { store.get(&path).await?.bytes().await }).map(Vec::from)
+    }
+
+    /// Streams the body, holding about [`READ_BATCH_BYTES`] at a time.
+    fn get_into(&self, key: &str, writer: &mut dyn io::Write) -> io::Result<()> {
+        let (store, path) = (self.store.clone(), Path::from(key));
+        let mut body = Some(self.run("get", key, async move { Ok(store.get(&path).await?.into_stream()) })?);
+        while let Some(mut stream) = body {
+            let (rest, batch) = self.run("get", key, async move {
+                let mut batch = Vec::new();
+                while batch.len() < READ_BATCH_BYTES {
+                    let Some(chunk) = stream.try_next().await? else {
+                        return Ok((None, batch));
+                    };
+                    batch.extend_from_slice(&chunk);
+                }
+                Ok((Some(stream), batch))
+            })?;
+            writer.write_all(&batch)?;
+            body = rest;
+        }
+        Ok(())
     }
 
     fn list(&self, prefix: &str) -> io::Result<Vec<Listed>> {

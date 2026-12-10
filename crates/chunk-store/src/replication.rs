@@ -75,6 +75,13 @@ pub trait ObjectStorage: Send + Sync {
     /// Reports missing objects, transport or storage failures.
     fn get(&self, key: &str) -> io::Result<Vec<u8>>;
 
+    /// Writes the object at `key` to `writer`. Storage that can stream it holds only a bounded part at a time.
+    /// # Errors
+    /// Reports missing objects, transport, storage or write failures.
+    fn get_into(&self, key: &str, writer: &mut dyn io::Write) -> io::Result<()> {
+        writer.write_all(&self.get(key)?)
+    }
+
     /// Lists every object below the `prefix` directory.
     /// # Errors
     /// Reports transport or storage failures.

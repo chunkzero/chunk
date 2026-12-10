@@ -913,7 +913,7 @@ fn s3_credentials_rotate_without_reopening() {
     replicator.flush().unwrap();
 }
 
-/// Records the size of each part a multipart upload receives.
+/// Records the size of each part a multipart upload receives, and serves snapshots only by streaming them in parts.
 struct Parts {
     storage: Arc<Memory>,
     sizes: Mutex<Vec<usize>>,
@@ -939,7 +939,12 @@ impl ObjectStorage for Parts {
     }
 
     fn get(&self, key: &str) -> io::Result<Vec<u8>> {
+        assert!(!key.contains("/snapshots/"), "snapshot {key} read whole");
         self.storage.get(key)
+    }
+
+    fn get_into(&self, key: &str, writer: &mut dyn io::Write) -> io::Result<()> {
+        self.storage.get(key)?.chunks(4096).try_for_each(|part| writer.write_all(part))
     }
 
     fn list(&self, prefix: &str) -> io::Result<Vec<Listed>> {
@@ -952,7 +957,7 @@ impl ObjectStorage for Parts {
 }
 
 #[test]
-fn snapshots_larger_than_a_part_upload_in_parts_and_restore() {
+fn snapshots_larger_than_a_part_upload_and_restore_in_parts() {
     let memory = Arc::new(Memory::default());
     let parts = Arc::new(Parts { storage: memory.clone(), sizes: Mutex::new(Vec::new()) });
     let directory = tempfile::tempdir().unwrap();
@@ -968,6 +973,6 @@ fn snapshots_larger_than_a_part_upload_in_parts_and_restore() {
     let sizes = parts.sizes.lock().unwrap().clone();
     assert!(sizes.len() > 1 && sizes.iter().all(|size| *size <= 4096), "{sizes:?}");
     let restored = directory.path().join("restored.db");
-    drop(open(&restored, manual(&memory)));
+    drop(open(&restored, manual_on(parts)));
     assert_eq!(dump(&restored), dump(&path));
 }

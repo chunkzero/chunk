@@ -1,6 +1,5 @@
 use std::{
     fs::{self, File},
-    io::Write,
     path::Path,
 };
 
@@ -156,7 +155,7 @@ fn rebuild(temporary: &Path, environment: &str, storage: &dyn ObjectStorage, rem
         return Replica::open(temporary, environment, 1, 0);
     };
     let base = remote.base(epoch).unwrap_or(0);
-    file.write_all(&storage.get(&segment::snapshot_key(epoch, base))?)?;
+    storage.get_into(&segment::snapshot_key(epoch, base), &mut file)?;
     drop(file);
     let mut replica = Replica::open(temporary, environment, epoch, base)?;
     let mut segments: Vec<_> = remote.segments(epoch).collect();
