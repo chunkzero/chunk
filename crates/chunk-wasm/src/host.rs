@@ -1,3 +1,5 @@
+use std::pin::Pin;
+
 /// The embedder's side of one call. A fresh value is moved into each call and
 /// dropped with its instance.
 pub trait Host: Send + 'static {
@@ -26,6 +28,12 @@ pub trait Host: Send + 'static {
 
     /// Called once the module's initialization has finished, before the call's export runs.
     fn started(&mut self) {}
+
+    /// Called at each epoch tick the running guest reaches. A returned future runs before the guest continues, in
+    /// place of the yield to the executor it otherwise makes, so the embedder can make a busy guest wait its turn.
+    fn preempt(&mut self) -> Option<Pin<Box<dyn Future<Output = ()> + Send>>> {
+        None
+    }
 
     /// Receives bytes the guest wrote to stdout or stderr.
     fn log(&mut self, stream: LogStream, bytes: &[u8]);

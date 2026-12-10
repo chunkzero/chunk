@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use chunk_proto::runner::v1::{
-    AttachRequest, AttachResponse, Cancel, Event, Invoke, Load, Outcome, Reason, Reply, attach_request,
+    AttachRequest, AttachResponse, Cancel, Class, Event, Invoke, Load, Outcome, Reason, Reply, attach_request,
     attach_response::Message, event::Kind, outcome::Result as Ended, runner_client::RunnerClient,
 };
 use sha2::{Digest, Sha256};
@@ -34,6 +34,21 @@ fn module(tag: &str) -> Vec<u8> {
                         (i32.const 1024) (i32.const 1024)))))
                 (f64.const 0)))"#
     ))
+    .expect("valid module")
+}
+
+/// A guest that runs until its deadline.
+fn spinning() -> Vec<u8> {
+    wat::parse_str(
+        r#"(module
+            (import "chunk" "call" (func $call (param i32 i32 i32 i32 i32 i32) (result f64)))
+            (import "chunk" "output" (func $output (param i32 i32) (result f64)))
+            (import "chunk" "read" (func $read (param i32 i32) (result f64)))
+            (memory (export "memory") 1)
+            (func (export "chunk_invoke") (result f64)
+                (loop $spin (br $spin))
+                (f64.const 0)))"#,
+    )
     .expect("valid module")
 }
 
@@ -83,6 +98,10 @@ impl Core {
     }
 
     fn invoke(&self, invocation: u64, wasm: &[u8]) {
+        self.invoke_as(invocation, wasm, Class::Transaction);
+    }
+
+    fn invoke_as(&self, invocation: u64, wasm: &[u8], class: Class) {
         self.send(attach_request::Message::Invoke(Invoke {
             invocation,
             module: hash(wasm),
@@ -91,6 +110,7 @@ impl Core {
             timestamp: 0,
             seed: 0,
             timeout_ms: 5_000,
+            class: class.into(),
         }));
     }
 
@@ -231,7 +251,7 @@ async fn an_environment_runs_within_its_instances_while_others_keep_running() {
     also_busy.quiet().await;
     other.invoke(1, &wasm);
     let sequence = other.call(1).await;
-    assert_eq!(served.runner.running(), 2);
+    assert_eq!(served.runner.live(), 2);
     other.reply(1, sequence, b"1");
     assert!(matches!(other.outcome().await.result, Some(Ended::Output(_))));
 
@@ -243,6 +263,61 @@ async fn an_environment_runs_within_its_instances_while_others_keep_running() {
 }
 
 #[tokio::test]
+async fn actions_waiting_on_their_core_hold_back_neither_queries_nor_the_cpu() {
+    let mut config = Config::new(KEY.to_vec());
+    config.instances_per_environment = 1;
+    config.running = 1;
+    let served = serve(config).await;
+    let wasm = module("classes");
+    let mut core = Core::attach(&served, &credential(KEY, "env/a")).await.unwrap();
+    assert_eq!(core.load(&wasm).await, "");
+
+    core.invoke_as(1, &wasm, Class::Action);
+    let action = core.call(1).await;
+    // The environment's one action slot is held, but its parked action gave up the runner's one running slot.
+    core.invoke_as(2, &wasm, Class::Action);
+    core.invoke(3, &wasm);
+    let query = core.call(3).await;
+    core.reply(3, query, b"3");
+    assert_eq!(core.outcome().await.invocation, 3);
+    core.quiet().await;
+
+    core.reply(1, action, b"1");
+    // The second action takes the slot the first frees.
+    while !matches!(core.next().await, Message::Event(Event { invocation: 2, kind: Some(Kind::Call(_)), .. })) {}
+}
+
+#[tokio::test]
+async fn parked_actions_and_busy_guests_elsewhere_leave_a_query_room_to_run() {
+    let mut config = Config::new(KEY.to_vec());
+    // Actions may hold one of the three.
+    config.instances = 3;
+    config.running = 1;
+    let served = serve(config).await;
+    let (wasm, spin) = (module("elsewhere"), spinning());
+    let mut parked = Core::attach(&served, &credential(KEY, "env/parked")).await.unwrap();
+    let mut waiting = Core::attach(&served, &credential(KEY, "env/waiting")).await.unwrap();
+    let mut busy = Core::attach(&served, &credential(KEY, "env/busy")).await.unwrap();
+    let mut query = Core::attach(&served, &credential(KEY, "env/query")).await.unwrap();
+    for core in [&mut parked, &mut waiting, &mut query] {
+        assert_eq!(core.load(&wasm).await, "");
+    }
+    assert_eq!(busy.load(&spin).await, "");
+
+    parked.invoke_as(1, &wasm, Class::Action);
+    parked.call(1).await;
+    waiting.invoke_as(1, &wasm, Class::Action);
+    waiting.quiet().await;
+    busy.invoke(1, &spin);
+    assert!(matches!(busy.next().await, Message::Event(Event { kind: Some(Kind::Started(_)), .. })));
+    query.invoke(1, &wasm);
+    let sequence = query.call(1).await;
+    query.reply(1, sequence, b"1");
+    assert!(matches!(query.outcome().await.result, Some(Ended::Output(_))));
+    assert_eq!(served.runner.live(), 2);
+}
+
+#[tokio::test]
 async fn cancelling_an_invocation_or_closing_its_stream_frees_its_instance() {
     let served = serve(Config::new(KEY.to_vec())).await;
     let wasm = module("cancel");
@@ -251,15 +326,15 @@ async fn cancelling_an_invocation_or_closing_its_stream_frees_its_instance() {
 
     core.invoke(1, &wasm);
     core.call(1).await;
-    assert_eq!(served.runner.running(), 1);
+    assert_eq!(served.runner.live(), 1);
     core.send(attach_request::Message::Cancel(Cancel { invocation: 1 }));
-    eventually(|| served.runner.running() == 0).await;
+    eventually(|| served.runner.live() == 0).await;
     core.quiet().await;
 
     core.invoke(2, &wasm);
     core.call(2).await;
     drop(core);
-    eventually(|| served.runner.running() == 0).await;
+    eventually(|| served.runner.live() == 0).await;
 }
 
 #[tokio::test]
@@ -276,11 +351,12 @@ async fn invocations_past_their_deadline_fail() {
         timestamp: 0,
         seed: 0,
         timeout_ms: 100,
+        class: Class::Transaction.into(),
     }));
     core.call(1).await;
     let outcome = core.outcome().await;
     assert_eq!((failure(&outcome), outcome.events), (Reason::Deadline, 2));
-    assert_eq!(served.runner.running(), 0);
+    assert_eq!(served.runner.live(), 0);
 }
 
 #[tokio::test]
@@ -333,7 +409,7 @@ async fn an_invocation_id_not_above_every_earlier_one_ends_the_stream() {
     assert_eq!(failure(&lower.outcome().await), Reason::ModuleMissing);
     lower.invoke(1, &wasm);
     assert_eq!(lower.ended().await.code(), Code::InvalidArgument);
-    eventually(|| served.runner.running() == 0).await;
+    eventually(|| served.runner.live() == 0).await;
 }
 
 /// Whether the runner closes `connection` within `within`, reading past anything it sent first.

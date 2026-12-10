@@ -6,15 +6,16 @@ mod connections;
 mod invocation;
 mod modules;
 mod outgoing;
+mod slots;
 mod stream;
 mod tenants;
 
 pub use auth::credential;
 
-use std::{io, sync::Arc, time::Duration};
+use std::{io, num::NonZero, sync::Arc, time::Duration};
 
 use chunk_proto::runner::v1::runner_server::RunnerServer;
-use tokio::{net::TcpListener, sync::Semaphore};
+use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 /// The largest message a core sends: a module and its envelope.
@@ -30,11 +31,14 @@ const STREAMS_PER_CONNECTION: u32 = 4;
 pub struct Config {
     /// Keys the credentials cores present; see [`credential`].
     pub key: Vec<u8>,
-    /// Instances that may run at once across every environment. Each may use the module memory limit, so this bounds
-    /// the runner's guest memory.
+    /// Instances that may be live at once across every environment, running or waiting on their cores. Each may use
+    /// the module memory limit, so this bounds the runner's guest memory. Actions and hooks may hold half of them.
     pub instances: usize,
-    /// Instances one environment may run at once, however many streams it opens.
+    /// Instances of each class, queries and mutations or actions and hooks, one environment may have live at once,
+    /// however many streams it opens.
     pub instances_per_environment: usize,
+    /// Instances that may run at once; the rest of the live ones wait on their cores or for a turn.
+    pub running: usize,
     /// Streams one environment may have open at once.
     pub streams_per_environment: usize,
     /// Invocations one stream may have running or waiting for an instance.
@@ -58,6 +62,7 @@ impl Config {
             key,
             instances: 64,
             instances_per_environment: 8,
+            running: std::thread::available_parallelism().map_or(4, NonZero::get),
             streams_per_environment: 4,
             invocations_per_stream: 256,
             module_cache_bytes: 256 << 20,
@@ -81,16 +86,16 @@ impl Runner {
         let shared = stream::Shared {
             modules: Arc::new(modules),
             tenants: tenants::Tenants::new(config.instances_per_environment, config.streams_per_environment),
-            instances: Arc::new(Semaphore::new(config.instances)),
+            slots: Arc::new(slots::Slots::new(config.instances, config.running)),
             config,
         };
         Ok(Self { shared: Arc::new(shared) })
     }
 
-    /// How many instances are running now.
+    /// How many instances are live now, running or waiting on their cores.
     #[must_use]
-    pub fn running(&self) -> usize {
-        self.shared.config.instances - self.shared.instances.available_permits()
+    pub fn live(&self) -> usize {
+        self.shared.slots.live()
     }
 
     /// Serves cores on `listener` until `stop`, then ends every stream at once, cancelling their invocations.

@@ -6,11 +6,11 @@ use std::{
 };
 
 use chunk_proto::runner::v1::{
-    AttachRequest, AttachResponse, Invoke, Load, Loaded, Outcome, Reason, attach_request, attach_response,
+    AttachRequest, AttachResponse, Class, Invoke, Load, Loaded, Outcome, Reason, attach_request, attach_response,
     runner_server,
 };
 use tokio::{
-    sync::{Semaphore, mpsc},
+    sync::mpsc,
     task::{self, AbortHandle, JoinError, JoinSet},
 };
 use tokio_util::sync::CancellationToken;
@@ -20,6 +20,7 @@ use crate::{
     Config, connections, invocation,
     modules::{Hash, Modules},
     outgoing::{self, Outgoing, Responses},
+    slots::Slots,
     tenants::{Charge, Tenant, Tenants},
 };
 
@@ -34,7 +35,7 @@ pub(crate) struct Shared {
     pub config: Config,
     pub modules: Arc<Modules>,
     pub tenants: Tenants,
-    pub instances: Arc<Semaphore>,
+    pub slots: Arc<Slots>,
 }
 
 pub(crate) struct Service {
@@ -227,6 +228,9 @@ impl Stream {
         if self.last_invocation.is_some_and(|last| id <= last) {
             return Err(Status::invalid_argument("invocation IDs must increase"));
         }
+        if invoke.class() == Class::Unspecified {
+            return Err(Status::invalid_argument("an invocation names its class"));
+        }
         self.last_invocation = Some(id);
         let bytes = invoke.function.len() + invoke.arguments.len();
         if bytes > chunk_contract::MODULE_MESSAGE_BYTES {
@@ -255,7 +259,7 @@ impl Stream {
         let context = invocation::Context {
             module,
             tenant: self.tenant.clone(),
-            instances: self.shared.instances.clone(),
+            slots: self.shared.slots.clone(),
             outgoing: self.outgoing.clone(),
             replies: receiver,
         };

@@ -103,8 +103,14 @@ impl<H: Host> Module<H> {
         let mut store = Store::new(&module.shared.engine, state);
         store.limiter(|state| &mut state.limits);
         store.set_epoch_deadline(1);
-        store.epoch_deadline_callback(move |_| {
-            if Instant::now() >= deadline { Err(Fault::Deadline.into()) } else { Ok(UpdateDeadline::Yield(1)) }
+        store.epoch_deadline_callback(move |mut store| {
+            if Instant::now() >= deadline {
+                return Err(Fault::Deadline.into());
+            }
+            Ok(match store.data_mut().host.preempt() {
+                Some(wait) => UpdateDeadline::YieldCustom(1, wait),
+                None => UpdateDeadline::Yield(1),
+            })
         });
 
         let instance =

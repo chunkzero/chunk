@@ -3,7 +3,8 @@ use std::{io, net::SocketAddr};
 use chunk_service::{optional, required};
 
 /// Reads `CHUNK_RUNNER_KEY` (the key core credentials are signed with), `CHUNK_RUNNER_BIND`, and the optional limits
-/// `CHUNK_RUNNER_INSTANCES`, `CHUNK_RUNNER_INSTANCES_PER_ENVIRONMENT`, `CHUNK_RUNNER_STREAMS_PER_ENVIRONMENT`,
+/// `CHUNK_RUNNER_INSTANCES`, `CHUNK_RUNNER_INSTANCES_PER_ENVIRONMENT`, `CHUNK_RUNNER_RUNNING`,
+/// `CHUNK_RUNNER_STREAMS_PER_ENVIRONMENT`,
 /// `CHUNK_RUNNER_INVOCATIONS_PER_STREAM`, `CHUNK_RUNNER_MODULE_CACHE_BYTES` and `CHUNK_RUNNER_CONNECTIONS`.
 #[tokio::main]
 async fn main() -> io::Result<()> {
@@ -16,6 +17,9 @@ async fn main() -> io::Result<()> {
     }
     if let Some(instances) = optional("CHUNK_RUNNER_INSTANCES_PER_ENVIRONMENT")? {
         config.instances_per_environment = instances;
+    }
+    if let Some(running) = optional("CHUNK_RUNNER_RUNNING")? {
+        config.running = running;
     }
     if let Some(streams) = optional("CHUNK_RUNNER_STREAMS_PER_ENVIRONMENT")? {
         config.streams_per_environment = streams;

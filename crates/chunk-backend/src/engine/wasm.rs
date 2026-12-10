@@ -62,6 +62,7 @@ pub(super) fn transaction(
     };
     let deadline = Instant::now() + limits.execution;
     let call = remote::Request {
+        class: remote::Class::Transaction,
         function: &export,
         arguments: arguments.as_str().as_bytes(),
         timestamp,
@@ -101,6 +102,7 @@ pub(super) fn action(
         capabilities: Capabilities::Action(ActionScope::new(id, host, cancellation.clone(), duration)),
     };
     let call = remote::Request {
+        class: remote::Class::Action,
         function: &export,
         arguments: arguments.as_str().as_bytes(),
         timestamp,

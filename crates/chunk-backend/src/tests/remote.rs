@@ -64,8 +64,8 @@ impl TestRunner {
         Executor::Remote { endpoint, credential: chunk_runner::credential(KEY, "test") }
     }
 
-    pub fn running(&self) -> usize {
-        self.runner.running()
+    pub fn live(&self) -> usize {
+        self.runner.live()
     }
 
     /// A backend over `store` whose modules run on this runner.
@@ -220,7 +220,7 @@ async fn a_mutation_cut_off_by_its_runner_commits_once_on_the_next() {
         let backend = backend.clone();
         async move { backend.mutate("spin".into(), call("spin", json!(500_000))).await }
     });
-    eventually(|| runner.running() == 1).await;
+    eventually(|| runner.live() == 1).await;
     runner.restart();
     assert_eq!(&*mutation.await.unwrap().unwrap().json, "1");
     assert_eq!(count(&backend).await, 1);
@@ -235,11 +235,11 @@ async fn a_dropped_query_stops_its_instance_on_the_runner() {
         let backend = backend.clone();
         async move { backend.query(call("spinQuery", Value::Null)).await }
     });
-    eventually(|| runner.running() == 1).await;
+    eventually(|| runner.live() == 1).await;
     query.abort();
     // Well before the query's one-second deadline.
     tokio::time::timeout(Duration::from_millis(500), async {
-        while runner.running() != 0 {
+        while runner.live() != 0 {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
