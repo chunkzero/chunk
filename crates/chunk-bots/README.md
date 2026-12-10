@@ -1,8 +1,8 @@
 # chunk-bots
 
-Load bots: real Minecraft 26.2 clients, many per process, for load runs against a gateway. Each bot logs in
-offline, so the target must admit offline logins (`chunk dev --offline-logins`, or `CHUNK_OFFLINE_LOGINS=1` on a
-gateway). It never authenticates with Mojang and never encrypts.
+Load bots: real Minecraft 26.2 clients, many per process, for load runs against a gateway. Each bot logs in offline, so
+the target must admit offline logins (`chunk dev --offline-logins`, or `CHUNK_OFFLINE_LOGINS=1` on a gateway). It never
+authenticates with Mojang and never encrypts.
 
 ```sh
 cargo build --release -p chunk-bots

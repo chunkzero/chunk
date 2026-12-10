@@ -18,9 +18,9 @@ export interface Config {
   releaseStore: ReleaseBucket | undefined;
   archiveLimits: ArchiveLimits;
   /** Where players reach environments; unset leaves environments without hostnames. */
-  edge: Edge | undefined;
-  /** Bootstraps the token edges call EdgeService with. */
-  edgeToken: string | undefined;
+  gateways: Gateways | undefined;
+  /** Bootstraps the token gateways call GatewayService with. */
+  gatewayToken: string | undefined;
   /** Where environments replicate their logs; unset turns replication off. */
   logStore: LogStore | undefined;
   /** How environments get machines; unset leaves every environment unprovisioned. */
@@ -40,10 +40,6 @@ export interface Machines {
   managementUrl: string;
   coreMemoryMib: number;
   corePort: number;
-  /** The edges core and gateway machines accept PROXY headers from, as comma-separated IPs or CIDRs. */
-  trustedEdges: string | undefined;
-  /** Lets core and gateway machines admit unauthenticated players under any name. Insecure; for smoke tests only. */
-  offlineLogins: boolean;
   /** How long an environment stays idle before it sleeps, until a player logs in; unset, environments never sleep. */
   suspendAfterSeconds: number | undefined;
   /** How many environments the reconciler works on at once. */
@@ -78,14 +74,17 @@ export interface ReleaseBucket extends Bucket {
   publicEndpoint: string;
 }
 
-export interface Edge {
-  /** Environments get hostnames below this domain, whose wildcard the operator points at the edge. */
+export interface Gateways {
+  /** Environments get hostnames below this domain, whose wildcard the operator points at the gateways. */
   domain: string;
   /** The port players connect to. */
   port: number;
 }
 
 type Env = Record<string, string | undefined>;
+
+/** The port core's network listener binds unless `CHUNK_CORE_PORT` says otherwise. */
+export const defaultCorePort = 7070;
 
 export function loadConfig(env: Env = process.env): Config {
   const port = Number(env.PORT ?? "8080");
@@ -110,8 +109,8 @@ export function loadConfig(env: Env = process.env): Config {
       maxExpandedBytes: positive(env, "CHUNK_MAX_RELEASE_EXPANDED_BYTES", 8 * 1024 ** 3),
       maxEntries: positive(env, "CHUNK_MAX_RELEASE_ENTRIES", 100_000),
     },
-    edge: edgeOf(env),
-    edgeToken: token(env, "CHUNK_EDGE_TOKEN"),
+    gateways: gatewaysOf(env),
+    gatewayToken: token(env, "CHUNK_GATEWAY_TOKEN"),
     logStore: logStoreOf(env),
     machines: machinesOf(env, publicUrl),
     dashboardDir: env.CHUNK_DASHBOARD_DIR || undefined,
@@ -132,9 +131,7 @@ function machinesOf(env: Env, publicUrl: string): Machines | undefined {
     jvmImage,
     managementUrl: env.CHUNK_MACHINE_MANAGEMENT_URL ?? publicUrl,
     coreMemoryMib: positive(env, "CHUNK_CORE_MEMORY_MIB", 256),
-    corePort: positive(env, "CHUNK_CORE_PORT", 7070),
-    trustedEdges: env.CHUNK_MACHINE_TRUSTED_EDGES || undefined,
-    offlineLogins: env.CHUNK_MACHINE_OFFLINE_LOGINS === "1",
+    corePort: positive(env, "CHUNK_CORE_PORT", defaultCorePort),
     suspendAfterSeconds: env.CHUNK_MACHINE_SUSPEND_AFTER_SECONDS
       ? positive(env, "CHUNK_MACHINE_SUSPEND_AFTER_SECONDS", 0)
       : undefined,
@@ -194,11 +191,13 @@ function releaseStoreOf(env: Env): ReleaseBucket | undefined {
   };
 }
 
-function edgeOf(env: Env): Edge | undefined {
-  const domain = env.CHUNK_EDGE_DOMAIN?.toLowerCase().replace(/\.$/, "");
+function gatewaysOf(env: Env): Gateways | undefined {
+  const domain = env.CHUNK_GATEWAY_DOMAIN?.toLowerCase().replace(/\.$/, "");
   if (!domain) return undefined;
-  const port = Number(env.CHUNK_EDGE_PORT ?? "25565");
-  if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error("CHUNK_EDGE_PORT must be a port number");
+  const port = Number(env.CHUNK_GATEWAY_PORT ?? "25565");
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+    throw new Error("CHUNK_GATEWAY_PORT must be a port number");
+  }
   return { domain, port };
 }
 

@@ -38,15 +38,13 @@ import {
 
 const runner = { endpoint: "http://runner:25570", credential: "runner-credential" };
 
-test("JVM machines run the runner for their Java and gateways the environment image, at core's first IP", () => {
+test("JVM machines run the runner for their Java, at core's first IP", () => {
   const options = {
     image: "chunk/environment:test",
     jvmImage: "ghcr.io/chunkzero/chunk-jvm:{java}",
     managementUrl: "",
     coreMemoryMib: 2048,
     corePort: 7070,
-    trustedEdges: undefined,
-    offlineLogins: false,
   };
   const request = {
     environment_id: "env_1",
@@ -79,44 +77,6 @@ test("JVM machines run the runner for their Java and gateways the environment im
   expect(() =>
     capacityMachineSpec({ ...options, jvmImage: undefined }, request, { coreHost: "10.0.0.2", credential: "" }),
   ).toThrow("no JVM image");
-
-  const gateway = spec({ ...request, workload: Workload.GATEWAY, app_id: "", java_version: null }, "10.0.0.2");
-  expect(gateway.image).toBe("chunk/environment:test");
-  expect(gateway.env).toMatchObject({
-    CHUNK_SERVICES: "gateway",
-    CHUNK_CORE_ENDPOINT: "http://10.0.0.2:7070",
-    CHUNK_GATEWAY_CREDENTIAL: "secret",
-  });
-});
-
-test("core and gateway machines get the configured edges and offline logins, and JVM machines neither", () => {
-  const options = {
-    image: "chunk/environment:test",
-    jvmImage: "chunk-jvm:{java}",
-    managementUrl: "",
-    coreMemoryMib: 1024,
-    corePort: 7070,
-    trustedEdges: "10.231.0.2",
-    offlineLogins: true,
-  };
-  const request = { environment_id: "env_1", request_id: "cap", memory_mib: 512, java_version: 25 } as CapacityRow;
-  const spec = (workload: Workload) =>
-    capacityMachineSpec(options, { ...request, workload }, { coreHost: "10.0.0.2", credential: "secret" });
-
-  expect(coreMachineSpec(options, "env_1", "token", runner).env.CHUNK_TRUSTED_EDGES).toBe("10.231.0.2");
-  expect(spec(Workload.GATEWAY).env.CHUNK_TRUSTED_EDGES).toBe("10.231.0.2");
-  expect(spec(Workload.JVM).env).not.toHaveProperty("CHUNK_TRUSTED_EDGES");
-  expect(coreMachineSpec(options, "env_1", "token", runner).env.CHUNK_OFFLINE_LOGINS).toBe("1");
-  expect(spec(Workload.GATEWAY).env.CHUNK_OFFLINE_LOGINS).toBe("1");
-  expect(spec(Workload.JVM).env).not.toHaveProperty("CHUNK_OFFLINE_LOGINS");
-  const plain = coreMachineSpec(
-    { ...options, trustedEdges: undefined, offlineLogins: false },
-    "env_1",
-    "token",
-    runner,
-  ).env;
-  expect(plain).not.toHaveProperty("CHUNK_TRUSTED_EDGES");
-  expect(plain).not.toHaveProperty("CHUNK_OFFLINE_LOGINS");
 });
 
 test("only core machines get the suspend time, and only when one is configured", () => {
@@ -126,16 +86,14 @@ test("only core machines get the suspend time, and only when one is configured",
     managementUrl: "",
     coreMemoryMib: 1024,
     corePort: 7070,
-    trustedEdges: undefined,
-    offlineLogins: false,
     suspendAfterSeconds: 300,
   };
   const request = { environment_id: "env_1", request_id: "cap", memory_mib: 512, java_version: 25 } as CapacityRow;
   expect(coreMachineSpec(options, "env_1", "token", runner).env.CHUNK_SUSPEND_AFTER_SECONDS).toBe("300");
-  for (const workload of [Workload.GATEWAY, Workload.JVM]) {
-    const spec = capacityMachineSpec(options, { ...request, workload }, { coreHost: "10.0.0.2", credential: "" });
-    expect(spec.env).not.toHaveProperty("CHUNK_SUSPEND_AFTER_SECONDS");
-  }
+  const jvm = { ...request, workload: Workload.JVM };
+  expect(capacityMachineSpec(options, jvm, { coreHost: "10.0.0.2", credential: "" }).env).not.toHaveProperty(
+    "CHUNK_SUSPEND_AFTER_SECONDS",
+  );
   const awake = coreMachineSpec({ ...options, suspendAfterSeconds: undefined }, "env_1", "token", runner).env;
   expect(awake).not.toHaveProperty("CHUNK_SUSPEND_AFTER_SECONDS");
 });
@@ -155,8 +113,6 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
       managementUrl: h.url,
       coreMemoryMib: 2048,
       corePort: 7070,
-      trustedEdges: undefined,
-      offlineLogins: false,
       ...reconcilerLimits,
     };
   });
@@ -241,7 +197,7 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
       memoryMib: 2048,
       cpus: 1,
       restart: true,
-      env: { CHUNK_SERVICES: "core,gateway", CHUNK_CORE_BIND: "[::]:7070" },
+      env: { CHUNK_CORE_BIND: "[::]:7070" },
     });
     const [row] = await h.sql<{ machine_addresses: string[] }[]>`
       select machine_addresses from environments where id = ${env.environmentId}`;
@@ -336,22 +292,6 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
     await pass();
     expect(machines.has(name)).toBe(false);
     expect(machines.has(nameOf(env.environmentId, "never"))).toBe(false);
-    env.close();
-  });
-
-  test("an exited gateway machine is replaced with the same credential", async () => {
-    const env = await running();
-    await env.client.ensureCapacity({ ...capacityRequest(env, "cap-3"), workload: Workload.GATEWAY, appId: "" });
-    await pass();
-    const name = nameOf(env.environmentId, "cap-3", Workload.GATEWAY);
-    const first = machines.get(name)?.spec;
-    expect(first?.env.CHUNK_GATEWAY_CREDENTIAL).toBe(capacityRequest(env, "cap-3").credential);
-    await provider.stop(idOf(name));
-    await pass();
-    const replaced = machines.get(name);
-    expect(replaced?.spec).not.toBe(first);
-    expect(replaced?.machine.state).toBe("running");
-    expect(replaced?.spec.env.CHUNK_GATEWAY_CREDENTIAL).toBe(first?.env.CHUNK_GATEWAY_CREDENTIAL);
     env.close();
   });
 
@@ -604,35 +544,6 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
     env.close();
   });
 
-  test("a superseded pass replacing a stopped gateway leaves the new leader's replacement running", async () => {
-    const env = await running();
-    const request = { ...capacityRequest(env, "gateway-stale"), workload: Workload.GATEWAY, appId: "" };
-    await env.client.ensureCapacity(request);
-    await pass();
-    const name = nameOf(env.environmentId, "gateway-stale", Workload.GATEWAY);
-    const first = idOf(name);
-    await provider.stop(first);
-    // The new leader replaces the stopped gateway while the stale pass's removal of it is under way.
-    hooks.destroy = async (destroyed) => {
-      if (destroyed !== name) return;
-      hooks.destroy = undefined;
-      await takeOver();
-    };
-    try {
-      await supersededPass();
-    } finally {
-      hooks.destroy = undefined;
-    }
-    const replacement = machines.get(name)?.machine;
-    expect(replacement?.id).not.toBe(first);
-    expect(replacement?.state).toBe("running");
-    expect((await env.client.ensureCapacity(request)).capacity).toMatchObject({
-      state: CapacityState.READY,
-      machineId: replacement?.id,
-    });
-    env.close();
-  });
-
   test("a core volume left by a create cut short after its environment was deleted is swept", async () => {
     const { environmentId } = await createEnvironment(h);
     await h.client(ProjectService).deleteEnvironment({ environmentId });
@@ -754,7 +665,7 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
         lease: env.lease,
         sequence,
         desiredRevision,
-        gatewayAddresses: [`${env.coreName}:25565`],
+        serving: true,
         readyToSuspend: true,
       });
 
@@ -785,7 +696,7 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
       lease: env.lease,
       sequence: 1n,
       desiredRevision: env.revision,
-      gatewayAddresses: [`${env.coreName}:25565`],
+      serving: true,
       readyToSuspend: true,
     });
     behaviour.suspendStops = true;
@@ -815,7 +726,7 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
       lease: env.lease,
       sequence: 1n,
       desiredRevision: env.revision,
-      gatewayAddresses: [`${env.coreName}:25565`],
+      serving: true,
       readyToSuspend: true,
     });
     // Core, stopping, releases its capacity and waits, up to a bound, for the release to finish before its machine stops.
@@ -860,7 +771,7 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
       lease: env.lease,
       sequence: 1n,
       desiredRevision: env.revision,
-      gatewayAddresses: [`${env.coreName}:25565`],
+      serving: true,
       readyToSuspend: true,
     });
     // A suspension that stopped the machine, but whose reply never arrived.
@@ -973,7 +884,7 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
       const report = {
         lease: env.lease,
         desiredRevision: env.revision,
-        gatewayAddresses: [`${env.coreName}:25565`],
+        serving: true,
       };
       await env.client.reportStatus({ ...report, sequence: 1n, readyToSuspend: true });
 
@@ -1001,12 +912,11 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
 
   test("a retried suspension is dropped when a newer report shows activity", async () => {
     const env = await running();
-    const gateways = [`${env.coreName}:25565`];
     await env.client.reportStatus({
       lease: env.lease,
       sequence: 1n,
       desiredRevision: env.revision,
-      gatewayAddresses: gateways,
+      serving: true,
       readyToSuspend: true,
     });
     hooks.suspend = () => {
@@ -1024,7 +934,7 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
         lease: env.lease,
         sequence: 2n,
         desiredRevision: env.revision,
-        gatewayAddresses: gateways,
+        serving: true,
         onlinePlayers: 1,
       });
     };
@@ -1041,7 +951,7 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
       lease: env.lease,
       sequence: 1n,
       desiredRevision: env.revision,
-      gatewayAddresses: [`${env.coreName}:25565`],
+      serving: true,
       readyToSuspend: true,
     });
     const now = BigInt(Math.floor(Date.now() / 1000));
@@ -1055,7 +965,7 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
     }
   }
 
-  /** Attaches a new core instance and reports its gateway. */
+  /** Attaches a new core instance and reports that it serves. */
   async function successor(env: Awaited<ReturnType<typeof running>>, signal: AbortSignal) {
     const stream = env.client.attach({ instanceId: crypto.randomUUID(), core: true, epoch: 1n }, { signal });
     const { lease, revision } = await next(stream[Symbol.asyncIterator]());
@@ -1063,15 +973,15 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
       lease,
       sequence: 1n,
       desiredRevision: revision,
-      gatewayAddresses: ["10.0.0.9:25565"],
+      serving: true,
     });
   }
 
-  test("a stopped core's gateways and late reports are dropped, and its successor's report runs it before its start returns", async () => {
+  test("a stopped core's serving and late reports are dropped, and its successor's report runs it before its start returns", async () => {
     const env = await running();
     await stoppedWithAlarm(env);
     const abort = new AbortController();
-    let before: string[] | undefined;
+    let before: boolean | undefined;
     let during: EnvironmentState | undefined;
     hooks.start = async (name) => {
       if (name !== env.coreName) return;
@@ -1080,23 +990,23 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
         lease: env.lease,
         sequence: 2n,
         desiredRevision: env.revision,
-        gatewayAddresses: [`${env.coreName}:25565`],
+        serving: true,
       });
-      const [row] = await h.sql<{ gateway_addresses: string[] }[]>`
-        select gateway_addresses from environments where id = ${env.environmentId}`;
-      before = row?.gateway_addresses;
+      const [row] = await h.sql<{ serving: boolean }[]>`
+        select serving from environments where id = ${env.environmentId}`;
+      before = row?.serving;
       await successor(env, abort.signal);
       during = await env.state();
     };
     await pass();
-    expect(before).toEqual([]);
+    expect(before).toBe(false);
     expect(during).toBe(EnvironmentState.RUNNING);
     expect(await env.state()).toBe(EnvironmentState.RUNNING);
     abort.abort();
     env.close();
   });
 
-  test("a successor that attached after its core was seen stopped keeps its gateways", async () => {
+  test("a successor that attached after its core was seen stopped keeps serving", async () => {
     const env = await running();
     await stoppedWithAlarm(env);
     const abort = new AbortController();
@@ -1106,9 +1016,9 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
       await successor(env, abort.signal);
     };
     await pass();
-    const [row] = await h.sql<{ gateway_addresses: string[] }[]>`
-      select gateway_addresses from environments where id = ${env.environmentId}`;
-    expect(row?.gateway_addresses).toEqual(["10.0.0.9:25565"]);
+    const [row] = await h.sql<{ serving: boolean }[]>`
+      select serving from environments where id = ${env.environmentId}`;
+    expect(row?.serving).toBe(true);
     expect(await env.state()).toBe(EnvironmentState.RUNNING);
     abort.abort();
     env.close();
@@ -1435,7 +1345,7 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
         lease: env.lease,
         sequence,
         desiredRevision: env.revision,
-        gatewayAddresses: [`${env.coreName}:25565`],
+        serving: true,
         readyToSuspend,
         onlinePlayers: readyToSuspend ? 0 : 1,
       });

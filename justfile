@@ -91,13 +91,13 @@ image:
     "$engine" build -f crates/chunk-environment/Dockerfile -t "chunk-environment:$version" \
         --build-arg VERSION="$version" --build-arg REVISION="$(git rev-parse HEAD)" .
 
-# Build the edge image with podman or docker, tagged with the workspace version.
-edge-image:
+# Build the gateway image with podman or docker, tagged with the workspace version.
+gateway-image:
     #!/usr/bin/env bash
     set -euo pipefail
     engine=$(command -v podman || command -v docker)
     version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
-    "$engine" build -f crates/chunk-edge/Dockerfile -t "chunk-edge:$version" \
+    "$engine" build -f crates/chunk-proxy/Dockerfile -t "chunk-gateway:$version" \
         --build-arg VERSION="$version" --build-arg REVISION="$(git rev-parse HEAD)" .
 
 # Build the management image, dashboard included, with podman or docker, tagged with the workspace version.
@@ -119,7 +119,7 @@ compose-check:
     if command -v docker >/dev/null; then compose=(docker compose); else compose=(podman compose); fi
     "${compose[@]}" --env-file "$env_dir/.env" -f deploy/compose/compose.yaml config --quiet
 
-# Deploy examples/local to the compose bundle through management and play it through the edge with offline bots.
+# Deploy examples/local to the compose bundle through management and play it through the gateway with offline bots.
 managed-smoke *args: toolchain
     python3 scripts/managed-smoke.py {{ args }}
 

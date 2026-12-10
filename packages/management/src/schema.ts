@@ -70,7 +70,7 @@ export const projects = pgTable(
   (t) => [unique().on(t.owner_id, t.name)],
 );
 
-/** Environment and edge tokens authenticate processes rather than people; their principal_id is empty. */
+/** Environment and gateway tokens authenticate processes rather than people; their principal_id is empty. */
 export const apiTokens = pgTable(
   "api_tokens",
   {
@@ -140,11 +140,13 @@ export const environments = pgTable(
     owner_instance_id: text().notNull().default(""),
     owner_since: time(),
     // The latest accepted status report under the current lease.
-    gateway_addresses: text().array().notNull().default([]),
+    /** Whether core routes players: a deployment is active, and gateways may log players in. */
+    serving: boolean().notNull().default(false),
     /** The deployments resident in core's backend, loading or not, as that report said. */
     resident_deployment_ids: text().array().notNull().default([]),
     /** Whether the latest accepted report under the current lease read the resident set rather than repeating it. */
     resident_deployments_known: boolean().notNull().default(false),
+    /** The server-list status gateways last answered for each hostname, as they answer it while the environment sleeps. */
     pings: jsonb<Record<string, string>>()
       .notNull()
       .default(sql`'{}'::jsonb`),
@@ -394,17 +396,6 @@ export const metricSamples = pgTable(
   (t) => [primaryKey({ columns: [t.environment_id, t.instance_id, t.name, t.labels] })],
 );
 
-/** Client addresses (IPv6 by /64) that recently failed authentication at the environment's gateways. */
-export const blockedAddresses = pgTable(
-  "blocked_addresses",
-  {
-    environment_id: environmentId(),
-    address: text().notNull(),
-    expire_time: time().notNull(),
-  },
-  (t) => [primaryKey({ columns: [t.environment_id, t.address] })],
-);
-
 /**
  * EnsureCapacity intents. The reconciler provisions PROVISIONING ones and removes the machines of releasing or failed
  * ones.
@@ -419,7 +410,7 @@ export const capacityRequests = pgTable(
     release_id: text().notNull(),
     app_id: text().notNull(),
     memory_mib: integer().notNull(),
-    /** The release's Java version for JVM requests, which picks its machine's runner image; null for gateways. */
+    /** The release's Java version, which picks its machine's runner image. */
     java_version: integer(),
     state: smallint().$type<CapacityState>().notNull(),
     message: text().notNull().default(""),

@@ -102,11 +102,17 @@ export async function issueEnvironmentToken(db: Db, environmentId: string): Prom
   return secret;
 }
 
-/** Records the configured edge token once, like `ensureOperatorToken`. */
-export async function ensureEdgeToken(db: Db, secret: string): Promise<void> {
+/** Records the configured gateway token once, like `ensureOperatorToken`. */
+export async function ensureGatewayToken(db: Db, secret: string): Promise<void> {
   await db
     .insert(apiTokens)
-    .values({ id: newId("tok"), principal_id: "", name: "CHUNK_EDGE_TOKEN", kind: "edge", secret_hash: sha256(secret) })
+    .values({
+      id: newId("tok"),
+      principal_id: "",
+      name: "CHUNK_GATEWAY_TOKEN",
+      kind: "gateway",
+      secret_hash: sha256(secret),
+    })
     .onConflictDoNothing({ target: apiTokens.secret_hash });
 }
 
@@ -138,7 +144,7 @@ export function tokenAuthenticator(db: Db): Authenticator {
       if (row.kind === "environment" && row.environment_id) {
         return { kind: "environment", environmentId: row.environment_id, tokenId: row.id };
       }
-      if (row.kind === "edge") return { kind: "edge", tokenId: row.id };
+      if (row.kind === "gateway") return { kind: "gateway", tokenId: row.id };
       if (row.kind !== "person" || row.principal_id !== operator.id) return undefined;
       return {
         kind: "person",

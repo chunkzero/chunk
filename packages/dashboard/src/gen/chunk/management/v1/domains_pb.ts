@@ -44,11 +44,11 @@ export type Domain = Message<"chunk.management.v1.Domain"> & {
 
   /**
    * Records the owner must create: a TXT ownership proof and a
-   * `_minecraft._tcp.<hostname>` SRV record that routes players to the edge.
+   * `_minecraft._tcp.<hostname>` SRV record that routes players to the gateways.
    * SRV works at a zone apex, where a CNAME cannot. Its target is a name the
    * install routes to this environment, so routing works whichever hostname
    * the client puts in its handshake. For hostnames below the apex, a CNAME
-   * to the edge may be listed as well.
+   * to the gateways may be listed as well.
    *
    * @generated from field: repeated chunk.management.v1.DnsRecord dns_records = 5;
    */

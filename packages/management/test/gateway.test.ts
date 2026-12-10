@@ -2,14 +2,15 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
 import { Code } from "@connectrpc/connect";
 
-import { ensureEdgeToken } from "../src/auth/tokens.ts";
+import { ensureGatewayToken } from "../src/auth/tokens.ts";
 import { randomToken } from "../src/crypto.ts";
-import { wakesPerMinute } from "../src/edge/service.ts";
 import { coreMachineName } from "../src/environments/machines.ts";
 import { reconcile, type ReconcilerOptions, takeLeadership } from "../src/environments/reconciler.ts";
+import { gatewayCredential } from "../src/gateway/routes.ts";
+import { wakesPerMinute } from "../src/gateway/service.ts";
 import { LogSeverity, LogSource, SleepingPingMode } from "../src/gen/chunk/management/v1/common_pb.ts";
-import { EdgeService, WakeOutcome, WakeReason } from "../src/gen/chunk/management/v1/edge_pb.ts";
 import { EnvironmentService } from "../src/gen/chunk/management/v1/environment_pb.ts";
+import { GatewayService, WakeOutcome, WakeReason } from "../src/gen/chunk/management/v1/gateway_pb.ts";
 import { LogService } from "../src/gen/chunk/management/v1/logs_pb.ts";
 import { EnvironmentState, ProjectService } from "../src/gen/chunk/management/v1/projects_pb.ts";
 import { fakeProvider } from "./fake-provider.ts";
@@ -24,9 +25,16 @@ import {
   startHarness,
 } from "./harness.ts";
 
-describe.skipIf(!databaseUrl)("EdgeService and LogService", () => {
+// The same vector checks core's issuer in `crates/chunk-environment/src/core/sync/auth.rs`.
+test("a gateway's credential is the one core's issuer derives from the environment's token", () => {
+  expect(gatewayCredential("environment-token", "env_one", "gateway-1")).toBe(
+    "machine/v1/env_one/gateway/gateway-1/915d227dcf0cdd0dbd990b408d11e8ef563a922adc1d98640f54c8b9aacf4208",
+  );
+});
+
+describe.skipIf(!databaseUrl)("GatewayService and LogService", () => {
   let h: Harness;
-  let edge: ReturnType<typeof h.client<typeof EdgeService>>;
+  let gateway: ReturnType<typeof h.client<typeof GatewayService>>;
   const { provider } = fakeProvider();
   let options: ReconcilerOptions;
   let epoch = 0n;
@@ -34,8 +42,8 @@ describe.skipIf(!databaseUrl)("EdgeService and LogService", () => {
     h = await startHarness();
     epoch = await takeLeadership(h.db);
     const token = `chunk_${randomToken()}`;
-    await ensureEdgeToken(h.db, token);
-    edge = h.client(EdgeService, token);
+    await ensureGatewayToken(h.db, token);
+    gateway = h.client(GatewayService, token);
     options = {
       provider,
       image: "chunk/environment:test",
@@ -43,8 +51,6 @@ describe.skipIf(!databaseUrl)("EdgeService and LogService", () => {
       managementUrl: h.url,
       coreMemoryMib: 1024,
       corePort: 7070,
-      trustedEdges: undefined,
-      offlineLogins: false,
       ...reconcilerLimits,
     };
   });
@@ -69,28 +75,21 @@ describe.skipIf(!databaseUrl)("EdgeService and LogService", () => {
       (await h.sql<{ revision: bigint }[]>`select revision from environments where id = ${environmentId}`)[0]
         ?.revision ?? 0n;
     let sequence = 0n;
-    const report = async (fields: {
-      gatewayAddresses?: string[];
-      readyToSuspend?: boolean;
-      hostnamePing?: string;
-      logins?: bigint;
-    }) =>
+    const report = async (fields: { serving?: boolean; readyToSuspend?: boolean; logins?: bigint }) =>
       client.reportStatus({
         lease,
         sequence: ++sequence,
         desiredRevision: await revision(),
-        gatewayAddresses: fields.gatewayAddresses ?? [],
+        serving: fields.serving ?? false,
         readyToSuspend: fields.readyToSuspend ?? false,
         logins: fields.logins ?? 0n,
-        pings: fields.hostnamePing
-          ? [{ hostname: `${row?.hostname.toUpperCase()}.`, statusJson: fields.hostnamePing }]
-          : [],
       });
     return {
       projectId,
       environmentId,
       hostname: row?.hostname ?? "",
-      coreAddress: core?.addresses[0] ?? "",
+      coreIp: core?.addresses.find((address) => /^[\d.]+$/.test(address)) ?? "",
+      token,
       client,
       report,
       revision,
@@ -104,32 +103,42 @@ describe.skipIf(!databaseUrl)("EdgeService and LogService", () => {
     return row?.machine_token ?? new Uint8Array();
   }
 
-  test("WatchRoutes sends every route, then only changes, listing gateways on provisioned machines", async () => {
+  test("WatchRoutes sends every route, then only changes, with core and the gateway's credential while core serves", async () => {
     const env = await running();
     const abort = new AbortController();
-    const routes = edge.watchRoutes({}, { signal: abort.signal })[Symbol.asyncIterator]();
+    const routes = gateway.watchRoutes({ gatewayId: "gateway-1" }, { signal: abort.signal })[Symbol.asyncIterator]();
     const first = await next(routes);
     expect(first.reset).toBe(true);
     expect(first.routes.find((route) => route.hostname === env.hostname)).toMatchObject({
       environmentId: env.environmentId,
-      gatewayAddresses: [],
+      coreEndpoint: "",
+      credential: "",
+      machineAddresses: [env.coreIp],
       asleep: false,
       sleepingPing: SleepingPingMode.CACHE,
     });
 
-    await env.report({
-      gatewayAddresses: [`${env.coreAddress}:25565`, "203.0.113.9:25565"],
-      hostnamePing: '{"players":{"online":1}}',
-    });
+    await env.report({ serving: true });
     const second = await next(routes);
     expect(second.reset).toBe(false);
     expect(second.revision).toBe(first.revision + 1n);
     expect(second.routes).toHaveLength(1);
     expect(second.routes[0]).toMatchObject({
       hostname: env.hostname,
-      gatewayAddresses: [`${env.coreAddress}:25565`],
-      cachedStatusJson: '{"players":{"online":1}}',
+      coreEndpoint: `http://${env.coreIp}:7070`,
+      credential: gatewayCredential(env.token, env.environmentId, "gateway-1"),
     });
+
+    // A gateway's status replaces the stored one for a hostname the environment routes, and is skipped otherwise.
+    const status = (hostname: string, statusJson: string) =>
+      gateway.reportStatus({ statuses: [{ environmentId: env.environmentId, hostname, statusJson }] });
+    await status("elsewhere.example.com", '{"players":{"online":0}}');
+    await status(`${env.hostname.toUpperCase()}.`, '{"players":{"online":0}}');
+    const third = await next(routes);
+    expect(third.routes[0]).toMatchObject({ hostname: env.hostname, cachedStatusJson: '{"players":{"online":0}}' });
+    const [row] = await h.sql<{ pings: Record<string, string> }[]>`
+      select pings from environments where id = ${env.environmentId}`;
+    expect(Object.keys(row?.pings ?? {})).toEqual([env.hostname]);
 
     env.close();
     await h.client(ProjectService).deleteEnvironment({ environmentId: env.environmentId });
@@ -137,72 +146,56 @@ describe.skipIf(!databaseUrl)("EdgeService and LogService", () => {
     abort.abort();
   });
 
-  test("Wake refuses blocked clients, coalesces, throttles, and advances the revision it accepts", async () => {
+  test("WatchRoutes needs a gateway ID core accepts", async () => {
+    for (const gatewayId of ["", "gateway/1", "x".repeat(129)]) {
+      expect(await codeOf(gateway.watchRoutes({ gatewayId })[Symbol.asyncIterator]().next())).toBe(
+        Code.InvalidArgument,
+      );
+    }
+  });
+
+  test("Wake coalesces, throttles, and advances the revision it accepts", async () => {
     const empty = await createEnvironment(h);
-    const wake = (environmentId: string, clientAddress = "192.0.2.10", reason = WakeReason.LOGIN) =>
-      edge.wake({ environmentId, clientAddress, reason });
+    const wake = (environmentId: string, reason = WakeReason.LOGIN) => gateway.wake({ environmentId, reason });
     expect(await codeOf(wake(empty.environmentId))).toBe(Code.FailedPrecondition);
     expect(await codeOf(wake("env_missing"))).toBe(Code.NotFound);
 
     const env = await running();
-    await env.report({ gatewayAddresses: [`${env.coreAddress}:25565`], readyToSuspend: true });
+    await env.report({ serving: true, readyToSuspend: true });
     await reconcile(h.deps, options, epoch);
     const state = async () =>
       (await h.client(ProjectService).getEnvironment({ environmentId: env.environmentId })).environment?.state;
     expect(await state()).toBe(EnvironmentState.SUSPENDED);
 
-    await env.client.reportFailedAuth({ failures: [{ clientAddress: "2001:db8::1" }] });
-    expect((await wake(env.environmentId, "2001:db8::ffff")).outcome).toBe(WakeOutcome.BLOCKED);
     const before = await env.revision();
-    expect((await wake(env.environmentId, "192.0.2.10", WakeReason.PING)).outcome).toBe(WakeOutcome.AWAKE);
+    expect((await wake(env.environmentId, WakeReason.PING)).outcome).toBe(WakeOutcome.AWAKE);
     expect(await env.revision()).toBe(before);
 
     expect((await wake(env.environmentId)).outcome).toBe(WakeOutcome.WAKING);
     expect((await wake(env.environmentId)).outcome).toBe(WakeOutcome.WAKING);
     expect(await env.revision()).toBe(before + 1n);
     await reconcile(h.deps, options, epoch);
-    // A resumed core's gateways serve again.
+    // A resumed core serves again.
     expect(await state()).toBe(EnvironmentState.RUNNING);
 
-    await env.report({ gatewayAddresses: [`${env.coreAddress}:25565`] });
+    await env.report({ serving: true });
     await h.sql`update environments set wake_count = ${wakesPerMinute} where id = ${env.environmentId}`;
     expect((await wake(env.environmentId)).outcome).toBe(WakeOutcome.THROTTLED);
-    env.close();
-  });
-
-  test("Wake from a blocked client leaves an environment that is already running alone", async () => {
-    const env = await running();
-    await env.report({ gatewayAddresses: [`${env.coreAddress}:25565`] });
-    const state = async () =>
-      (await h.client(ProjectService).getEnvironment({ environmentId: env.environmentId })).environment?.state;
-    expect(await state()).toBe(EnvironmentState.RUNNING);
-    await env.client.reportFailedAuth({ failures: [{ clientAddress: "192.0.2.20" }] });
-
-    // An edge still holding the environment's asleep route wakes for the blocked client.
-    const before = await env.revision();
-    const { outcome } = await edge.wake({
-      environmentId: env.environmentId,
-      clientAddress: "192.0.2.20",
-      reason: WakeReason.LOGIN,
-    });
-    expect(outcome).toBe(WakeOutcome.AWAKE);
-    expect(await env.revision()).toBe(before);
     env.close();
   });
 
   test("reported logins refund each counted login wake of the current window once", async () => {
     const env = await running();
     const { environmentId } = env;
-    const gatewayAddresses = [`${env.coreAddress}:25565`];
     let logins = 0n;
-    const report = (added = 0n) => env.report({ gatewayAddresses, logins: (logins += added) });
+    const report = (added = 0n) => env.report({ serving: true, logins: (logins += added) });
     await report();
     const wakes = async () => {
       const [row] = await h.sql<{ wake_count: number; wake_logins_pending: number }[]>`
         select wake_count, wake_logins_pending from environments where id = ${environmentId}`;
       return [row?.wake_count, row?.wake_logins_pending];
     };
-    const wake = (reason = WakeReason.LOGIN) => edge.wake({ environmentId, clientAddress: "192.0.2.30", reason });
+    const wake = (reason = WakeReason.LOGIN) => gateway.wake({ environmentId, reason });
     const expire = () =>
       h.sql`update environments set wake_window_start = wake_window_start - interval '2 minutes'
         where id = ${environmentId}`;

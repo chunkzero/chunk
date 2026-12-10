@@ -4,9 +4,9 @@ import { join } from "node:path";
 import type { DescMethod } from "@bufbuild/protobuf";
 import type { ConnectRouter } from "@connectrpc/connect";
 
-import { ensureEdgeToken, ensureOperatorToken, tokenAuthenticator } from "./auth/tokens.ts";
+import { ensureGatewayToken, ensureOperatorToken, tokenAuthenticator } from "./auth/tokens.ts";
 import { listenForChanges } from "./changes.ts";
-import type { Config } from "./config.ts";
+import { type Config, defaultCorePort } from "./config.ts";
 import { deriveKeys } from "./crypto.ts";
 import { connect, migrate } from "./db.ts";
 import type { Deps } from "./deps.ts";
@@ -83,7 +83,7 @@ export async function start(config: Config, extensions: Extensions = {}) {
   try {
     await migrate(db, extensions.migrations);
     if (config.operatorToken) await ensureOperatorToken(db, config.operatorToken);
-    if (config.edgeToken) await ensureEdgeToken(db, config.edgeToken);
+    if (config.gatewayToken) await ensureGatewayToken(db, config.gatewayToken);
     const keys = deriveKeys(config.secretKey);
     const machineUrl = config.machines?.managementUrl ?? config.publicUrl;
     const deps: Deps = {
@@ -101,7 +101,8 @@ export async function start(config: Config, extensions: Extensions = {}) {
       resolveTxt,
       publicUrl: config.publicUrl,
       machineUrl,
-      edge: config.edge,
+      gateways: config.gateways,
+      corePort: config.machines?.corePort ?? defaultCorePort,
       logStore: extensions.logStore ?? (config.logStore && logStoreIssuer(config.logStore)),
       jvmImage: config.machines?.jvmImage,
       changes: await listenForChanges(db),

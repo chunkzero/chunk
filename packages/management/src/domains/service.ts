@@ -22,8 +22,8 @@ type DomainRow = typeof domains.$inferSelect & { project_id: string; environment
 const labelPattern = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const challengePrefix = "chunk-domain-verification=";
 
-export function domainService({ db, resolveTxt, edge }: Deps): Partial<ServiceImpl<typeof DomainService>> {
-  // The SRV target is the environment's own hostname, which the edge routes whatever hostname a client sends.
+export function domainService({ db, resolveTxt, gateways }: Deps): Partial<ServiceImpl<typeof DomainService>> {
+  // The SRV target is the environment's own hostname, which gateways route whatever hostname a client sends.
   const toDomain = (row: DomainRow): Domain =>
     create(DomainSchema, {
       id: row.id,
@@ -36,12 +36,12 @@ export function domainService({ db, resolveTxt, edge }: Deps): Partial<ServiceIm
           name: challengeName(row.hostname),
           value: `${challengePrefix}${row.challenge}`,
         }),
-        ...(edge && row.environment_hostname
+        ...(gateways && row.environment_hostname
           ? [
               create(DnsRecordSchema, {
                 type: "SRV",
                 name: `_minecraft._tcp.${row.hostname}`,
-                value: `0 0 ${edge.port} ${row.environment_hostname}`,
+                value: `0 0 ${gateways.port} ${row.environment_hostname}`,
               }),
             ]
           : []),
@@ -147,7 +147,7 @@ function challengeName(hostname: string): string {
   return `_chunk-challenge.${hostname}`;
 }
 
-/** Lowercase, without a trailing dot, as the contract stores and edges match hostnames. */
+/** Lowercase, without a trailing dot, as the contract stores and gateways match hostnames. */
 function normalizeHostname(input: string): string {
   const hostname = input.trim().toLowerCase().replace(/\.$/, "");
   const labels = hostname.split(".");

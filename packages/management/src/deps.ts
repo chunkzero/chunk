@@ -1,5 +1,5 @@
 import type { Changes } from "./changes.ts";
-import type { Edge } from "./config.ts";
+import type { Gateways } from "./config.ts";
 import type { Keys } from "./crypto.ts";
 import type { Database } from "./db.ts";
 import type { LogStoreIssuer } from "./logstore/issuer.ts";
@@ -20,7 +20,9 @@ export interface Deps {
   /** How environments' machines reach this service. */
   machineUrl: string;
   /** Where players reach environments; unset leaves environments without hostnames. */
-  edge: Edge | undefined;
+  gateways: Gateways | undefined;
+  /** The port core's network listener binds on its machine, where gateways reach it. */
+  corePort: number;
   /** Where environments replicate their logs; unset turns replication off. */
   logStore: LogStoreIssuer | undefined;
   /** The image template JVM machines run (see `Machines.jvmImage`); unset, releases can't be deployed. */

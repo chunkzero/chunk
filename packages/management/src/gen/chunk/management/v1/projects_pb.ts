@@ -124,7 +124,7 @@ export type Environment = Message<"chunk.management.v1.Environment"> & {
   createTime?: Timestamp | undefined;
 
   /**
-   * What players enter in Minecraft to join: the hostname, plus `:port` unless the edge's player port is 25565. Empty
+   * What players enter in Minecraft to join: the hostname, plus `:port` unless the gateways' player port is 25565. Empty
    * when there is no hostname.
    *
    * @generated from field: string join_address = 12;

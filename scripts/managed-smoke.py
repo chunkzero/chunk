@@ -2,11 +2,12 @@
 """End-to-end smoke of the managed path on the local Podman or Docker engine.
 
 Builds the images, brings up deploy/compose, deploys examples/local through management's API and plays it through the
-edge with two offline bots. It then checks that JVM machines ran the runner image and that their capacity was released,
-that the idle environment goes to sleep, that the edge answers a ping from the status it reported without waking it,
-and that a login wakes it and gets in. Last, it deletes the environment and takes the bundle down. Cleanup removes only what this run recorded creating, and checks that
-none of it remains, except the build cache: image layers and pulled base images stay for the next run. Runs on one engine
-at a time, fenced by the `chunk-managed-smoke-lock` network. Logs go to a temporary directory, whose path is printed.
+gateway with two offline bots. It then checks that JVM machines ran the runner image and that their capacity was
+released, that the idle environment goes to sleep, that the gateway answers a ping from the status it reported without
+waking it, and that a login wakes it and gets in. Last, it deletes the environment and takes the bundle down. Cleanup
+removes only what this run recorded creating, and checks that none of it remains, except the build cache: image layers
+and pulled base images stay for the next run. Runs on one engine at a time, fenced by the `chunk-managed-smoke-lock`
+network. Logs go to a temporary directory, whose path is printed.
 Needs `just toolchain` first, and a compose provider for Podman.
 """
 import argparse
@@ -63,8 +64,10 @@ OVERRIDE = f"""\
 services:
   management:
     environment:
-      CHUNK_MACHINE_OFFLINE_LOGINS: "1"
       CHUNK_MACHINE_SUSPEND_AFTER_SECONDS: "{SUSPEND_AFTER_SECONDS}"
+  gateway:
+    environment:
+      CHUNK_OFFLINE_LOGINS: "1"
 """
 
 
@@ -279,7 +282,7 @@ class Smoke:
         images = [
             ('crates/chunk-environment/Dockerfile', f'chunk-environment:{TAG}', []),
             ('crates/chunk-jvm/Dockerfile', self.jvm_image, ['--build-arg', f'JAVA_VERSION={self.java}']),
-            ('crates/chunk-edge/Dockerfile', f'chunk-edge:{TAG}', []),
+            ('crates/chunk-proxy/Dockerfile', f'chunk-gateway:{TAG}', []),
             ('packages/management/Dockerfile', f'chunk-management:{TAG}', []),
         ]
         for dockerfile, image, extra in images:
@@ -294,7 +297,7 @@ class Smoke:
         settings = {
             'CHUNK_SECRET_KEY': base64.b64encode(secrets.token_bytes(32)).decode(),
             'CHUNK_OPERATOR_TOKEN': f'chunk_{secrets.token_hex(32)}',
-            'CHUNK_EDGE_TOKEN': f'chunk_{secrets.token_hex(32)}',
+            'CHUNK_GATEWAY_TOKEN': f'chunk_{secrets.token_hex(32)}',
             'POSTGRES_PASSWORD': secrets.token_hex(24),
             'CHUNK_ENGINE_SOCKET': str(self.engine_socket),
             'CHUNK_ENGINE_GID': str(self.engine_gid),
@@ -302,10 +305,10 @@ class Smoke:
             'CHUNK_PLAYER_PORT': str(self.player_port),
             'CHUNK_MANAGEMENT_PUBLISH': f'127.0.0.1:{self.management_port}',
             'CHUNK_PUBLIC_URL': self.url,
-            'CHUNK_EDGE_DOMAIN': 'localhost',
+            'CHUNK_GATEWAY_DOMAIN': 'localhost',
             'CHUNK_ENVIRONMENT_IMAGE': f'chunk-environment:{TAG}',
             'CHUNK_JVM_IMAGE': f'chunk-jvm:{TAG}-{{java}}',
-            'CHUNK_EDGE_IMAGE': f'chunk-edge:{TAG}',
+            'CHUNK_GATEWAY_IMAGE': f'chunk-gateway:{TAG}',
             'CHUNK_MANAGEMENT_IMAGE': f'chunk-management:{TAG}',
         }
         self.env_file.write_text(''.join(f'{name}={value}\n' for name, value in settings.items()))
@@ -325,7 +328,7 @@ class Smoke:
         self.environment = environment['id']
         self.hostname = environment.get('hostname')
         if not self.hostname:
-            raise Failed('the environment has no hostname; is CHUNK_EDGE_DOMAIN set?')
+            raise Failed('the environment has no hostname; is CHUNK_GATEWAY_DOMAIN set?')
         release_id = self.archive.name.removesuffix('.tar.gz')
         data = self.archive.read_bytes()
         upload = self.rpc('DeploymentService/UploadRelease', {
@@ -353,10 +356,10 @@ class Smoke:
         wait_for(lambda: self.rpc('ProjectService/GetEnvironment', {'environmentId': self.environment})
                  ['environment']['state'] == 'ENVIRONMENT_STATE_RUNNING', 'the environment to run', 120)
         self.record_machines()
-        wait_for(self.status, 'a status response through the edge', 120)
+        wait_for(self.status, 'a status response through the gateway', 120)
 
     def status(self):
-        """Whether the edge answers a status request for the environment's hostname with its backend's status."""
+        """Whether the gateway answers a status request for the environment's hostname with its backend's status."""
         response = self.status_response('status.json')
         return bool(response) and response['version']['protocol'] == bot.PROTOCOL and self.from_backend(response)
 
@@ -365,7 +368,7 @@ class Smoke:
         return 'chunk typed backend' in json.dumps(response)
 
     def status_response(self, log):
-        """The status the edge answers for the environment's hostname, also written to `log`; None if it answers none."""
+        """The status the gateway answers for the environment's hostname, also written to `log`; None if it answers none."""
         try:
             with socket.create_connection(('127.0.0.1', self.player_port), timeout=5) as sock:
                 packet = (b'\0' + bot.varint(bot.PROTOCOL) + bot.string(self.hostname)
@@ -393,7 +396,7 @@ class Smoke:
                         f"where environment_id = '{self.environment}' and workload = {JVM} order by create_time")
 
     def play(self):
-        step('running two offline bots through the edge')
+        step('running two offline bots through the gateway')
         with (self.logs / 'bot.log').open('w') as out:
             code = subprocess.run([sys.executable, str(ROOT / 'scripts/smoke/bot.py'), '--port', str(self.player_port),
                                    '--host', self.hostname], stdout=out, stderr=subprocess.STDOUT, timeout=600,
@@ -438,10 +441,10 @@ class Smoke:
         time.sleep(5)
         if self.environment_state() != 'ENVIRONMENT_STATE_SUSPENDED' or self.core_state() != ['paused']:
             raise Failed(f'the ping woke the environment: {self.environment_state()}, core {self.core_state()}')
-        step('PASS: the edge answers a ping from the reported status without waking the environment')
+        step('PASS: the gateway answers a ping from the reported status without waking the environment')
 
     def wake(self):
-        step('logging in to the sleeping environment through the edge')
+        step('logging in to the sleeping environment through the gateway')
         start = time.monotonic()
         with (self.logs / 'wake-bot.log').open('w') as out, contextlib.redirect_stdout(out):
             asyncio.run(self.join('SmokeBotC'))
@@ -594,7 +597,7 @@ def main():
         smoke.timed('build', smoke.prepare)
         smoke.timed('compose up', smoke.start)
         smoke.timed('deploy', smoke.deploy)
-        step('PASS: deployed through the API; the edge routes the hostname to the backend')
+        step('PASS: deployed through the API; the gateway routes the hostname to the backend')
         smoke.timed('bots', smoke.play)
         smoke.timed('release', smoke.release)
         smoke.timed('sleep', smoke.sleep)

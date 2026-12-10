@@ -15,7 +15,7 @@ import { file_chunk_management_v1_common } from "./common_pb.ts";
  * Describes the file chunk/management/v1/environment.proto.
  */
 export const file_chunk_management_v1_environment: GenFile /*@__PURE__*/ = fileDesc(
-  "CiVjaHVuay9tYW5hZ2VtZW50L3YxL2Vudmlyb25tZW50LnByb3RvEhNjaHVuay5tYW5hZ2VtZW50LnYxInIKDUF0dGFjaFJlcXVlc3QSEwoLaW5zdGFuY2VfaWQYASABKAkSDwoHdmVyc2lvbhgCIAEoCRIMCgRjb3JlGAMgASgIEg0KBWVwb2NoGAQgASgEEh4KFnJlc3RvcmVkX2RlcGxveW1lbnRfaWQYBSABKAki8wMKDkF0dGFjaFJlc3BvbnNlEhAKCHJldmlzaW9uGAEgASgEEhYKDmVudmlyb25tZW50X2lkGAIgASgJEhIKCnByb2plY3RfaWQYAyABKAkSFQoNZGVwbG95bWVudF9pZBgEIAEoCRI1CgdyZWxlYXNlGAUgASgLMiQuY2h1bmsubWFuYWdlbWVudC52MS5SZWxlYXNlQXJ0aWZhY3QSMQoHc2VjcmV0cxgGIAMoCzIgLmNodW5rLm1hbmFnZW1lbnQudjEuU2VjcmV0VmFsdWUSMwoJbG9nX3N0b3JlGAcgASgLMiAuY2h1bmsubWFuYWdlbWVudC52MS5PYmplY3RTdG9yZRItCgdyZXN0b3JlGAggASgLMhwuY2h1bmsubWFuYWdlbWVudC52MS5SZXN0b3JlEg0KBWxlYXNlGAkgASgEEhgKEGVudmlyb25tZW50X25hbWUYCiABKAkSMQoFZHJhaW4YCyABKAsyIi5jaHVuay5tYW5hZ2VtZW50LnYxLkRyYWluU2V0dGluZ3MSFQoNc3RvcF9wcmV2aW91cxgMIAEoCBIyCgZhc3NldHMYDSABKAsyIi5jaHVuay5tYW5hZ2VtZW50LnYxLkFzc2V0QXJ0aWZhY3QSFwoPcGFja191cmxfcHJlZml4GA4gASgJIlYKD1JlbGVhc2VBcnRpZmFjdBISCgpyZWxlYXNlX2lkGAEgASgJEgsKA3VybBgCIAEoCRIOCgZzaGEyNTYYAyABKAkSEgoKc2l6ZV9ieXRlcxgEIAEoBCJPCg1Bc3NldEFydGlmYWN0EhMKC3JldmlzaW9uX2lkGAEgASgJEhAKCG1hbmlmZXN0GAIgASgMEhcKD2Jsb2JfdXJsX3ByZWZpeBgDIAEoCSI7CgtTZWNyZXRWYWx1ZRIMCgRuYW1lGAEgASgJEg8KB3ZlcnNpb24YAiABKAQSDQoFdmFsdWUYAyABKAwiyQEKC09iamVjdFN0b3JlEhAKCGVuZHBvaW50GAEgASgJEg4KBnJlZ2lvbhgCIAEoCRIOCgZidWNrZXQYAyABKAkSDgoGcHJlZml4GAQgASgJEhUKDWFjY2Vzc19rZXlfaWQYBSABKAkSGQoRc2VjcmV0X2FjY2Vzc19rZXkYBiABKAkSFQoNc2Vzc2lvbl90b2tlbhgHIAEoCRIvCgtleHBpcmVfdGltZRgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAibwoHUmVzdG9yZRIwCgZzb3VyY2UYASABKAsyIC5jaHVuay5tYW5hZ2VtZW50LnYxLk9iamVjdFN0b3JlEhMKC3NuYXBzaG90X2lkGAIgASgJEh0KFXNvdXJjZV9lbnZpcm9ubWVudF9pZBgDIAEoCSKRAwoTUmVwb3J0U3RhdHVzUmVxdWVzdBIwCgxvYnNlcnZlX3RpbWUYASABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhkKEWdhdGV3YXlfYWRkcmVzc2VzGAIgAygJEhYKDm9ubGluZV9wbGF5ZXJzGAMgASgNEi4KBXBpbmdzGAQgAygLMh8uY2h1bmsubWFuYWdlbWVudC52MS5QaW5nU3RhdHVzEjsKCmRlcGxveW1lbnQYBSABKAsyJy5jaHVuay5tYW5hZ2VtZW50LnYxLkRlcGxveW1lbnRQcm9ncmVzcxIYChByZWFkeV90b19zdXNwZW5kGAYgASgIEg0KBWxlYXNlGAcgASgEEhAKCHNlcXVlbmNlGAggASgEEhgKEGRlc2lyZWRfcmV2aXNpb24YCSABKAQSDgoGbG9naW5zGAogASgEEh8KF3Jlc2lkZW50X2RlcGxveW1lbnRfaWRzGAsgAygJEiIKGnJlc2lkZW50X2RlcGxveW1lbnRzX2tub3duGAwgASgIIjMKClBpbmdTdGF0dXMSEAoIaG9zdG5hbWUYASABKAkSEwoLc3RhdHVzX2pzb24YAiABKAkicQoSRGVwbG95bWVudFByb2dyZXNzEhUKDWRlcGxveW1lbnRfaWQYASABKAkSMwoFc3RhdGUYAiABKA4yJC5jaHVuay5tYW5hZ2VtZW50LnYxLkRlcGxveW1lbnRTdGF0ZRIPCgdtZXNzYWdlGAMgASgJIhYKFFJlcG9ydFN0YXR1c1Jlc3BvbnNlInUKE1NldFdha2VBbGFybVJlcXVlc3QSEgoKZ2VuZXJhdGlvbhgBIAEoBBIsCghkdWVfdGltZRgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDQoFZXBvY2gYAyABKAQSDQoFbGVhc2UYBCABKAQiZwoUU2V0V2FrZUFsYXJtUmVzcG9uc2USEgoKZ2VuZXJhdGlvbhgBIAEoBBIsCghkdWVfdGltZRgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDQoFZXBvY2gYAyABKAQivAEKFUVuc3VyZUNhcGFjaXR5UmVxdWVzdBISCgpyZXF1ZXN0X2lkGAEgASgJEi8KCHdvcmtsb2FkGAIgASgOMh0uY2h1bmsubWFuYWdlbWVudC52MS5Xb3JrbG9hZBIXCg9tYWNoaW5lX3Byb2ZpbGUYAyABKAkSEgoKcmVsZWFzZV9pZBgEIAEoCRIOCgZhcHBfaWQYBSABKAkSDQoFbGVhc2UYBiABKAQSEgoKY3JlZGVudGlhbBgHIAEoCSJJChZFbnN1cmVDYXBhY2l0eVJlc3BvbnNlEi8KCGNhcGFjaXR5GAEgASgLMh0uY2h1bmsubWFuYWdlbWVudC52MS5DYXBhY2l0eSJ2CghDYXBhY2l0eRISCgpyZXF1ZXN0X2lkGAEgASgJEjEKBXN0YXRlGAIgASgOMiIuY2h1bmsubWFuYWdlbWVudC52MS5DYXBhY2l0eVN0YXRlEhIKCm1hY2hpbmVfaWQYAyABKAkSDwoHbWVzc2FnZRgEIAEoCSI7ChZSZWxlYXNlQ2FwYWNpdHlSZXF1ZXN0EhIKCnJlcXVlc3RfaWQYASABKAkSDQoFbGVhc2UYAiABKAQiSgoXUmVsZWFzZUNhcGFjaXR5UmVzcG9uc2USLwoIY2FwYWNpdHkYASABKAsyHS5jaHVuay5tYW5hZ2VtZW50LnYxLkNhcGFjaXR5IkcKElJlcG9ydFVzYWdlUmVxdWVzdBIxCgdyZWNvcmRzGAEgAygLMiAuY2h1bmsubWFuYWdlbWVudC52MS5Vc2FnZVJlY29yZCKkAQoLVXNhZ2VSZWNvcmQSCgoCaWQYASABKAkSLgoKc3RhcnRfdGltZRgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLAoIZW5kX3RpbWUYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhYKDnBsYXllcl9zZWNvbmRzGAQgASgEEhMKC2luc3RhbmNlX2lkGAUgASgJIhUKE1JlcG9ydFVzYWdlUmVzcG9uc2UiQwoRUmVwb3J0TG9nc1JlcXVlc3QSLgoHZW50cmllcxgBIAMoCzIdLmNodW5rLm1hbmFnZW1lbnQudjEuTG9nRW50cnkiFAoSUmVwb3J0TG9nc1Jlc3BvbnNlIkoKFFJlcG9ydE1ldHJpY3NSZXF1ZXN0EjIKB3NhbXBsZXMYASADKAsyIS5jaHVuay5tYW5hZ2VtZW50LnYxLk1ldHJpY1NhbXBsZSLYAQoMTWV0cmljU2FtcGxlEgwKBG5hbWUYASABKAkSPQoGbGFiZWxzGAIgAygLMi0uY2h1bmsubWFuYWdlbWVudC52MS5NZXRyaWNTYW1wbGUuTGFiZWxzRW50cnkSKAoEdGltZRgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDQoFdmFsdWUYBCABKAESEwoLaW5zdGFuY2VfaWQYBSABKAkaLQoLTGFiZWxzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASIXChVSZXBvcnRNZXRyaWNzUmVzcG9uc2UiTAoXUmVwb3J0RmFpbGVkQXV0aFJlcXVlc3QSMQoIZmFpbHVyZXMYASADKAsyHy5jaHVuay5tYW5hZ2VtZW50LnYxLkZhaWxlZEF1dGgiTgoKRmFpbGVkQXV0aBIWCg5jbGllbnRfYWRkcmVzcxgBIAEoCRIoCgR0aW1lGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIaChhSZXBvcnRGYWlsZWRBdXRoUmVzcG9uc2UqYQoIV29ya2xvYWQSGAoUV09SS0xPQURfVU5TUEVDSUZJRUQQABIQCgxXT1JLTE9BRF9KVk0QARIUChBXT1JLTE9BRF9HQVRFV0FZEAIiBAgDEAMqDVdPUktMT0FEX0VYRUMqwAEKDUNhcGFjaXR5U3RhdGUSHgoaQ0FQQUNJVFlfU1RBVEVfVU5TUEVDSUZJRUQQABIfChtDQVBBQ0lUWV9TVEFURV9QUk9WSVNJT05JTkcQARIYChRDQVBBQ0lUWV9TVEFURV9SRUFEWRACEhkKFUNBUEFDSVRZX1NUQVRFX0ZBSUxFRBADEhsKF0NBUEFDSVRZX1NUQVRFX1JFTEVBU0VEEAQSHAoYQ0FQQUNJVFlfU1RBVEVfUkVMRUFTSU5HEAUypgcKEkVudmlyb25tZW50U2VydmljZRJTCgZBdHRhY2gSIi5jaHVuay5tYW5hZ2VtZW50LnYxLkF0dGFjaFJlcXVlc3QaIy5jaHVuay5tYW5hZ2VtZW50LnYxLkF0dGFjaFJlc3BvbnNlMAESYwoMUmVwb3J0U3RhdHVzEiguY2h1bmsubWFuYWdlbWVudC52MS5SZXBvcnRTdGF0dXNSZXF1ZXN0GikuY2h1bmsubWFuYWdlbWVudC52MS5SZXBvcnRTdGF0dXNSZXNwb25zZRJjCgxTZXRXYWtlQWxhcm0SKC5jaHVuay5tYW5hZ2VtZW50LnYxLlNldFdha2VBbGFybVJlcXVlc3QaKS5jaHVuay5tYW5hZ2VtZW50LnYxLlNldFdha2VBbGFybVJlc3BvbnNlEmkKDkVuc3VyZUNhcGFjaXR5EiouY2h1bmsubWFuYWdlbWVudC52MS5FbnN1cmVDYXBhY2l0eVJlcXVlc3QaKy5jaHVuay5tYW5hZ2VtZW50LnYxLkVuc3VyZUNhcGFjaXR5UmVzcG9uc2USbAoPUmVsZWFzZUNhcGFjaXR5EisuY2h1bmsubWFuYWdlbWVudC52MS5SZWxlYXNlQ2FwYWNpdHlSZXF1ZXN0GiwuY2h1bmsubWFuYWdlbWVudC52MS5SZWxlYXNlQ2FwYWNpdHlSZXNwb25zZRJgCgtSZXBvcnRVc2FnZRInLmNodW5rLm1hbmFnZW1lbnQudjEuUmVwb3J0VXNhZ2VSZXF1ZXN0GiguY2h1bmsubWFuYWdlbWVudC52MS5SZXBvcnRVc2FnZVJlc3BvbnNlEl0KClJlcG9ydExvZ3MSJi5jaHVuay5tYW5hZ2VtZW50LnYxLlJlcG9ydExvZ3NSZXF1ZXN0GicuY2h1bmsubWFuYWdlbWVudC52MS5SZXBvcnRMb2dzUmVzcG9uc2USZgoNUmVwb3J0TWV0cmljcxIpLmNodW5rLm1hbmFnZW1lbnQudjEuUmVwb3J0TWV0cmljc1JlcXVlc3QaKi5jaHVuay5tYW5hZ2VtZW50LnYxLlJlcG9ydE1ldHJpY3NSZXNwb25zZRJvChBSZXBvcnRGYWlsZWRBdXRoEiwuY2h1bmsubWFuYWdlbWVudC52MS5SZXBvcnRGYWlsZWRBdXRoUmVxdWVzdBotLmNodW5rLm1hbmFnZW1lbnQudjEuUmVwb3J0RmFpbGVkQXV0aFJlc3BvbnNlYgZwcm90bzM",
+  "CiVjaHVuay9tYW5hZ2VtZW50L3YxL2Vudmlyb25tZW50LnByb3RvEhNjaHVuay5tYW5hZ2VtZW50LnYxInIKDUF0dGFjaFJlcXVlc3QSEwoLaW5zdGFuY2VfaWQYASABKAkSDwoHdmVyc2lvbhgCIAEoCRIMCgRjb3JlGAMgASgIEg0KBWVwb2NoGAQgASgEEh4KFnJlc3RvcmVkX2RlcGxveW1lbnRfaWQYBSABKAki8wMKDkF0dGFjaFJlc3BvbnNlEhAKCHJldmlzaW9uGAEgASgEEhYKDmVudmlyb25tZW50X2lkGAIgASgJEhIKCnByb2plY3RfaWQYAyABKAkSFQoNZGVwbG95bWVudF9pZBgEIAEoCRI1CgdyZWxlYXNlGAUgASgLMiQuY2h1bmsubWFuYWdlbWVudC52MS5SZWxlYXNlQXJ0aWZhY3QSMQoHc2VjcmV0cxgGIAMoCzIgLmNodW5rLm1hbmFnZW1lbnQudjEuU2VjcmV0VmFsdWUSMwoJbG9nX3N0b3JlGAcgASgLMiAuY2h1bmsubWFuYWdlbWVudC52MS5PYmplY3RTdG9yZRItCgdyZXN0b3JlGAggASgLMhwuY2h1bmsubWFuYWdlbWVudC52MS5SZXN0b3JlEg0KBWxlYXNlGAkgASgEEhgKEGVudmlyb25tZW50X25hbWUYCiABKAkSMQoFZHJhaW4YCyABKAsyIi5jaHVuay5tYW5hZ2VtZW50LnYxLkRyYWluU2V0dGluZ3MSFQoNc3RvcF9wcmV2aW91cxgMIAEoCBIyCgZhc3NldHMYDSABKAsyIi5jaHVuay5tYW5hZ2VtZW50LnYxLkFzc2V0QXJ0aWZhY3QSFwoPcGFja191cmxfcHJlZml4GA4gASgJIlYKD1JlbGVhc2VBcnRpZmFjdBISCgpyZWxlYXNlX2lkGAEgASgJEgsKA3VybBgCIAEoCRIOCgZzaGEyNTYYAyABKAkSEgoKc2l6ZV9ieXRlcxgEIAEoBCJPCg1Bc3NldEFydGlmYWN0EhMKC3JldmlzaW9uX2lkGAEgASgJEhAKCG1hbmlmZXN0GAIgASgMEhcKD2Jsb2JfdXJsX3ByZWZpeBgDIAEoCSI7CgtTZWNyZXRWYWx1ZRIMCgRuYW1lGAEgASgJEg8KB3ZlcnNpb24YAiABKAQSDQoFdmFsdWUYAyABKAwiyQEKC09iamVjdFN0b3JlEhAKCGVuZHBvaW50GAEgASgJEg4KBnJlZ2lvbhgCIAEoCRIOCgZidWNrZXQYAyABKAkSDgoGcHJlZml4GAQgASgJEhUKDWFjY2Vzc19rZXlfaWQYBSABKAkSGQoRc2VjcmV0X2FjY2Vzc19rZXkYBiABKAkSFQoNc2Vzc2lvbl90b2tlbhgHIAEoCRIvCgtleHBpcmVfdGltZRgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAibwoHUmVzdG9yZRIwCgZzb3VyY2UYASABKAsyIC5jaHVuay5tYW5hZ2VtZW50LnYxLk9iamVjdFN0b3JlEhMKC3NuYXBzaG90X2lkGAIgASgJEh0KFXNvdXJjZV9lbnZpcm9ubWVudF9pZBgDIAEoCSL9AgoTUmVwb3J0U3RhdHVzUmVxdWVzdBIwCgxvYnNlcnZlX3RpbWUYASABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhYKDm9ubGluZV9wbGF5ZXJzGAMgASgNEjsKCmRlcGxveW1lbnQYBSABKAsyJy5jaHVuay5tYW5hZ2VtZW50LnYxLkRlcGxveW1lbnRQcm9ncmVzcxIYChByZWFkeV90b19zdXNwZW5kGAYgASgIEg0KBWxlYXNlGAcgASgEEhAKCHNlcXVlbmNlGAggASgEEhgKEGRlc2lyZWRfcmV2aXNpb24YCSABKAQSDgoGbG9naW5zGAogASgEEh8KF3Jlc2lkZW50X2RlcGxveW1lbnRfaWRzGAsgAygJEiIKGnJlc2lkZW50X2RlcGxveW1lbnRzX2tub3duGAwgASgIEg8KB3NlcnZpbmcYDSABKAhKBAgCEANKBAgEEAVSEWdhdGV3YXlfYWRkcmVzc2VzUgVwaW5ncyJxChJEZXBsb3ltZW50UHJvZ3Jlc3MSFQoNZGVwbG95bWVudF9pZBgBIAEoCRIzCgVzdGF0ZRgCIAEoDjIkLmNodW5rLm1hbmFnZW1lbnQudjEuRGVwbG95bWVudFN0YXRlEg8KB21lc3NhZ2UYAyABKAkiFgoUUmVwb3J0U3RhdHVzUmVzcG9uc2UidQoTU2V0V2FrZUFsYXJtUmVxdWVzdBISCgpnZW5lcmF0aW9uGAEgASgEEiwKCGR1ZV90aW1lGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBINCgVlcG9jaBgDIAEoBBINCgVsZWFzZRgEIAEoBCJnChRTZXRXYWtlQWxhcm1SZXNwb25zZRISCgpnZW5lcmF0aW9uGAEgASgEEiwKCGR1ZV90aW1lGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBINCgVlcG9jaBgDIAEoBCK8AQoVRW5zdXJlQ2FwYWNpdHlSZXF1ZXN0EhIKCnJlcXVlc3RfaWQYASABKAkSLwoId29ya2xvYWQYAiABKA4yHS5jaHVuay5tYW5hZ2VtZW50LnYxLldvcmtsb2FkEhcKD21hY2hpbmVfcHJvZmlsZRgDIAEoCRISCgpyZWxlYXNlX2lkGAQgASgJEg4KBmFwcF9pZBgFIAEoCRINCgVsZWFzZRgGIAEoBBISCgpjcmVkZW50aWFsGAcgASgJIkkKFkVuc3VyZUNhcGFjaXR5UmVzcG9uc2USLwoIY2FwYWNpdHkYASABKAsyHS5jaHVuay5tYW5hZ2VtZW50LnYxLkNhcGFjaXR5InYKCENhcGFjaXR5EhIKCnJlcXVlc3RfaWQYASABKAkSMQoFc3RhdGUYAiABKA4yIi5jaHVuay5tYW5hZ2VtZW50LnYxLkNhcGFjaXR5U3RhdGUSEgoKbWFjaGluZV9pZBgDIAEoCRIPCgdtZXNzYWdlGAQgASgJIjsKFlJlbGVhc2VDYXBhY2l0eVJlcXVlc3QSEgoKcmVxdWVzdF9pZBgBIAEoCRINCgVsZWFzZRgCIAEoBCJKChdSZWxlYXNlQ2FwYWNpdHlSZXNwb25zZRIvCghjYXBhY2l0eRgBIAEoCzIdLmNodW5rLm1hbmFnZW1lbnQudjEuQ2FwYWNpdHkiRwoSUmVwb3J0VXNhZ2VSZXF1ZXN0EjEKB3JlY29yZHMYASADKAsyIC5jaHVuay5tYW5hZ2VtZW50LnYxLlVzYWdlUmVjb3JkIqQBCgtVc2FnZVJlY29yZBIKCgJpZBgBIAEoCRIuCgpzdGFydF90aW1lGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIsCghlbmRfdGltZRgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFgoOcGxheWVyX3NlY29uZHMYBCABKAQSEwoLaW5zdGFuY2VfaWQYBSABKAkiFQoTUmVwb3J0VXNhZ2VSZXNwb25zZSJDChFSZXBvcnRMb2dzUmVxdWVzdBIuCgdlbnRyaWVzGAEgAygLMh0uY2h1bmsubWFuYWdlbWVudC52MS5Mb2dFbnRyeSIUChJSZXBvcnRMb2dzUmVzcG9uc2UiSgoUUmVwb3J0TWV0cmljc1JlcXVlc3QSMgoHc2FtcGxlcxgBIAMoCzIhLmNodW5rLm1hbmFnZW1lbnQudjEuTWV0cmljU2FtcGxlItgBCgxNZXRyaWNTYW1wbGUSDAoEbmFtZRgBIAEoCRI9CgZsYWJlbHMYAiADKAsyLS5jaHVuay5tYW5hZ2VtZW50LnYxLk1ldHJpY1NhbXBsZS5MYWJlbHNFbnRyeRIoCgR0aW1lGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBINCgV2YWx1ZRgEIAEoARITCgtpbnN0YW5jZV9pZBgFIAEoCRotCgtMYWJlbHNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIhcKFVJlcG9ydE1ldHJpY3NSZXNwb25zZSpjCghXb3JrbG9hZBIYChRXT1JLTE9BRF9VTlNQRUNJRklFRBAAEhAKDFdPUktMT0FEX0pWTRABIgQIAhACIgQIAxADKhBXT1JLTE9BRF9HQVRFV0FZKg1XT1JLTE9BRF9FWEVDKsABCg1DYXBhY2l0eVN0YXRlEh4KGkNBUEFDSVRZX1NUQVRFX1VOU1BFQ0lGSUVEEAASHwobQ0FQQUNJVFlfU1RBVEVfUFJPVklTSU9OSU5HEAESGAoUQ0FQQUNJVFlfU1RBVEVfUkVBRFkQAhIZChVDQVBBQ0lUWV9TVEFURV9GQUlMRUQQAxIbChdDQVBBQ0lUWV9TVEFURV9SRUxFQVNFRBAEEhwKGENBUEFDSVRZX1NUQVRFX1JFTEVBU0lORxAFMrUGChJFbnZpcm9ubWVudFNlcnZpY2USUwoGQXR0YWNoEiIuY2h1bmsubWFuYWdlbWVudC52MS5BdHRhY2hSZXF1ZXN0GiMuY2h1bmsubWFuYWdlbWVudC52MS5BdHRhY2hSZXNwb25zZTABEmMKDFJlcG9ydFN0YXR1cxIoLmNodW5rLm1hbmFnZW1lbnQudjEuUmVwb3J0U3RhdHVzUmVxdWVzdBopLmNodW5rLm1hbmFnZW1lbnQudjEuUmVwb3J0U3RhdHVzUmVzcG9uc2USYwoMU2V0V2FrZUFsYXJtEiguY2h1bmsubWFuYWdlbWVudC52MS5TZXRXYWtlQWxhcm1SZXF1ZXN0GikuY2h1bmsubWFuYWdlbWVudC52MS5TZXRXYWtlQWxhcm1SZXNwb25zZRJpCg5FbnN1cmVDYXBhY2l0eRIqLmNodW5rLm1hbmFnZW1lbnQudjEuRW5zdXJlQ2FwYWNpdHlSZXF1ZXN0GisuY2h1bmsubWFuYWdlbWVudC52MS5FbnN1cmVDYXBhY2l0eVJlc3BvbnNlEmwKD1JlbGVhc2VDYXBhY2l0eRIrLmNodW5rLm1hbmFnZW1lbnQudjEuUmVsZWFzZUNhcGFjaXR5UmVxdWVzdBosLmNodW5rLm1hbmFnZW1lbnQudjEuUmVsZWFzZUNhcGFjaXR5UmVzcG9uc2USYAoLUmVwb3J0VXNhZ2USJy5jaHVuay5tYW5hZ2VtZW50LnYxLlJlcG9ydFVzYWdlUmVxdWVzdBooLmNodW5rLm1hbmFnZW1lbnQudjEuUmVwb3J0VXNhZ2VSZXNwb25zZRJdCgpSZXBvcnRMb2dzEiYuY2h1bmsubWFuYWdlbWVudC52MS5SZXBvcnRMb2dzUmVxdWVzdBonLmNodW5rLm1hbmFnZW1lbnQudjEuUmVwb3J0TG9nc1Jlc3BvbnNlEmYKDVJlcG9ydE1ldHJpY3MSKS5jaHVuay5tYW5hZ2VtZW50LnYxLlJlcG9ydE1ldHJpY3NSZXF1ZXN0GiouY2h1bmsubWFuYWdlbWVudC52MS5SZXBvcnRNZXRyaWNzUmVzcG9uc2ViBnByb3RvMw",
   [file_chunk_management_v1_common, file_google_protobuf_timestamp],
 );
 
@@ -403,25 +403,9 @@ export type ReportStatusRequest = Message<"chunk.management.v1.ReportStatusReque
   observeTime?: Timestamp | undefined;
 
   /**
-   * Gateways ready for players, as host:port reachable from edges. The
-   * management plane only routes to addresses on machines it provisioned for
-   * this environment.
-   *
-   * @generated from field: repeated string gateway_addresses = 2;
-   */
-  gatewayAddresses: string[];
-
-  /**
    * @generated from field: uint32 online_players = 3;
    */
   onlinePlayers: number;
-
-  /**
-   * The latest `server.ping` hook result for each hostname.
-   *
-   * @generated from field: repeated chunk.management.v1.PingStatus pings = 4;
-   */
-  pings: PingStatus[];
 
   /**
    * Progress of the deployment from the latest desired state. It may instead
@@ -499,6 +483,15 @@ export type ReportStatusRequest = Message<"chunk.management.v1.ReportStatusReque
    * @generated from field: bool resident_deployments_known = 12;
    */
   residentDeploymentsKnown: boolean;
+
+  /**
+   * Core routes players: a deployment is active and gateways may log players
+   * in. The management plane runs a starting environment once a report says
+   * so, and lists core's endpoint in its routes only while it does.
+   *
+   * @generated from field: bool serving = 13;
+   */
+  serving: boolean;
 };
 
 /**
@@ -508,32 +501,6 @@ export type ReportStatusRequest = Message<"chunk.management.v1.ReportStatusReque
 export const ReportStatusRequestSchema: GenMessage<ReportStatusRequest> /*@__PURE__*/ = messageDesc(
   file_chunk_management_v1_environment,
   7,
-);
-
-/**
- * @generated from message chunk.management.v1.PingStatus
- */
-export type PingStatus = Message<"chunk.management.v1.PingStatus"> & {
-  /**
-   * @generated from field: string hostname = 1;
-   */
-  hostname: string;
-
-  /**
-   * The Minecraft status response JSON.
-   *
-   * @generated from field: string status_json = 2;
-   */
-  statusJson: string;
-};
-
-/**
- * Describes the message chunk.management.v1.PingStatus.
- * Use `create(PingStatusSchema)` to create a new message.
- */
-export const PingStatusSchema: GenMessage<PingStatus> /*@__PURE__*/ = messageDesc(
-  file_chunk_management_v1_environment,
-  8,
 );
 
 /**
@@ -569,7 +536,7 @@ export type DeploymentProgress = Message<"chunk.management.v1.DeploymentProgress
  */
 export const DeploymentProgressSchema: GenMessage<DeploymentProgress> /*@__PURE__*/ = messageDesc(
   file_chunk_management_v1_environment,
-  9,
+  8,
 );
 
 /**
@@ -583,7 +550,7 @@ export type ReportStatusResponse = Message<"chunk.management.v1.ReportStatusResp
  */
 export const ReportStatusResponseSchema: GenMessage<ReportStatusResponse> /*@__PURE__*/ = messageDesc(
   file_chunk_management_v1_environment,
-  10,
+  9,
 );
 
 /**
@@ -625,7 +592,7 @@ export type SetWakeAlarmRequest = Message<"chunk.management.v1.SetWakeAlarmReque
  */
 export const SetWakeAlarmRequestSchema: GenMessage<SetWakeAlarmRequest> /*@__PURE__*/ = messageDesc(
   file_chunk_management_v1_environment,
-  11,
+  10,
 );
 
 /**
@@ -657,7 +624,7 @@ export type SetWakeAlarmResponse = Message<"chunk.management.v1.SetWakeAlarmResp
  */
 export const SetWakeAlarmResponseSchema: GenMessage<SetWakeAlarmResponse> /*@__PURE__*/ = messageDesc(
   file_chunk_management_v1_environment,
-  12,
+  11,
 );
 
 /**
@@ -704,8 +671,8 @@ export type EnsureCapacityRequest = Message<"chunk.management.v1.EnsureCapacityR
 
   /**
    * The secret core minted for the machine, which the machine presents to
-   * core. Required for WORKLOAD_GATEWAY and WORKLOAD_JVM. Management never
-   * returns it, and a retry must repeat it.
+   * core. Required for WORKLOAD_JVM. Management never returns it, and a retry
+   * must repeat it.
    *
    * @generated from field: string credential = 7;
    */
@@ -718,7 +685,7 @@ export type EnsureCapacityRequest = Message<"chunk.management.v1.EnsureCapacityR
  */
 export const EnsureCapacityRequestSchema: GenMessage<EnsureCapacityRequest> /*@__PURE__*/ = messageDesc(
   file_chunk_management_v1_environment,
-  13,
+  12,
 );
 
 /**
@@ -737,7 +704,7 @@ export type EnsureCapacityResponse = Message<"chunk.management.v1.EnsureCapacity
  */
 export const EnsureCapacityResponseSchema: GenMessage<EnsureCapacityResponse> /*@__PURE__*/ = messageDesc(
   file_chunk_management_v1_environment,
-  14,
+  13,
 );
 
 /**
@@ -773,7 +740,7 @@ export type Capacity = Message<"chunk.management.v1.Capacity"> & {
  * Describes the message chunk.management.v1.Capacity.
  * Use `create(CapacitySchema)` to create a new message.
  */
-export const CapacitySchema: GenMessage<Capacity> /*@__PURE__*/ = messageDesc(file_chunk_management_v1_environment, 15);
+export const CapacitySchema: GenMessage<Capacity> /*@__PURE__*/ = messageDesc(file_chunk_management_v1_environment, 14);
 
 /**
  * @generated from message chunk.management.v1.ReleaseCapacityRequest
@@ -800,7 +767,7 @@ export type ReleaseCapacityRequest = Message<"chunk.management.v1.ReleaseCapacit
  */
 export const ReleaseCapacityRequestSchema: GenMessage<ReleaseCapacityRequest> /*@__PURE__*/ = messageDesc(
   file_chunk_management_v1_environment,
-  16,
+  15,
 );
 
 /**
@@ -819,7 +786,7 @@ export type ReleaseCapacityResponse = Message<"chunk.management.v1.ReleaseCapaci
  */
 export const ReleaseCapacityResponseSchema: GenMessage<ReleaseCapacityResponse> /*@__PURE__*/ = messageDesc(
   file_chunk_management_v1_environment,
-  17,
+  16,
 );
 
 /**
@@ -838,7 +805,7 @@ export type ReportUsageRequest = Message<"chunk.management.v1.ReportUsageRequest
  */
 export const ReportUsageRequestSchema: GenMessage<ReportUsageRequest> /*@__PURE__*/ = messageDesc(
   file_chunk_management_v1_environment,
-  18,
+  17,
 );
 
 /**
@@ -890,7 +857,7 @@ export type UsageRecord = Message<"chunk.management.v1.UsageRecord"> & {
  */
 export const UsageRecordSchema: GenMessage<UsageRecord> /*@__PURE__*/ = messageDesc(
   file_chunk_management_v1_environment,
-  19,
+  18,
 );
 
 /**
@@ -904,7 +871,7 @@ export type ReportUsageResponse = Message<"chunk.management.v1.ReportUsageRespon
  */
 export const ReportUsageResponseSchema: GenMessage<ReportUsageResponse> /*@__PURE__*/ = messageDesc(
   file_chunk_management_v1_environment,
-  20,
+  19,
 );
 
 /**
@@ -923,7 +890,7 @@ export type ReportLogsRequest = Message<"chunk.management.v1.ReportLogsRequest">
  */
 export const ReportLogsRequestSchema: GenMessage<ReportLogsRequest> /*@__PURE__*/ = messageDesc(
   file_chunk_management_v1_environment,
-  21,
+  20,
 );
 
 /**
@@ -937,7 +904,7 @@ export type ReportLogsResponse = Message<"chunk.management.v1.ReportLogsResponse
  */
 export const ReportLogsResponseSchema: GenMessage<ReportLogsResponse> /*@__PURE__*/ = messageDesc(
   file_chunk_management_v1_environment,
-  22,
+  21,
 );
 
 /**
@@ -956,7 +923,7 @@ export type ReportMetricsRequest = Message<"chunk.management.v1.ReportMetricsReq
  */
 export const ReportMetricsRequestSchema: GenMessage<ReportMetricsRequest> /*@__PURE__*/ = messageDesc(
   file_chunk_management_v1_environment,
-  23,
+  22,
 );
 
 /**
@@ -997,7 +964,7 @@ export type MetricSample = Message<"chunk.management.v1.MetricSample"> & {
  */
 export const MetricSampleSchema: GenMessage<MetricSample> /*@__PURE__*/ = messageDesc(
   file_chunk_management_v1_environment,
-  24,
+  23,
 );
 
 /**
@@ -1011,66 +978,7 @@ export type ReportMetricsResponse = Message<"chunk.management.v1.ReportMetricsRe
  */
 export const ReportMetricsResponseSchema: GenMessage<ReportMetricsResponse> /*@__PURE__*/ = messageDesc(
   file_chunk_management_v1_environment,
-  25,
-);
-
-/**
- * @generated from message chunk.management.v1.ReportFailedAuthRequest
- */
-export type ReportFailedAuthRequest = Message<"chunk.management.v1.ReportFailedAuthRequest"> & {
-  /**
-   * @generated from field: repeated chunk.management.v1.FailedAuth failures = 1;
-   */
-  failures: FailedAuth[];
-};
-
-/**
- * Describes the message chunk.management.v1.ReportFailedAuthRequest.
- * Use `create(ReportFailedAuthRequestSchema)` to create a new message.
- */
-export const ReportFailedAuthRequestSchema: GenMessage<ReportFailedAuthRequest> /*@__PURE__*/ = messageDesc(
-  file_chunk_management_v1_environment,
-  26,
-);
-
-/**
- * @generated from message chunk.management.v1.FailedAuth
- */
-export type FailedAuth = Message<"chunk.management.v1.FailedAuth"> & {
-  /**
-   * The client IP address, without a port.
-   *
-   * @generated from field: string client_address = 1;
-   */
-  clientAddress: string;
-
-  /**
-   * @generated from field: google.protobuf.Timestamp time = 2;
-   */
-  time?: Timestamp | undefined;
-};
-
-/**
- * Describes the message chunk.management.v1.FailedAuth.
- * Use `create(FailedAuthSchema)` to create a new message.
- */
-export const FailedAuthSchema: GenMessage<FailedAuth> /*@__PURE__*/ = messageDesc(
-  file_chunk_management_v1_environment,
-  27,
-);
-
-/**
- * @generated from message chunk.management.v1.ReportFailedAuthResponse
- */
-export type ReportFailedAuthResponse = Message<"chunk.management.v1.ReportFailedAuthResponse"> & {};
-
-/**
- * Describes the message chunk.management.v1.ReportFailedAuthResponse.
- * Use `create(ReportFailedAuthResponseSchema)` to create a new message.
- */
-export const ReportFailedAuthResponseSchema: GenMessage<ReportFailedAuthResponse> /*@__PURE__*/ = messageDesc(
-  file_chunk_management_v1_environment,
-  28,
+  24,
 );
 
 /**
@@ -1088,13 +996,6 @@ export enum Workload {
    * @generated from enum value: WORKLOAD_JVM = 1;
    */
   JVM = 1,
-
-  /**
-   * An extra gateway-only instance of the environment image.
-   *
-   * @generated from enum value: WORKLOAD_GATEWAY = 2;
-   */
-  GATEWAY = 2,
 }
 
 /**
@@ -1183,8 +1084,8 @@ export const EnvironmentService: GenService<{
     output: typeof AttachResponseSchema;
   };
   /**
-   * Reports what the environment serves: ready gateways, players, deployment
-   * progress and the server-list statuses edges cache while it sleeps. Called
+   * Reports what the environment serves: whether it serves players, players
+   * and deployment progress. Called
    * by core periodically, on change, and before suspending. Fenced by lease.
    * Under one lease, a report whose sequence is not greater than the last
    * accepted one is ignored. Wall-clock time never orders reports.
@@ -1224,9 +1125,7 @@ export const EnvironmentService: GenService<{
    * app_id or credential fails with ALREADY_EXISTS; the lease is not part of
    * that match. A failed request stays failed; retry with a new request_id. A
    * JVM request is one machine lifetime: a JVM machine that exits fails its
-   * request and is never replaced under it. GATEWAY machines are stateless
-   * and are replaced under the same request, with the same credential. Fenced
-   * by lease.
+   * request and is never replaced under it. Fenced by lease.
    *
    * @generated from rpc chunk.management.v1.EnvironmentService.EnsureCapacity
    */
@@ -1280,18 +1179,5 @@ export const EnvironmentService: GenService<{
     methodKind: "unary";
     input: typeof ReportMetricsRequestSchema;
     output: typeof ReportMetricsResponseSchema;
-  };
-  /**
-   * Reports client addresses that failed Minecraft authentication at a
-   * gateway. For an expiring period those addresses (IPv6 by prefix) cannot
-   * wake environments through EdgeService.Wake. It never affects connections
-   * to an awake environment.
-   *
-   * @generated from rpc chunk.management.v1.EnvironmentService.ReportFailedAuth
-   */
-  reportFailedAuth: {
-    methodKind: "unary";
-    input: typeof ReportFailedAuthRequestSchema;
-    output: typeof ReportFailedAuthResponseSchema;
   };
 }> /*@__PURE__*/ = serviceDesc(file_chunk_management_v1_environment, 0);

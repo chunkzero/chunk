@@ -8,11 +8,7 @@ import type { Db } from "../db.ts";
 import { activateDeployment, deployRestored, failDeployment, progressDeployment } from "../deployments/store.ts";
 import type { Deps } from "../deps.ts";
 import { DeploymentState } from "../gen/chunk/management/v1/common_pb.ts";
-import {
-  EnvironmentService,
-  type ReportStatusRequest,
-  SetWakeAlarmResponseSchema,
-} from "../gen/chunk/management/v1/environment_pb.ts";
+import { EnvironmentService, SetWakeAlarmResponseSchema } from "../gen/chunk/management/v1/environment_pb.ts";
 import { EnvironmentState } from "../gen/chunk/management/v1/projects_pb.ts";
 import { environmentOf } from "../rpc/caller.ts";
 import { endIfShuttingDown, failedPrecondition, invalid, notFound, streamSignal } from "../rpc/validate.ts";
@@ -23,15 +19,6 @@ import { reportServices } from "./reports.ts";
 import { claimLease, fenceLease } from "./store.ts";
 
 const keepaliveMs = 30_000;
-const maxGateways = 64;
-const maxPings = 64;
-const maxStatusJsonBytes = 64 * 1024;
-/**
- * What the pings may total. JSON can escape each byte as six (`\u0000`), so even then they take at most 3 MiB of the
- * 4 MiB RPC body cap, leaving room for the rest of the report.
- */
-const maxPingBytes = 512 * 1024;
-const gatewayPattern = /^(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+):(\d{1,5})$/;
 
 export function environmentService(deps: Deps): Partial<ServiceImpl<typeof EnvironmentService>> {
   const { db, changes, shutdown } = deps;
@@ -75,9 +62,6 @@ export function environmentService(deps: Deps): Partial<ServiceImpl<typeof Envir
 
     async reportStatus(request, context) {
       const environmentId = environmentOf(context);
-      const gateways = request.gatewayAddresses.map(gatewayAddress);
-      if (gateways.length > maxGateways) throw invalid(`at most ${maxGateways} gateway_addresses are allowed`);
-      const pings = pingsOf(request);
       await db.transaction(async (tx) => {
         const [environment] = await tx
           .select({ lease: environments.lease, report_sequence: environments.report_sequence })
@@ -104,10 +88,9 @@ export function environmentService(deps: Deps): Partial<ServiceImpl<typeof Envir
         await tx
           .update(environments)
           .set({
-            gateway_addresses: gateways,
+            serving: request.serving,
             ...(request.residentDeploymentsKnown ? { resident_deployment_ids: request.residentDeploymentIds } : {}),
             resident_deployments_known: request.residentDeploymentsKnown,
-            pings,
             online_players: request.onlinePlayers,
             wake_count: sql`case
               when wake_window_start > now() - interval '1 minute'
@@ -124,7 +107,7 @@ export function environmentService(deps: Deps): Partial<ServiceImpl<typeof Envir
             report_desired_revision: request.desiredRevision,
             ready_to_suspend: request.readyToSuspend,
             state: sql`case
-              when state in (${EnvironmentState.PENDING}, ${EnvironmentState.STARTING}) and ${gateways.length > 0}
+              when state in (${EnvironmentState.PENDING}, ${EnvironmentState.STARTING}) and ${request.serving}
                 then ${EnvironmentState.RUNNING}
               else state
             end`,
@@ -202,30 +185,7 @@ function sameDue(stored: AlarmRow, due: Timestamp | undefined): boolean {
   return stored.alarm_due_seconds === due.seconds && stored.alarm_due_nanos === due.nanos;
 }
 
-function gatewayAddress(address: string): string {
-  const port = Number(gatewayPattern.exec(address)?.[1] ?? 0);
-  if (port < 1 || port > 65_535) throw invalid(`gateway address ${JSON.stringify(address)} is not host:port`);
-  return address;
-}
-
-/** The reported status JSON by normalized hostname. */
-function pingsOf(request: ReportStatusRequest): Record<string, string> {
-  if (request.pings.length > maxPings) throw invalid(`at most ${maxPings} pings are allowed`);
-  const pings: Record<string, string> = {};
-  let bytes = 0;
-  for (const { hostname, statusJson } of request.pings) {
-    if (!hostname) throw invalid("pings[].hostname is required");
-    if (Buffer.byteLength(statusJson) > maxStatusJsonBytes) {
-      throw invalid(`pings[].status_json must be at most ${maxStatusJsonBytes} bytes`);
-    }
-    bytes += Buffer.byteLength(hostname) + Buffer.byteLength(statusJson);
-    if (bytes > maxPingBytes) throw invalid(`pings must total at most ${maxPingBytes} bytes`);
-    pings[normalizeHostname(hostname)] = statusJson;
-  }
-  return pings;
-}
-
-/** Lowercase without a trailing dot, the form routes and edges match on. */
+/** Lowercase without a trailing dot, the form routes and gateways match on. */
 export function normalizeHostname(hostname: string): string {
   return hostname.toLowerCase().replace(/\.$/, "");
 }
