@@ -53,6 +53,7 @@ interface CoreRow {
   message: string;
   exit_reason: CoreExitReason;
   exit_time: Date | null;
+  exit_code: number | null;
   slot_port: number;
 }
 
@@ -118,7 +119,7 @@ function loadCores(db: Db, cellId: string): Promise<CoreRow[]> {
       coalesce(e.cell_id = ${cellId} and e.core_running, false) as running,
       coalesce(e.memory_mib, 0) as memory_mib,
       r.state, r.failures, r.resident_bytes, r.cpu_micros, r.disk_bytes, r.upload_lag_bytes, r.message, r.exit_reason,
-      r.exit_time, r.slot_port
+      r.exit_time, r.exit_code, r.slot_port
     from ids
     left join environments e on e.id = ids.id
     left join cell_cores r on r.cell_id = ${cellId} and r.environment_id = ids.id
@@ -160,7 +161,9 @@ function toCore(row: CoreRow) {
         : {
             environmentId: row.environment_id,
             state: row.state,
-            lastExit: row.exit_time ? { time: timestampFromDate(row.exit_time), reason: row.exit_reason } : undefined,
+            lastExit: row.exit_time
+              ? { time: timestampFromDate(row.exit_time), reason: row.exit_reason, code: row.exit_code ?? undefined }
+              : undefined,
             failures: row.failures,
             residentBytes: BigInt(row.resident_bytes),
             cpuMicros: BigInt(row.cpu_micros),

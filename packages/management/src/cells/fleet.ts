@@ -3,7 +3,6 @@ import { sql } from "drizzle-orm";
 import { type Db, fetchRows } from "../db.ts";
 import { CoreState } from "../gen/chunk/management/v1/cell_pb.ts";
 import { EnvironmentState } from "../gen/chunk/management/v1/projects_pb.ts";
-import { isSilent } from "./cores.ts";
 import { markDraining, removeCell, setDrainDeadline, stopAwake, unassignSleepers } from "./drain.ts";
 import type { CellRun } from "./machine.ts";
 import { addCell, lockPlacement, usedMib } from "./placement.ts";
@@ -55,7 +54,8 @@ async function largestCoreMib(db: Db): Promise<number> {
  *    cells while the rest keep their headroom.
  * 2. Moves cores off draining cells: sleepers at once, awake cores at their next sleep, and at the deadline stops
  *    those still awake, which their environments start again elsewhere. Without a log store nothing moves.
- * 3. Destroys draining cells that no environment is on, once their processes are gone or their agent went silent.
+ * 3. Destroys draining cells that no environment is on, once their agent reports no processes. A core that ended
+ *    other than by exiting with status 0 stays on its cell, which restarts it, until it next sleeps cleanly.
  * 4. With a log store, evicts sleepers' local stores from cells whose disk is nearly full, least recently used first.
  * 5. Records a new cell when the active cells lack headroom, which the next pass creates.
  */
@@ -76,17 +76,16 @@ export async function tendCells(run: CellRun): Promise<void> {
 
   for (const cell of loaded.filter((cell) => cell.state === "draining")) {
     await fenced((tx) => setDrainDeadline(tx, cell.id, options.cellDrainSeconds));
-    const silent = isSilent(cell);
     if (movable) {
       if (cell.drain_deadline && cell.drain_deadline.getTime() <= Date.now()) {
         await fenced((tx) => stopAwake(tx, cell.id));
       }
-      const moved = await fenced((tx) => unassignSleepers(tx, cell.id, { silent }));
+      const moved = await fenced((tx) => unassignSleepers(tx, cell.id));
       if (moved.length < cell.cores) continue;
     } else if (cell.cores > 0) {
       continue;
     }
-    if (cell.processes > 0 && !silent) continue;
+    if (cell.processes > 0) continue;
     const name = await fenced((tx) => removeCell(tx, cell.id));
     // A machine whose removal fails is untracked from here, so the sweep removes it.
     if (name) await options.provider.destroy(name);
@@ -96,7 +95,7 @@ export async function tendCells(run: CellRun): Promise<void> {
     for (const cell of active()) {
       const evicted = chooseEvictions(await sleepers(deps.db, cell.id), cell.disk_bytes, cell.disk_mib * 1024 * 1024);
       if (evicted.length === 0) continue;
-      await fenced((tx) => unassignSleepers(tx, cell.id, { only: evicted, silent: false }));
+      await fenced((tx) => unassignSleepers(tx, cell.id, evicted));
     }
   }
 

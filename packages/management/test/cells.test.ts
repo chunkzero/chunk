@@ -524,4 +524,36 @@ describe.skipIf(!databaseUrl)("draining cells", () => {
     expect(await env.core()).toBeUndefined();
     env.close();
   });
+
+  test("a core that exited nonzero at the drain deadline keeps its cell and local store, a clean one leaves", async () => {
+    const env = await deployedIn(h, pass);
+    const cellId = (await cellOf(env)) ?? "";
+    await h.sql`update cells set instance_id = 'agent', report_time = now() where id = ${cellId}`;
+    await report(cellId, env.environmentId, CoreState.RUNNING, 7070);
+    await h.sql`update cells set state = 'draining', drain_deadline = now() where id = ${cellId}`;
+    await pass();
+    await h.sql`
+      update cell_cores set state = ${CoreState.STOPPED}, slot_port = 0, exit_time = now(), exit_code = 1
+      where cell_id = ${cellId} and environment_id = ${env.environmentId}`;
+    await pass();
+    await pass();
+    expect(await cellOf(env)).toBe(cellId);
+    expect(await h.sql`select 1 from cells where id = ${cellId}`).toHaveLength(1);
+
+    await h.sql`update cell_cores set exit_code = 0 where cell_id = ${cellId} and environment_id = ${env.environmentId}`;
+    await h.sql`update environments set core_running = false where id = ${env.environmentId}`;
+    await pass();
+    expect(await cellOf(env)).not.toBe(cellId);
+    env.close();
+  });
+
+  test("a just-started management does not destroy a draining cell whose stale report shows a process", async () => {
+    const [cell] = await h.sql<{ id: string }[]>`select id from cells where state = 'draining' limit 1`;
+    const cellId = cell?.id ?? "";
+    await h.sql`update environments set cell_id = null, slot_port = null, slot_uid = null where cell_id = ${cellId}`;
+    await report(cellId, "env_ghost", CoreState.RUNNING, 7099);
+    await h.sql`update cells set instance_id = 'agent', report_time = now() - interval '5 minutes' where id = ${cellId}`;
+    await pass();
+    expect(await h.sql`select 1 from cells where id = ${cellId}`).toHaveLength(1);
+  });
 });

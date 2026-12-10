@@ -95,6 +95,7 @@ export function cellService(deps: Deps): Partial<ServiceImpl<typeof CellService>
               upload_lag_bytes: core.uploadLagBytes,
               message: core.message,
               exit_reason: core.lastExit?.reason ?? 0,
+              exit_code: core.lastExit?.code ?? null,
               exit_time: core.lastExit?.time ? timestampDate(core.lastExit.time) : null,
               slot_port: core.slotPort,
             },

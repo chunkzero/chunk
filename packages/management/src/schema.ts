@@ -176,6 +176,8 @@ export const cellCores = pgTable(
     message: text().notNull(),
     exit_reason: smallint().$type<CoreExitReason>().notNull(),
     exit_time: time(),
+    /** The exit code of the process's latest exit; null when it was killed or has not exited. */
+    exit_code: integer(),
     /** The port the core's process listens at; 0 without a process. */
     slot_port: integer().notNull().default(0),
   },

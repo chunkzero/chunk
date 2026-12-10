@@ -10,7 +10,7 @@ import { CoreState } from "../gen/chunk/management/v1/cell_pb.ts";
 import { EnvironmentState } from "../gen/chunk/management/v1/projects_pb.ts";
 import { cpusFor } from "../providers/provider.ts";
 import { capacityRequests, cells, environments } from "../schema.ts";
-import { holdsProcess } from "./cores.ts";
+import { endedUncleanly, holdsProcess } from "./cores.ts";
 import { cellTokenContext, coreTokenContext, touchCell } from "./store.ts";
 
 /** Serializes placements, so two cores never take the same room. */
@@ -127,6 +127,8 @@ export async function placeCore(
   // A core leaves its cell only once its process there is gone, so it never runs twice, and its successor restores
   // everything it uploaded.
   if (home && chosen !== home && (await homeHolds(tx, home, environmentId))) return "stopping";
+  // One that didn't stop cleanly restarts at home, where its local store has what it never uploaded.
+  if (home && chosen !== home && (await endedHome(tx, home, environmentId))) return home;
   const cellId = chosen ?? (home && !options.movable ? undefined : await addCell(tx, keys, need, options));
   if (!cellId || cellId === home) return cellId;
   // A port stays taken while the cell reports a process at it, such as one still stopping after its core left.
@@ -146,6 +148,14 @@ export async function placeCore(
   await touchCell(tx, home);
   await touchCell(tx, cellId);
   return cellId;
+}
+
+async function endedHome(tx: Db, home: string, environmentId: string): Promise<boolean> {
+  const [row] = await fetchRows<{ ended: boolean }>(
+    tx,
+    sql`select ${endedUncleanly(sql`${home}`, sql`${environmentId}`)} as ended`,
+  );
+  return row?.ended ?? false;
 }
 
 async function homeHolds(tx: Db, home: string, environmentId: string): Promise<boolean> {

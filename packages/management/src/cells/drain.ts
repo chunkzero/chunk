@@ -4,7 +4,7 @@ import { notify } from "../changes.ts";
 import type { Db } from "../db.ts";
 import { EnvironmentState } from "../gen/chunk/management/v1/projects_pb.ts";
 import { cells, environments } from "../schema.ts";
-import { holdsProcess } from "./cores.ts";
+import { endedUncleanly, holdsProcess } from "./cores.ts";
 import { lockPlacement } from "./placement.ts";
 import { touchCell } from "./store.ts";
 
@@ -28,14 +28,11 @@ export async function setDrainDeadline(tx: Db, cellId: string, seconds: number):
 
 /**
  * Takes sleeping cores off cell `cellId`, only those of `only` when given: each that sleeps, isn't being deleted, and
- * whose process there is gone, unless the cell is `silent`. Their local stores go with them, so their next wake is
- * cold. Returns the environments taken off.
+ * whose process there is gone, however long ago the cell reported that, having exited with status 0 if it ran. A core
+ * that was killed or failed stays, with its local store, to restart there. Their local stores go with the others, so
+ * their next wake is cold. Returns the environments taken off.
  */
-export async function unassignSleepers(
-  tx: Db,
-  cellId: string,
-  { only, silent }: { only?: string[]; silent: boolean },
-): Promise<string[]> {
+export async function unassignSleepers(tx: Db, cellId: string, only?: string[]): Promise<string[]> {
   await lockPlacement(tx);
   const moved = await tx
     .update(environments)
@@ -46,7 +43,8 @@ export async function unassignSleepers(
         not(environments.core_running),
         ne(environments.state, EnvironmentState.DELETING),
         only ? inArray(environments.id, only) : undefined,
-        silent ? undefined : not(holdsProcess(sql`${cellId}`, sql`${environments.id}`)),
+        not(holdsProcess(sql`${cellId}`, sql`${environments.id}`, true)),
+        not(endedUncleanly(sql`${cellId}`, sql`${environments.id}`)),
       ),
     )
     .returning({ id: environments.id });

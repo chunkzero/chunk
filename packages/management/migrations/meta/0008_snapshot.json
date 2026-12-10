@@ -1,5 +1,5 @@
 {
-  "id": "b4d23c97-1a99-432f-b21d-454c434936ae",
+  "id": "8cf3c4d2-d6a8-48f5-913e-15a890f1fb11",
   "prevId": "1b18edb6-9306-4a09-8a19-f8e8dcc9cb3d",
   "version": "7",
   "dialect": "postgresql",
@@ -640,6 +640,12 @@
         "exit_time": {
           "name": "exit_time",
           "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "exit_code": {
+          "name": "exit_code",
+          "type": "integer",
           "primaryKey": false,
           "notNull": false
         },
