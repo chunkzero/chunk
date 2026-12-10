@@ -148,7 +148,7 @@ impl Turns {
     }
 
     fn waiting_ahead(&self) -> bool {
-        !self.queue().ahead.is_empty()
+        self.queue().ahead.iter().any(|waiter| !waiter.is_closed())
     }
 
     async fn acquire(self: &Arc<Self>, ahead: bool) -> Running {
