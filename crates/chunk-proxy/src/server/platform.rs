@@ -12,7 +12,7 @@ use tonic::{
 };
 
 use super::{claim::Claim, transport::invalid_data};
-use crate::{PlatformTarget, Reports};
+use crate::{GatewayCredential, MachineAddresses, Reports};
 
 mod claims;
 mod commands;
@@ -24,6 +24,20 @@ pub(in crate::server) use native::Lifecycle;
 pub(in crate::server) use sync::failure;
 
 pub(super) const RPC_TIMEOUT: Duration = Duration::from_secs(5);
+/// The most a tenant's domain manifest or command catalog may take.
+pub(super) const TENANT_DATA_BYTES: usize = 4 * 1024 * 1024;
+
+/// Core's endpoint, this gateway's identity in it, the deployment whose hooks it runs, and the machines it may dial.
+#[derive(Clone)]
+pub(in crate::server) struct PlatformTarget {
+    /// Core's endpoint, which serves the sync protocol.
+    pub core: String,
+    /// This gateway's identity in core; its credential authenticates every sync request.
+    pub gateway: GatewayCredential,
+    /// The deployment whose domain manifest and hooks route logins.
+    pub deployment: String,
+    pub machines: MachineAddresses,
+}
 
 #[derive(Clone)]
 pub(super) struct Platform {
@@ -42,6 +56,19 @@ impl Platform {
     pub fn new(target: PlatformTarget) -> io::Result<Self> {
         let sync = sync::Connection::new(&target.core, target.gateway.clone())?;
         Ok(Self::with(target, Arc::new(sync), tokio_util::task::TaskTracker::new(), Arc::default()))
+    }
+
+    /// This platform, keeping each status it answers in `reports`.
+    pub fn reporting(self, reports: Arc<Reports>) -> Self {
+        Self { reports, ..self }
+    }
+
+    /// Subscribes to the topic `request` names with this gateway's credential.
+    pub async fn subscribe(
+        &self,
+        request: chunk_proto::sync::v1::SubscribeRequest,
+    ) -> io::Result<tonic::Streaming<chunk_proto::sync::v1::Update>> {
+        self.sync.subscribe(request).await
     }
 
     /// A platform for `target` that keeps this one's core client, claims follower, cleanup tracking and reports, and
@@ -140,14 +167,20 @@ impl Platform {
         Ok(PrepareResult::decode(result.as_slice()).map_err(invalid_data)?.operation_id)
     }
 
-    /// Tells core, on the gateway's current stream, how many connections this gateway holds.
-    pub async fn active(&self, connections: u32) -> io::Result<()> {
+    /// Tells core, on the gateway's current stream, how many connections this gateway holds, or that it's `leaving`,
+    /// which releases it at once.
+    pub async fn active(&self, connections: u32, leaving: bool) -> io::Result<()> {
         let message = CallRequest {
             method: "chunk:active".into(),
-            arguments: ActiveArguments { connections, leaving: false }.encode_to_vec(),
+            arguments: ActiveArguments { connections, leaving }.encode_to_vec(),
             ..CallRequest::default()
         };
         self.sync.fenced(message, RPC_TIMEOUT).await.map(drop)
+    }
+
+    /// Whether this gateway's live claims view holds a claim.
+    pub fn holds_claims(&self) -> bool {
+        self.sync.holds_claims()
     }
 
     /// Queries the app's legacy `shared/proxy/<phase>` hook.

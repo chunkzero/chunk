@@ -2,13 +2,12 @@
 //! activation.
 
 use super::*;
-use crate::server::{authentication::Authenticated, transport::Transport};
-use crate::{
-    PlatformTarget,
-    server::{
-        Retarget,
-        managed::{Assignment, ClaimGuard, activate, claim_destination, moves::next_move, reroute},
-    },
+use crate::server::{
+    Retarget,
+    authentication::Authenticated,
+    managed::{Assignment, ClaimGuard, activate, claim_destination, moves::next_move, reroute},
+    platform::PlatformTarget,
+    transport::Transport,
 };
 use chunk_proto::sync::v1::{GatewayMove, SessionDemand};
 use chunk_protocol::{
@@ -330,7 +329,9 @@ async fn a_move_whose_destination_retires_during_configuration_keeps_the_player_
     let serving = {
         let current = current.clone();
         tokio::spawn(async move {
-            Box::pin(crate::server::managed::serve(authenticated, &current, Duration::from_secs(30))).await
+            let joined = crate::server::managed::Joined::local();
+            let current = std::future::ready(Ok(current));
+            Box::pin(crate::server::managed::serve(authenticated, current, joined, Duration::from_secs(30))).await
         })
     };
     let mut client = Transport::new(client);

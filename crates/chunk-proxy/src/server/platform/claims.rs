@@ -60,6 +60,11 @@ impl View {
         inherited.map(|(operation, _)| operation.clone()).collect()
     }
 
+    /// Whether the view is live and holds a claim.
+    pub fn holds_claims(&self) -> bool {
+        self.live && !self.claims.is_empty()
+    }
+
     /// Whether the view is at or past `position`.
     pub fn passed(&self, position: Option<&Position>) -> bool {
         self.reached(position.map_or(0, generation))

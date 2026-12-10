@@ -5,18 +5,24 @@ use std::{
     sync::Arc,
 };
 
-use crate::{Config, PlatformTarget, Reports};
+use crate::{Config, Reports};
 
 /// No proxy can be constructed without an enabled protocol version.
 pub enum Proxy {}
 
 /// Unconstructible without an enabled protocol version.
 #[derive(Clone)]
-pub enum Retarget {}
+pub enum Drain {}
 
-impl Retarget {
+impl Drain {
     /// Unreachable: a proxy cannot be constructed without a version.
-    pub fn replace(&self, _: PlatformTarget) {
+    pub fn start(&self) {
+        match *self {}
+    }
+
+    /// Unreachable: a proxy cannot be constructed without a version.
+    #[must_use]
+    pub fn ready(&self) -> bool {
         match *self {}
     }
 }
@@ -38,7 +44,7 @@ impl Proxy {
     }
 
     #[must_use]
-    pub fn retarget(&self) -> Option<Retarget> {
+    pub fn drain(&self) -> Drain {
         match *self {}
     }
 

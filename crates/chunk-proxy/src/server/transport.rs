@@ -92,6 +92,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Transport<S> {
         }
     }
 
+    pub(super) fn stream_mut(&mut self) -> &mut S {
+        &mut self.stream
+    }
+
     pub(super) fn enable_encryption(&mut self, secret: &[u8; 16]) -> io::Result<()> {
         self.encrypt = Some(cfb8(secret, true)?);
         let mut decrypt = cfb8(secret, false)?;

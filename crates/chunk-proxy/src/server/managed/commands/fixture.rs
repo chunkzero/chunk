@@ -184,7 +184,12 @@ impl Fixture {
                 .unwrap();
         });
         let gateway = crate::GatewayCredential { id: "proxy".into(), credential: "gateway".into() };
-        let target = crate::PlatformTarget { core: endpoint, gateway, deployment: "deployment".into() };
+        let target = crate::server::platform::PlatformTarget {
+            core: endpoint,
+            gateway,
+            deployment: "deployment".into(),
+            machines: crate::MachineAddresses::Private,
+        };
         let platform = Platform::new(target).unwrap();
         let manifest = Arc::new(serde_json::from_value::<DomainManifest>(serde_json::json!({"version":1,"apps":{"lobby":""},"scopes":{"":{"parent":null}},"hooks":{},"commands":service.commands})).unwrap());
         let (output, receiver) = mpsc::channel(32);

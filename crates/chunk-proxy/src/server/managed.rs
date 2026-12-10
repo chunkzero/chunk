@@ -10,20 +10,20 @@ pub mod testing;
 #[cfg(test)]
 mod tests;
 
-use std::{io, time::Duration};
+use std::{io, sync::Arc, time::Duration};
 
 use chunk_proto::{
     minecraft::v1::{self as minecraft, ResourcePack},
     sync::v1::{
         AbandonMoveArguments, ActivateResult, ClaimArguments, ClaimAssignment, ClaimPhase, ClaimRefusal, ClaimResult,
-        GatewayLogin, PlayerSetup, Position, ReconnectArguments, ReservationResult, SessionDemand, WithdrawResult,
-        claim_result::Outcome,
+        GatewayLogin, PlayerIdentity, PlayerSetup, Position, ReconnectArguments, ReservationResult, SessionDemand,
+        WithdrawArguments, WithdrawResult, claim_result::Outcome,
     },
 };
+use chunk_protocol::{McString, VarInt, versions::v26_2::PlayTransfer};
 use prost::Message;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    sync::{Notify, oneshot},
     time::{Instant, sleep, timeout, timeout_at},
 };
 
@@ -31,21 +31,24 @@ use super::{
     Retarget,
     authentication::Authenticated,
     claim::{Claim, ClaimIdentity},
-    configuration, gameplay,
+    configuration,
+    drain::Handoff,
+    gameplay,
     platform::{Lifecycle, Platform, RPC_TIMEOUT, generation},
-    transport::{Transport, invalid_data},
+    tenants::{Tenant, Tenants},
+    transport::{Transport, WRITE_TIMEOUT, invalid_data, timed_out, within},
 };
 
 use moves::{check_move, next_move};
 
 const WAIT_TIMEOUT: Duration = Duration::from_secs(45);
+/// How long a login waits for its environment to wake and its tenant to link.
+const WAKE_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a client may take to load its resource packs.
 const PACK_TIMEOUT: Duration = Duration::from_secs(30);
 /// What a claim's lifetime keeps, after its client loaded its packs, for a keepalive the client still owes and for
 /// connecting to its JVM.
 const CONNECT_RESERVE: Duration = Duration::from_secs(20);
-/// How often a gateway tells core how many connections it holds.
-const ACTIVE_EVERY: Duration = Duration::from_secs(1);
 /// The longest wait between claims of a login that displaces the player's older one.
 const DISPLACING_BACKOFF: Duration = Duration::from_secs(1);
 /// What a player whose newer login took them over is told.
@@ -72,7 +75,7 @@ impl Drop for ClaimGuard {
         self.platform.cleanup.spawn(async move {
             // A claim still reserving is unknown to core until its reservation commits.
             for attempt in 0..2 {
-                match guard.cancel().await {
+                match guard.cancel(false).await {
                     Ok((result, _)) if result.unknown && attempt == 0 => sleep(Duration::from_millis(100)).await,
                     _ => return,
                 }
@@ -82,15 +85,15 @@ impl Drop for ClaimGuard {
 }
 
 impl ClaimGuard {
-    /// Withdraws the claim, or with a `failure`, abandons its move.
-    async fn cancel(&self) -> io::Result<(WithdrawResult, Option<Position>)> {
+    /// Withdraws the claim, as a `handoff` to another gateway when set, or with a `failure`, abandons its move.
+    async fn cancel(&self, handoff: bool) -> io::Result<(WithdrawResult, Option<Position>)> {
         let operation = &self.claim.operation_id;
         match &self.failure {
             Some(reason) => {
                 let arguments = AbandonMoveArguments { reason: reason.clone() };
                 self.platform.call("abandon_move", operation, &arguments, RPC_TIMEOUT).await
             }
-            None => self.platform.call("withdraw", operation, &(), RPC_TIMEOUT).await,
+            None => self.platform.call("withdraw", operation, &WithdrawArguments { handoff }, RPC_TIMEOUT).await,
         }
     }
 }
@@ -188,17 +191,49 @@ fn login(claim: &Claim) -> GatewayLogin {
     }
 }
 
-/// Serves a login routed and claimed through the release `current` names, routing it again whenever that release
-/// becomes obsolete before control reserves it.
+/// Where a login joined: the hostname and port a drain sends its player back to, and its place in that drain.
+pub(super) struct Joined {
+    pub host: String,
+    pub port: u16,
+    pub handoff: Handoff,
+}
+
+#[cfg(test)]
+impl Joined {
+    /// A login at `localhost:25565`, in a drain of its own.
+    pub fn local() -> Self {
+        Self { host: "localhost".into(), port: 25565, handoff: super::Drain::default().register() }
+    }
+}
+
+/// The platform at `tenant`'s current release, waking its environment when it sleeps.
+pub(super) async fn current(tenant: &Arc<Tenant>, tenants: &Arc<Tenants>) -> io::Result<Retarget> {
+    timeout(WAKE_TIMEOUT, tenant.current(tenants, true))
+        .await
+        .map_err(|_| timed_out("environment unavailable"))??
+        .ok_or_else(|| io::Error::other("environment didn't wake"))
+}
+
+/// Serves a login, holding it in configuration until `current` gives the platform at its environment's current
+/// release, then routed and claimed through that release, routing it again whenever that release becomes obsolete
+/// before control reserves it. A drain hands the player off to where they `joined`.
 pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     authenticated: Authenticated<S>,
-    current: &Retarget,
+    current: impl Future<Output = io::Result<Retarget>>,
+    joined: Joined,
     deadline: Duration,
 ) -> io::Result<()> {
-    let login = login_claim(&authenticated.profile, current.platform().connection_id());
-    let destination = claim_destination(&login, current);
-    let (mut authenticated, mut settings, (mut guard, mut assignment)) =
-        configuration::wait_for_destination(authenticated, destination, deadline.min(WAIT_TIMEOUT)).await?;
+    let player = gameplay::identity(&authenticated.profile);
+    let destination = async {
+        let current = current.await?;
+        let login = login_claim(player, current.platform().connection_id());
+        let claimed = timeout(WAIT_TIMEOUT, claim_destination(&login, &current)).await.map_err(io::Error::other)??;
+        Ok((current, claimed))
+    };
+    let (mut authenticated, mut settings, (current, (mut guard, mut assignment))) =
+        configuration::wait_for_destination(authenticated, destination, deadline.min(WAKE_TIMEOUT + WAIT_TIMEOUT))
+            .await?;
+    let current = &current;
     let mut platform = guard.platform.clone();
     let mut lifecycle = Lifecycle::new(platform.clone());
     let mut commands = commands::Commands::new(&platform).await?;
@@ -271,9 +306,12 @@ pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             &mut settings,
             Some(&mut commands),
             (&guard, &identity, authenticated.protocol_version),
-            (current, &platform),
+            (current, &platform, &joined.handoff),
         )
         .await?;
+        let Some(next) = next else {
+            return hand_off(&mut authenticated.transport, &mut guard, &joined.host, joined.port).await;
+        };
         commands.configuration();
         timeout(
             Duration::from_secs(10),
@@ -288,7 +326,7 @@ pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             return Err(error);
         }
         // The client's acknowledgment fences all remaining source PLAY input.
-        if let Err(error) = withdraw(&guard).await {
+        if let Err(error) = withdraw(&guard, false).await {
             let _ = configuration::disconnect(&mut authenticated.transport, 0x02, "Session move unavailable").await;
             return Err(error);
         }
@@ -318,16 +356,26 @@ async fn reroute_once(
     timeout_at(budget, reroute(retired, current)).await.map_err(io::Error::other).flatten()
 }
 
-/// Waits for a move from `source` whose claim core still holds, relaying the delivery meanwhile. A move that ended after
-/// it was prepared, as when its destination retired, is abandoned and the player stays in play.
+/// What ends a player's stay in their session.
+enum Next {
+    Move(Box<(ClaimGuard, Assignment)>),
+    /// A newer login of the player took them over.
+    Displaced,
+    /// This gateway drains, and hands the player off.
+    HandOff,
+}
+
+/// Waits for a move from `source` whose claim core still holds, relaying the delivery meanwhile, or `None` once the
+/// drain hands the player off. A move that ended after it was prepared, as when its destination retired, is abandoned
+/// and the player stays in play.
 async fn live_move<S, I>(
     public: &mut Transport<S>,
     internal: &mut Transport<I>,
     settings: &mut chunk_protocol::versions::v26_2::ConfigurationClientInformation,
     mut commands: Option<&mut commands::Commands>,
     (source, identity, protocol): (&ClaimGuard, &ClaimIdentity, i32),
-    (current, platform): (&Retarget, &Platform),
-) -> io::Result<(ClaimGuard, Assignment)>
+    (current, platform, handoff): (&Retarget, &Platform, &Handoff),
+) -> io::Result<Option<(ClaimGuard, Assignment)>>
 where
     S: AsyncRead + AsyncWrite + Unpin,
     I: AsyncRead + AsyncWrite + Unpin,
@@ -335,24 +383,50 @@ where
     loop {
         let ready = Box::pin(async {
             tokio::select! {
-                next = next_move(source, identity, protocol, current) => next.map(Some),
-                displaced = displaced(source, identity) => displaced.map(|()| None),
+                next = next_move(source, identity, protocol, current) => next.map(|next| Next::Move(Box::new(next))),
+                displaced = displaced(source, identity) => displaced.map(|()| Next::Displaced),
+                () = handoff.signaled() => Ok(Next::HandOff),
             }
         });
-        let next = relay::until(public, internal, settings, ready, true, commands.as_deref_mut()).await??;
-        let Some(mut next) = next else {
-            let _ = configuration::disconnect(public, 0x20, DISPLACED).await;
-            return Err(io::Error::other("a newer login of the player took them over"));
+        let mut next = match relay::until(public, internal, settings, ready, true, commands.as_deref_mut()).await?? {
+            Next::Move(next) => *next,
+            Next::Displaced => {
+                let _ = configuration::disconnect(public, 0x20, DISPLACED).await;
+                return Err(io::Error::other("a newer login of the player took them over"));
+            }
+            Next::HandOff => return Ok(None),
         };
         if check_move(platform, &next.0.claim).await.is_ok() {
-            return Ok(next);
+            return Ok(Some(next));
         }
         tracing::warn!(operation = %next.0.claim.operation_id, "move ended before configuration; source remains active");
         next.0.failure = Some("move ended before configuration".into());
-        if next.0.cancel().await.is_ok() {
+        if next.0.cancel(false).await.is_ok() {
             next.0.armed = false;
         }
     }
+}
+
+/// Withdraws `guard`'s claim as a handoff, then sends its player, who is in play, to `host` and `port` again, where
+/// another gateway takes them.
+async fn hand_off<S: AsyncRead + AsyncWrite + Unpin>(
+    public: &mut Transport<S>,
+    guard: &mut ClaimGuard,
+    host: &str,
+    port: u16,
+) -> io::Result<()> {
+    if let Err(error) = withdraw(guard, true).await {
+        let _ = configuration::disconnect(public, 0x20, "This server is restarting. Reconnect in a moment.").await;
+        return Err(error);
+    }
+    guard.armed = false;
+    tracing::info!(operation = %guard.claim.operation_id, player = %guard.claim.player.player_id, "handing player off");
+    let transfer = PlayTransfer {
+        host: McString::new(crate::normalize(host)).map_err(invalid_data)?,
+        port: VarInt(i32::from(port)),
+    };
+    within(WRITE_TIMEOUT, public.write_packet(&transfer)).await?;
+    within(WRITE_TIMEOUT, public.shutdown()).await
 }
 
 /// Routes the player of `retired`, a claim whose session retired before admitting them, as a login again. Core admits
@@ -363,12 +437,12 @@ async fn reroute(mut retired: ClaimGuard, current: &Retarget) -> io::Result<(Cla
     tracing::warn!(%operation, player = %retired.claim.player.player_id, "session retired before activation; routing its player again");
     if retired.claim.source.is_some() {
         retired.failure = Some("destination session retired".into());
-        if let Err(error) = retired.cancel().await {
+        if let Err(error) = retired.cancel(false).await {
             tracing::debug!(%error, %operation, "retired move's failure unrecorded");
         }
         retired.failure = None;
     }
-    withdraw(&retired).await?;
+    withdraw(&retired, false).await?;
     retired.armed = false;
     let Claim { connection_id, player, .. } = retired.claim.clone();
     let login = Claim { operation_id: uuid::Uuid::new_v4().to_string(), connection_id, player, ..Claim::default() };
@@ -447,13 +521,8 @@ async fn reconnect(platform: &Platform, login: &Claim) -> io::Result<Reconnect> 
     }
 }
 
-fn login_claim(profile: &chunk_protocol::versions::v26_2::LoginSuccess, connection_id: String) -> Claim {
-    Claim {
-        operation_id: uuid::Uuid::new_v4().to_string(),
-        connection_id,
-        player: gameplay::identity(profile),
-        ..Claim::default()
-    }
+fn login_claim(player: PlayerIdentity, connection_id: String) -> Claim {
+    Claim { operation_id: uuid::Uuid::new_v4().to_string(), connection_id, player, ..Claim::default() }
 }
 
 /// Activates `guard`'s claim and connects to its JVM, or returns `None` when the claim's session retired first.
@@ -469,7 +538,8 @@ async fn open<S>(
     if !activate(guard).await? {
         return Ok(None);
     }
-    gameplay::login(authenticated, settings, &assignment.endpoint, assignment.setup.clone()).await.map(Some)
+    let machines = &guard.platform.target.machines;
+    gameplay::login(authenticated, settings, &assignment.endpoint, machines, assignment.setup.clone()).await.map(Some)
 }
 
 /// Records admission intent, returning whether core admitted the claim: `false` means its session retired first, which
@@ -485,10 +555,10 @@ async fn activate(guard: &ClaimGuard) -> io::Result<bool> {
     }
 }
 
-async fn withdraw(source: &ClaimGuard) -> io::Result<()> {
+async fn withdraw(source: &ClaimGuard, handoff: bool) -> io::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline {
-        match source.cancel().await {
+        match source.cancel(handoff).await {
             Ok((result, _)) if !result.unknown => return Ok(()),
             Ok(_) => return Err(invalid_data("source claim unknown")),
             Err(error)
@@ -502,62 +572,12 @@ async fn withdraw(source: &ClaimGuard) -> io::Result<()> {
     Err(io::Error::new(io::ErrorKind::TimedOut, "source withdrawal unresolved"))
 }
 
-/// This gateway's connections, which core hears of every [`ACTIVE_EVERY`].
-#[derive(Default)]
-pub(super) struct Connected {
-    activity: chunk_service::Activity,
-    arrived: Notify,
-}
-
-impl Connected {
-    /// Runs `connection` as one of these connections.
-    pub fn track<F: Future>(&self, connection: F) -> impl Future<Output = F::Output> + use<F> {
-        let busy = self.activity.begin();
-        self.arrived.notify_one();
-        async move {
-            let _busy = busy;
-            connection.await
-        }
-    }
-
-    /// Tells core how many connections this gateway holds every [`ACTIVE_EVERY`], and at once when one arrives after
-    /// a report of none. Until core takes a report, one that came and went since the last report it took counts too.
-    async fn report(&self, platform: &Platform) -> ! {
-        let (mut reported, mut idle) = (0, false);
-        loop {
-            let observed = self.activity.observe();
-            let open = u32::try_from(observed.in_flight).unwrap_or(u32::MAX);
-            let connections = open.max(u32::from(observed.changes != reported));
-            match platform.active(connections).await {
-                Ok(()) => (reported, idle) = (observed.changes, connections == 0),
-                Err(error) => tracing::debug!(%error, "core didn't hear how many connections this gateway holds"),
-            }
-            if idle {
-                tokio::select! {
-                    () = sleep(ACTIVE_EVERY) => {}
-                    () = self.arrived.notified() => {}
-                }
-            } else {
-                sleep(ACTIVE_EVERY).await;
-            }
-        }
-    }
-}
-
-/// Withdraws the claims other processes left open, as [`withdraw_inherited`] does, while telling core of `connected`.
-pub(super) async fn follow(platform: &Platform, ready: oneshot::Sender<()>, connected: &Connected) -> io::Error {
-    tokio::select! {
-        error = withdraw_inherited(platform, ready) => error,
-        never = connected.report(platform) => match never {},
-    }
-}
-
 /// Withdraws each claim this gateway's view shows that another process under its ID created, retrying each until core
-/// takes its withdrawal. `ready` resolves once every such claim in the first live view is withdrawing or gone; later
+/// takes its withdrawal. `ready` is called once every such claim in the first live view is withdrawing or gone; later
 /// ones, such as those of calls a replaced process made before it lost the ID, are withdrawn as they appear. Returns
 /// once the view fails, as when another process takes the ID over. Control completes a withdrawal whose JVM has yet to
 /// confirm it.
-async fn withdraw_inherited(platform: &Platform, ready: oneshot::Sender<()>) -> io::Error {
+pub(super) async fn withdraw_inherited(platform: &Platform, ready: impl FnOnce()) -> io::Error {
     let (mut ready, mut first, mut settled) = (Some(ready), None, None);
     loop {
         let inherited = platform.claims(|view| {
@@ -573,7 +593,7 @@ async fn withdraw_inherited(platform: &Platform, ready: oneshot::Sender<()>) -> 
         if first.as_ref().is_some_and(|first| first.is_disjoint(&inherited))
             && let Some(ready) = ready.take()
         {
-            let _ = ready.send(());
+            ready();
         }
         if !inherited.is_empty() {
             tracing::info!(claims = inherited.len(), "withdrawing claims another gateway process left open");

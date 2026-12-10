@@ -18,7 +18,10 @@ use tokio_stream::wrappers::{ReceiverStream, TcpListenerStream};
 use tonic::{Request, Response, Status};
 
 use super::withdraw_inherited;
-use crate::{GatewayCredential, PlatformTarget, server::platform::Platform};
+use crate::{
+    GatewayCredential, MachineAddresses,
+    server::platform::{Platform, PlatformTarget},
+};
 
 /// A core holding one gateway's claims, which fails the first withdrawal of each operation in `failing`.
 #[derive(Clone)]
@@ -122,6 +125,7 @@ async fn inherited_claims_are_withdrawn_through_a_failure_and_as_they_appear_but
         core: format!("http://{}", listener.local_addr().unwrap()),
         gateway: GatewayCredential { id: "proxy".into(), credential: "gateway".into() },
         deployment: "test".into(),
+        machines: MachineAddresses::Private,
     })
     .unwrap();
     let server = tokio::spawn(
@@ -135,7 +139,7 @@ async fn inherited_claims_are_withdrawn_through_a_failure_and_as_they_appear_but
     core.open("moved", platform.connection_id(), ClaimPhase::Reserved);
     core.failing.lock().unwrap().insert("earlier".into());
     let (ready, withdrawn) = oneshot::channel();
-    let cleanup = tokio::spawn(async move { withdraw_inherited(&platform, ready).await });
+    let cleanup = tokio::spawn(async move { withdraw_inherited(&platform, || _ = ready.send(())).await });
     tokio::time::timeout(Duration::from_secs(10), withdrawn).await.unwrap().unwrap();
     assert_eq!(core.withdrawals(), ["earlier", "earlier"]);
 

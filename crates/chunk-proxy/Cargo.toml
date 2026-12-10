@@ -13,7 +13,6 @@ bench-support = ["mc-26-2"]
 test-support = ["mc-26-2"]
 mc-26-2 = [
   "chunk-protocol/mc-26-2",
-  "dep:chunk-service",
   "dep:openssl",
   "dep:reqwest",
   "dep:serde",
@@ -24,7 +23,7 @@ mc-26-2 = [
 [dependencies]
 tokio-util = { version = "0.7", features = ["io", "rt"] }
 chunk-contract = { path = "../chunk-contract" }
-chunk-service = { path = "../chunk-service", optional = true }
+chunk-service = { path = "../chunk-service" }
 tonic = "0.14.6"
 prost = "0.14.4"
 uuid = { version = "1", features = ["v4"] }

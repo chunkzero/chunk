@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use crate::PlatformTarget;
+use crate::server::platform::PlatformTarget;
 use chunk_backend::{Backend, Call};
 use chunk_backend::{DeploymentId, Json};
 use chunk_contract::{Contracts, Deployment, Function, FunctionKind, RuntimeProfile, Schema, Visibility};
@@ -100,6 +100,7 @@ impl Fixture {
             core: format!("http://{}", listener.local_addr().unwrap()),
             gateway: crate::GatewayCredential { id: "proxy".into(), credential: "gateway".into() },
             deployment: "candidate".into(),
+            machines: crate::MachineAddresses::Private,
         })
         .unwrap();
         let hooks = Hooks { backend, prepared: Arc::default(), callers: Arc::default() };

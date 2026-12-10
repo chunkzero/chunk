@@ -21,7 +21,7 @@ pub(super) async fn next_move(
     let mut settled: Option<Position> = None;
     loop {
         if let Some(mut guard) = abandoned.take() {
-            match guard.cancel().await {
+            match guard.cancel(false).await {
                 Ok((_, position)) => {
                     guard.armed = false;
                     settled = position;

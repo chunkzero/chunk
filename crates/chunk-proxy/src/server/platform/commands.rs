@@ -28,7 +28,11 @@ const START_RETRY: Duration = Duration::from_millis(250);
 impl Platform {
     /// The commands `player`'s session declares, and the IDs of those they may run.
     pub(in crate::server) async fn commands(&self, player: &str) -> io::Result<CommandsResult> {
-        self.player_call("commands", String::new(), player, &(), RPC_TIMEOUT).await
+        let catalog: CommandsResult = self.player_call("commands", String::new(), player, &(), RPC_TIMEOUT).await?;
+        if catalog.commands_json.len() > super::TENANT_DATA_BYTES {
+            return Err(invalid_data("command catalog too large"));
+        }
+        Ok(catalog)
     }
 
     /// The values query `arguments` suggests to `player`.
