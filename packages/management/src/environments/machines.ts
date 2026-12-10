@@ -76,7 +76,7 @@ export function runnerSpec(options: MachineOptions, key: string): RunnerSpec {
   };
 }
 
-/** Where core runs its backend functions, when not in process. */
+/** Where core runs its backend functions. */
 export interface FunctionRunner {
   endpoint: string;
   credential: string;
@@ -87,7 +87,7 @@ export function coreMachineSpec(
   options: MachineOptions,
   environmentId: string,
   token: string,
-  runner?: FunctionRunner,
+  runner: FunctionRunner,
 ): MachineSpec {
   return {
     name: coreMachineName(environmentId),
@@ -99,9 +99,8 @@ export function coreMachineSpec(
       CHUNK_ENVIRONMENT_TOKEN: token,
       CHUNK_CORE_BIND: `[::]:${options.corePort}`,
       ...(options.suspendAfterSeconds ? { CHUNK_SUSPEND_AFTER_SECONDS: String(options.suspendAfterSeconds) } : {}),
-      ...(runner
-        ? { CHUNK_FUNCTION_RUNNER: runner.endpoint, CHUNK_FUNCTION_RUNNER_CREDENTIAL: runner.credential }
-        : {}),
+      CHUNK_FUNCTION_RUNNER: runner.endpoint,
+      CHUNK_FUNCTION_RUNNER_CREDENTIAL: runner.credential,
       ...gatewayEnv(options),
     },
     memoryMib: options.coreMemoryMib,

@@ -36,6 +36,8 @@ import {
   uploadRelease,
 } from "./harness.ts";
 
+const runner = { endpoint: "http://runner:25570", credential: "runner-credential" };
+
 test("JVM machines run the runner for their Java and gateways the environment image, at core's first IP", () => {
   const options = {
     image: "chunk/environment:test",
@@ -101,13 +103,18 @@ test("core and gateway machines get the configured edges and offline logins, and
   const spec = (workload: Workload) =>
     capacityMachineSpec(options, { ...request, workload }, { coreHost: "10.0.0.2", credential: "secret" });
 
-  expect(coreMachineSpec(options, "env_1", "token").env.CHUNK_TRUSTED_EDGES).toBe("10.231.0.2");
+  expect(coreMachineSpec(options, "env_1", "token", runner).env.CHUNK_TRUSTED_EDGES).toBe("10.231.0.2");
   expect(spec(Workload.GATEWAY).env.CHUNK_TRUSTED_EDGES).toBe("10.231.0.2");
   expect(spec(Workload.JVM).env).not.toHaveProperty("CHUNK_TRUSTED_EDGES");
-  expect(coreMachineSpec(options, "env_1", "token").env.CHUNK_OFFLINE_LOGINS).toBe("1");
+  expect(coreMachineSpec(options, "env_1", "token", runner).env.CHUNK_OFFLINE_LOGINS).toBe("1");
   expect(spec(Workload.GATEWAY).env.CHUNK_OFFLINE_LOGINS).toBe("1");
   expect(spec(Workload.JVM).env).not.toHaveProperty("CHUNK_OFFLINE_LOGINS");
-  const plain = coreMachineSpec({ ...options, trustedEdges: undefined, offlineLogins: false }, "env_1", "token").env;
+  const plain = coreMachineSpec(
+    { ...options, trustedEdges: undefined, offlineLogins: false },
+    "env_1",
+    "token",
+    runner,
+  ).env;
   expect(plain).not.toHaveProperty("CHUNK_TRUSTED_EDGES");
   expect(plain).not.toHaveProperty("CHUNK_OFFLINE_LOGINS");
 });
@@ -124,12 +131,12 @@ test("only core machines get the suspend time, and only when one is configured",
     suspendAfterSeconds: 300,
   };
   const request = { environment_id: "env_1", request_id: "cap", memory_mib: 512, java_version: 25 } as CapacityRow;
-  expect(coreMachineSpec(options, "env_1", "token").env.CHUNK_SUSPEND_AFTER_SECONDS).toBe("300");
+  expect(coreMachineSpec(options, "env_1", "token", runner).env.CHUNK_SUSPEND_AFTER_SECONDS).toBe("300");
   for (const workload of [Workload.GATEWAY, Workload.JVM]) {
     const spec = capacityMachineSpec(options, { ...request, workload }, { coreHost: "10.0.0.2", credential: "" });
     expect(spec.env).not.toHaveProperty("CHUNK_SUSPEND_AFTER_SECONDS");
   }
-  const awake = coreMachineSpec({ ...options, suspendAfterSeconds: undefined }, "env_1", "token").env;
+  const awake = coreMachineSpec({ ...options, suspendAfterSeconds: undefined }, "env_1", "token", runner).env;
   expect(awake).not.toHaveProperty("CHUNK_SUSPEND_AFTER_SECONDS");
 });
 
@@ -636,7 +643,9 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
       throw new Error("crashed");
     };
     try {
-      await expect(provider.create(coreMachineSpec(options, environmentId, "token"))).rejects.toThrow("crashed");
+      await expect(provider.create(coreMachineSpec(options, environmentId, "token", runner))).rejects.toThrow(
+        "crashed",
+      );
     } finally {
       hooks.creating = undefined;
     }

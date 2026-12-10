@@ -34,8 +34,6 @@ export interface ReconcilerOptions extends MachineOptions {
   timeouts: ProviderTimeouts;
   /** How long a capacity request retries transient provider failures before it fails. */
   capacityRetryMs: number;
-  /** The key function runners check cores' credentials with; unset, cores run backend functions in process. */
-  runnerKey?: string | undefined;
 }
 
 const environmentColumns = {
@@ -330,13 +328,11 @@ async function runCore(run: Run, environment: EnvironmentRow, active: CapacityRo
   const id = environment.id;
   const thisEnvironment = eq(environments.id, id);
   // Ensured on every run, like core's own machine, so a runner that went away is brought back.
-  const runner =
-    options.runnerKey === undefined
-      ? undefined
-      : {
-          endpoint: await provider.ensureRunner(id, runnerSpec(options, options.runnerKey)),
-          credential: runnerCredential(options.runnerKey, id),
-        };
+  const { runnerKey } = deps.keys;
+  const runner = {
+    endpoint: await provider.ensureRunner(id, runnerSpec(options, runnerKey)),
+    credential: runnerCredential(runnerKey, id),
+  };
   const observed = environment.machine_id ? await provider.status(environment.machine_id) : undefined;
   let core =
     observed && observed.state !== "missing" ? observed : await createCore(deps, options, fenced, environment, runner);
@@ -535,7 +531,7 @@ async function createCore(
   options: ReconcilerOptions,
   fenced: Fence,
   environment: EnvironmentRow,
-  runner: FunctionRunner | undefined,
+  runner: FunctionRunner,
 ) {
   const { keys } = deps;
   const context = `machine-token/${environment.id}`;

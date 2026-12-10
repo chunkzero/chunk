@@ -51,10 +51,6 @@ services:
       CHUNK_MACHINE_SUSPEND_AFTER_SECONDS: "600"
 ```
 
-Environments run their backend functions in process. Management can run them on a shared
-[function runner](../../crates/chunk-runner/README.md) instead (`CHUNK_MACHINE_FUNCTION_RUNNER`), but on one host that
-only adds a hop: the runner shares the host's CPUs with the cores it would serve.
-
 An S3-compatible bucket for release archives (the `CHUNK_RELEASE_STORE_*` variables) and log storage (the
 `CHUNK_LOG_STORE_*` variables) are added the same way.
 
@@ -106,10 +102,10 @@ with offline test players, and removes everything it created. It refuses to run 
 
 ## Stopping
 
-Environments' machines are not part of the Compose project: they keep running without management, and they keep the
-`chunk` network in use. To take the install down, delete every environment first. Note each environment's ID before you
-do, since the cleanup below finds leftovers by it. Delete them with the CLI you logged in with, naming the project with
-`--project` if you have several:
+Environments' machines, and the [function runner](../../crates/chunk-runner/README.md) they share, are not part of the
+Compose project: they keep running without management, and they keep the `chunk` network in use. To take the install
+down, delete every environment first. Note each environment's ID before you do, since the cleanup below finds leftovers
+by it. Delete them with the CLI you logged in with, naming the project with `--project` if you have several:
 
 ```sh
 chunk environments  # note every ID
@@ -120,7 +116,7 @@ Deleting destroys an environment's machines and data, so without `--yes` the CLI
 a terminal. `--wait` returns once management reports the environment gone.
 
 Once management reports them gone, stop it so it starts nothing new, remove anything a provider call still in flight
-left behind, and take the stack down:
+left behind and the function runner, and take the stack down:
 
 ```sh
 cd deploy/compose  # from the repository root
@@ -130,10 +126,9 @@ for environment in $environments; do
   for container in $(docker ps -aq --filter "label=chunk.environment=$environment"); do docker rm -fv "$container"; done
   for volume in $(docker volume ls -q --filter "label=chunk.environment=$environment"); do docker volume rm "$volume"; done
 done
+for container in $(docker ps -aq --filter label=chunk.workload=runner); do docker rm -fv "$container"; done
 docker compose down
 ```
 
-If you turned on the function runner, also `docker rm -f` the `chunk-runner-*` container before `compose down`, since it
-keeps the network in use too. With Podman, write `podman` for `docker`. Add `-v` to `compose down` only once no
-environment remains: it deletes the database and stored releases, including the install ID that management uses to
-recognize and clean up its own machines.
+With Podman, write `podman` for `docker`. Add `-v` to `compose down` only once no environment remains: it deletes the
+database and stored releases, including the install ID that management uses to recognize and clean up its own machines.

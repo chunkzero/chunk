@@ -22,12 +22,13 @@ belongs on a private, encrypted network.
 
 ## Deployment
 
-The runner is the [environment image](../chunk-environment/README.md#container-image)'s `chunk-runner` command. With
-`CHUNK_MACHINE_FUNCTION_RUNNER=1`, [management](../../packages/management/README.md#machines) has its provider run
-runners, generates and keeps the key, and gives each core the runner's endpoint and the environment's credential as
-`CHUNK_FUNCTION_RUNNER` and `CHUNK_FUNCTION_RUNNER_CREDENTIAL`. The Docker provider runs one runner per install; another
-provider may place them however it likes, such as one next to each group of cores. A single environment gains nothing
-from a separate runner, so [`deploy/compose`](../../deploy/compose/README.md) and `chunk dev` run functions in process.
+The runner is the [environment image](../chunk-environment/README.md#container-image)'s `chunk-runner` command.
+[Management](../../packages/management/README.md#machines) has its provider run runners for every core it creates,
+derives the key from its secret key, and gives each core the runner's endpoint and the environment's credential as
+`CHUNK_FUNCTION_RUNNER` and `CHUNK_FUNCTION_RUNNER_CREDENTIAL`. The Docker provider, which
+[`deploy/compose`](../../deploy/compose/README.md) uses, runs one runner per install; another provider may place them
+however it likes, such as one next to each group of cores. `chunk dev`, and a core started without those variables, run
+functions in process.
 
 ## Limits
 

@@ -1,1 +1,0 @@
-ALTER TABLE "installation" ADD COLUMN "runner_key" "bytea";

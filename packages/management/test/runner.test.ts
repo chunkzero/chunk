@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
+import { deriveKeys } from "../src/crypto.ts";
 import { coreMachineName } from "../src/environments/machines.ts";
 import { reconcile, takeLeadership } from "../src/environments/reconciler.ts";
-import { runnerCredential, runnerKey } from "../src/environments/runner.ts";
+import { runnerCredential } from "../src/environments/runner.ts";
 import { fakeProvider } from "./fake-provider.ts";
 import {
   createEnvironment,
@@ -20,6 +21,12 @@ test("credentials match the runner's", () => {
   );
 });
 
+test("the runner key derives from the secret key alone", () => {
+  const secret = new Uint8Array(32).fill(7);
+  expect(deriveKeys(secret).runnerKey).toBe(deriveKeys(secret).runnerKey);
+  expect(deriveKeys(new Uint8Array(32)).runnerKey).not.toBe(deriveKeys(secret).runnerKey);
+});
+
 describe.skipIf(!databaseUrl)("function runners", () => {
   let h: Harness;
   beforeAll(async () => {
@@ -27,15 +34,9 @@ describe.skipIf(!databaseUrl)("function runners", () => {
   });
   afterAll(() => h.close());
 
-  test("the key is generated once and kept", async () => {
-    const key = await runnerKey(h.db, h.keys);
-    expect(key.length).toBeGreaterThanOrEqual(32);
-    expect(await runnerKey(h.db, h.keys)).toBe(key);
-  });
-
   test("cores get the runner the provider ensures, with their own credential", async () => {
     const { provider, machines, runners } = fakeProvider();
-    const key = await runnerKey(h.db, h.keys);
+    const key = h.keys.runnerKey;
     const options = {
       provider,
       image: "chunk/environment:test",
@@ -45,7 +46,6 @@ describe.skipIf(!databaseUrl)("function runners", () => {
       corePort: 7070,
       trustedEdges: undefined,
       offlineLogins: false,
-      runnerKey: key,
       ...reconcilerLimits,
     };
     const { projectId, environmentId } = await createEnvironment(h);
