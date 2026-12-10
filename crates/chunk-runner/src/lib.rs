@@ -73,6 +73,14 @@ impl Config {
     }
 }
 
+/// The runtime a runner serves on: a worker thread for each instance that may run at once, and one more, so busy guests
+/// never hold back the runner's I/O.
+/// # Errors
+/// Reports a runtime that can't start.
+pub fn runtime(config: &Config) -> io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread().worker_threads(config.running + 1).enable_all().build()
+}
+
 /// A runner's shared state: its modules, environments and instance budget.
 pub struct Runner {
     shared: Arc<stream::Shared>,

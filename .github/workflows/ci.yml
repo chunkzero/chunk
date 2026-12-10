@@ -53,6 +53,13 @@ jobs:
       - run: node scripts/install-typescript.mjs
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      # Reruns the workspace build's backend tests with their functions on a runner. `cargo test -p` would resolve
+      # other features and rebuild.
+      - name: Run the backend tests on a function runner
+        run: |
+          tests=$(cargo test --workspace --no-run --message-format=json \
+            | jq -r 'select(.reason == "compiler-artifact" and .target.name == "chunk_backend" and .profile.test) | .executable')
+          CHUNK_TEST_FUNCTION_RUNNER=1 "$tests"
       - run: cargo test -p chunk-proxy --no-default-features
 
   licenses:

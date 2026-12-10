@@ -5,6 +5,7 @@ use std::{
     collections::HashMap,
     io,
     sync::{Arc, Mutex, PoisonError},
+    time::Duration,
 };
 
 use bytes::Bytes;
@@ -41,6 +42,7 @@ impl Modules {
         let config = chunk_wasm::Config {
             max_memory: chunk_contract::MODULE_MEMORY_BYTES,
             max_message_bytes: chunk_contract::MODULE_MESSAGE_BYTES,
+            epoch_tick: Duration::from_millis(1),
             ..chunk_wasm::Config::default()
         };
         let runtime = chunk_wasm::Runtime::new(&config).map_err(io::Error::other)?;
