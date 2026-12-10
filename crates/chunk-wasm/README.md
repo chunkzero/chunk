@@ -24,7 +24,8 @@ The embedder implements `Host` for each call: `call(op, request)` serves `chunk.
 `time` and `random` answer the WASI clock and random functions, so mutations can be deterministic; `random` may refuse,
 which fails the call with `Host`. `call` receives the largest reply the call accepts and must refuse to build a bigger
 one. Its future is polled on the call's fiber stack, so it must not block, and deep or heavy work belongs on a spawned
-task that it awaits.
+task that it awaits. A busy guest yields to the executor at each epoch tick; `preempt` may return a future to await
+instead, so the embedder can make it wait its turn.
 
 ## Limits
 

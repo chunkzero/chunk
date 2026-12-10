@@ -56,6 +56,18 @@ message Invoke {
   uint64 seed = 6;
   // How long the invocation may run, from when the runner receives it, including any wait for capacity.
   uint32 timeout_ms = 7;
+  // Required; an Invoke without one ends the stream.
+  Class class = 8;
+}
+
+// Which of its environment's instance budgets an invocation draws from, so actions waiting on slow effects never hold
+// back its queries and mutations.
+enum Class {
+  CLASS_UNSPECIFIED = 0;
+  // A query or mutation, which waits only on its core's reads and writes.
+  CLASS_TRANSACTION = 1;
+  // An action or hook, which may wait on effects such as fetches and sleeps.
+  CLASS_ACTION = 2;
 }
 
 // The core's reply to a Call event.

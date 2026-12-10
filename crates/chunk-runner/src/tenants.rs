@@ -1,11 +1,12 @@
-//! Each environment's share of the runner: its instance slots, which every stream of that environment draws from, the
-//! streams it may open and the module bytes it may have loading.
+//! Each environment's share of the runner: its live instance slots for each class, which every stream of that
+//! environment draws from, the streams it may open and the module bytes it may have loading.
 
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, PoisonError, Weak},
 };
 
+use chunk_proto::runner::v1::Class;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// The module bytes one environment may have uploaded and not yet compiled, across its streams, and every compile
@@ -13,7 +14,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 const LOAD_BYTES: usize = 2 * chunk_contract::MODULE_BYTES;
 
 pub(crate) struct Tenant {
-    pub slots: Arc<Semaphore>,
+    transactions: Arc<Semaphore>,
+    actions: Arc<Semaphore>,
     streams: Arc<Semaphore>,
     /// One permit per byte of an upload, held from its arrival until its compile ends or it is dropped unstarted.
     loads: Arc<Semaphore>,
@@ -27,6 +29,11 @@ pub(crate) struct Charge {
 }
 
 impl Tenant {
+    /// The environment's live slots for invocations of `class`.
+    pub fn slots(&self, class: Class) -> &Arc<Semaphore> {
+        if class == Class::Transaction { &self.transactions } else { &self.actions }
+    }
+
     /// One of the environment's streams, if it has one free.
     pub fn stream(self: &Arc<Self>) -> Option<Charge> {
         let permit = self.streams.clone().try_acquire_owned().ok()?;
@@ -59,7 +66,8 @@ impl Tenants {
         }
         live.retain(|_, tenant| tenant.strong_count() > 0);
         let tenant = Arc::new(Tenant {
-            slots: Arc::new(Semaphore::new(self.slots)),
+            transactions: Arc::new(Semaphore::new(self.slots)),
+            actions: Arc::new(Semaphore::new(self.slots)),
             streams: Arc::new(Semaphore::new(self.streams)),
             loads: Arc::new(Semaphore::new(LOAD_BYTES)),
         });

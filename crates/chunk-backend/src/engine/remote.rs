@@ -9,6 +9,7 @@ use std::{
 };
 
 use bytes::Bytes;
+pub(crate) use chunk_proto::runner::v1::Class;
 use chunk_proto::runner::v1::{Event, Invoke, Outcome, Reason, Reply, attach_request, event::Kind, outcome};
 use chunk_wasm::{CallError, Clock, Host, HostError, LogStream};
 use sha2::{Digest, Sha256};
@@ -22,6 +23,7 @@ const LOAD_TIMEOUT: Duration = Duration::from_mins(1);
 
 /// What one call runs.
 pub(crate) struct Request<'a> {
+    pub class: Class,
     pub function: &'a str,
     pub arguments: &'a [u8],
     pub timestamp: i64,
@@ -123,6 +125,7 @@ impl Module {
             timestamp: request.timestamp,
             seed: request.seed,
             timeout_ms: u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX),
+            class: request.class.into(),
         })?;
         let invocation = Invocation { connection, id };
         let mut seen = 0;
