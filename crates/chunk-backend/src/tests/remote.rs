@@ -19,6 +19,7 @@ const KEY: &[u8] = b"test runner key";
 /// A runner serving on its own threads, as a separate process would.
 pub(crate) struct TestRunner {
     address: SocketAddr,
+    config: chunk_runner::Config,
     runner: Arc<chunk_runner::Runner>,
     stop: CancellationToken,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -26,16 +27,20 @@ pub(crate) struct TestRunner {
 
 impl TestRunner {
     pub fn start() -> Self {
-        Self::bind(SocketAddr::from(([127, 0, 0, 1], 0)), chunk_runner::Config::new(KEY.to_vec()))
+        Self::with(config())
+    }
+
+    pub fn with(config: chunk_runner::Config) -> Self {
+        Self::bind(SocketAddr::from(([127, 0, 0, 1], 0)), config)
     }
 
     fn bind(address: SocketAddr, config: chunk_runner::Config) -> Self {
-        let runner = Arc::new(chunk_runner::Runner::new(config).unwrap());
+        let runtime = chunk_runner::runtime(&config).unwrap();
+        let runner = Arc::new(chunk_runner::Runner::new(config.clone()).unwrap());
         let stop = CancellationToken::new();
         let (bound, address_of) = std::sync::mpsc::channel();
         let (serving, stopping) = (runner.clone(), stop.clone());
         let thread = std::thread::spawn(move || {
-            let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
             runtime.block_on(async {
                 let listener = tokio::net::TcpListener::bind(address).await.unwrap();
                 bound.send(listener.local_addr().unwrap()).unwrap();
@@ -43,13 +48,13 @@ impl TestRunner {
             });
         });
         let address = address_of.recv().unwrap();
-        Self { address, runner, stop, thread: Some(thread) }
+        Self { address, config, runner, stop, thread: Some(thread) }
     }
 
     /// Stops the runner, ending its streams at once, and starts a new one with no modules at the same address.
     pub fn restart(&mut self) {
         self.shut_down();
-        *self = Self::bind(self.address, chunk_runner::Config::new(KEY.to_vec()));
+        *self = Self::bind(self.address, self.config.clone());
     }
 
     pub fn shut_down(&mut self) {
@@ -60,8 +65,13 @@ impl TestRunner {
     }
 
     pub fn executor(&self) -> Executor {
+        self.executor_as("test")
+    }
+
+    /// Runs modules here as `environment`, with its credential.
+    pub fn executor_as(&self, environment: &str) -> Executor {
         let endpoint = format!("http://{}", self.address);
-        Executor::Remote { endpoint, credential: chunk_runner::credential(KEY, "test") }
+        Executor::Remote { endpoint, credential: chunk_runner::credential(KEY, environment) }
     }
 
     pub fn live(&self) -> usize {
@@ -70,8 +80,13 @@ impl TestRunner {
 
     /// A backend over `store` whose modules run on this runner.
     pub fn backend(&self, store: SqliteStore) -> Backend {
-        let effects = ActionEffects::new("test".into()).unwrap().with_executor(self.executor());
-        Backend::with_action_effects("test".into(), Box::new(store), effects).unwrap()
+        self.backend_as("test", store)
+    }
+
+    /// `environment`'s backend over `store`, whose modules run on this runner.
+    pub fn backend_as(&self, environment: &str, store: SqliteStore) -> Backend {
+        let effects = ActionEffects::new(environment.into()).unwrap().with_executor(self.executor_as(environment));
+        Backend::with_action_effects(environment.into(), Box::new(store), effects).unwrap()
     }
 }
 
@@ -81,13 +96,18 @@ impl Drop for TestRunner {
     }
 }
 
+/// A runner's default limits, under the key test credentials are signed with.
+pub(crate) fn config() -> chunk_runner::Config {
+    chunk_runner::Config::new(KEY.to_vec())
+}
+
 /// Where tests' modules run unless a test says: in process, or on one runner the test process shares when
 /// `CHUNK_TEST_FUNCTION_RUNNER` is set, so the whole suite can run remotely.
 pub(crate) fn ambient() -> Executor {
     static RUNNER: OnceLock<Option<TestRunner>> = OnceLock::new();
     let runner = RUNNER.get_or_init(|| {
         std::env::var_os("CHUNK_TEST_FUNCTION_RUNNER").map(|_| {
-            let mut config = chunk_runner::Config::new(KEY.to_vec());
+            let mut config = config();
             config.instances = 256;
             config.instances_per_environment = 256;
             config.streams_per_environment = 1024;

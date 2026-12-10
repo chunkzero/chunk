@@ -962,3 +962,4 @@ mod migrations;
 mod readiness;
 pub(crate) mod remote;
 mod subscriptions;
+mod tenants;
