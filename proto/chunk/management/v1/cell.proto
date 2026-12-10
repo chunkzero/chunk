@@ -136,6 +136,9 @@ message CoreReport {
   // Why the core isn't running as desired: why it failed, or why its last
   // start didn't.
   string message = 9;
+  // The slot port the core's process listens at; zero while it has no
+  // process. Management reuses a port only once no process holds it.
+  uint32 slot_port = 10;
 }
 
 enum CoreState {
@@ -178,3 +181,98 @@ enum CoreExitReason {
 }
 
 message ReportCoresResponse {}
+
+// The cells that run environments' cores, for operators. Only a caller that
+// reaches every project, such as the operator's token, may call it; others
+// get PERMISSION_DENIED.
+service CellAdminService {
+  // Lists every cell, oldest first.
+  rpc ListCells(ListCellsRequest) returns (ListCellsResponse);
+  // A cell and the cores it holds.
+  rpc GetCell(GetCellRequest) returns (GetCellResponse);
+  // Marks a cell draining, as management also does to the emptiest of several
+  // idle cells and to cells on an older environment image. A draining cell
+  // takes no new cores. Its sleeping cores leave it at once, its awake cores at
+  // their next sleep, and the rest are restarted elsewhere at the drain
+  // deadline; once empty, the cell is destroyed. Without a log store cores
+  // can't leave their cell, so it is destroyed only once no environment is
+  // left on it. Idempotent: draining a draining cell keeps its deadline.
+  rpc DrainCell(DrainCellRequest) returns (DrainCellResponse);
+}
+
+message Cell {
+  string id = 1;
+  // The provider machine's name.
+  string machine_name = 2;
+  CellState state = 3;
+  // What awake cores' memory limits may add up to.
+  uint32 memory_mib = 4;
+  // memory_mib less the limits of the cores it runs or should run.
+  uint32 free_memory_mib = 5;
+  // How much its cores' state directories may take before sleeping cores'
+  // local stores are evicted, least recently used first.
+  uint32 disk_mib = 6;
+  // What its cores' state directories take, as last reported.
+  uint64 disk_bytes = 7;
+  // Environments assigned to it, and how many of those are awake.
+  uint32 assigned_cores = 8;
+  uint32 awake_cores = 9;
+  // The environment image it was created with.
+  string image = 10;
+  // What its agent last said: its version, address and enforcement.
+  string version = 11;
+  string address = 12;
+  CellEnforcement enforcement = 13;
+  string enforcement_message = 14;
+  // Unset until its agent reports.
+  google.protobuf.Timestamp report_time = 15;
+  // Set once the reconciler sees the cell draining: when its remaining awake
+  // cores are restarted elsewhere.
+  google.protobuf.Timestamp drain_deadline = 16;
+  google.protobuf.Timestamp create_time = 17;
+}
+
+enum CellState {
+  CELL_STATE_UNSPECIFIED = 0;
+  // Takes new cores.
+  CELL_STATE_ACTIVE = 1;
+  // Takes none, and is destroyed once empty.
+  CELL_STATE_DRAINING = 2;
+}
+
+// One core a cell holds or should hold.
+message CellCoreStatus {
+  string environment_id = 1;
+  // Whether management assigns the core to the cell; a core the cell still
+  // reports after leaving it is not assigned.
+  bool assigned = 2;
+  // Whether the core should run there.
+  bool running = 3;
+  uint32 memory_mib = 4;
+  // What the agent last reported; unset when it reported nothing for it.
+  CoreReport report = 5;
+}
+
+message ListCellsRequest {}
+
+message ListCellsResponse {
+  repeated Cell cells = 1;
+}
+
+message GetCellRequest {
+  string cell_id = 1;
+}
+
+message GetCellResponse {
+  Cell cell = 1;
+  // By environment ID.
+  repeated CellCoreStatus cores = 2;
+}
+
+message DrainCellRequest {
+  string cell_id = 1;
+}
+
+message DrainCellResponse {
+  Cell cell = 1;
+}

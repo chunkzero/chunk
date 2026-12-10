@@ -44,6 +44,9 @@ describe.skipIf(!databaseUrl)("function runners", () => {
       managementUrl: h.url,
       cellMemoryMib: 4096,
       cellsMax: 1,
+      cellDiskMib: 32_768,
+      cellHeadroomPercent: 0,
+      cellDrainSeconds: 3600,
       corePort: 7070,
       ...reconcilerLimits,
     };

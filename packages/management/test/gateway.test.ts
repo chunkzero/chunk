@@ -51,6 +51,9 @@ describe.skipIf(!databaseUrl)("GatewayService and LogService", () => {
       managementUrl: h.url,
       cellMemoryMib: 1 << 20,
       cellsMax: 1,
+      cellDiskMib: 32_768,
+      cellHeadroomPercent: 0,
+      cellDrainSeconds: 3600,
       corePort: 7070,
       ...reconcilerLimits,
     };

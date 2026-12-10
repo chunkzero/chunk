@@ -16,8 +16,9 @@ export interface CellRun {
 
 /**
  * Keeps cell `cellId`'s machine created and running, with the token saved when the cell was recorded, and the function
- * runner beside it, whose endpoint its cores get. A cell whose machine went missing is created again under its name,
- * with an empty volume: its cores restore from their logs.
+ * runner beside it, whose endpoint its cores get. A cell whose machine went missing is created again under its name, on
+ * the configured image, with its volume if that is still there and an empty one otherwise: its cores then restore from
+ * their logs.
  */
 export async function keepCell({ deps, options, fenced }: CellRun, cellId: string): Promise<void> {
   const { db, keys } = deps;
@@ -29,7 +30,9 @@ export async function keepCell({ deps, options, fenced }: CellRun, cellId: strin
   if (!machine) {
     const token = new TextDecoder().decode(await keys.cipher.open(cell.token, cellTokenContext(cellId)));
     const created = await provider.create(cellSpec(options, cell, token));
-    await fenced((tx) => tx.update(cells).set({ machine_id: created.id }).where(eq(cells.id, cellId)));
+    await fenced((tx) =>
+      tx.update(cells).set({ machine_id: created.id, image: options.image }).where(eq(cells.id, cellId)),
+    );
     machine = created;
   }
   if (machine.state !== "running") await provider.start(machine.id);

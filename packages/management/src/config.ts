@@ -40,8 +40,14 @@ export interface Machines {
   managementUrl: string;
   /** Each cell's memory, which its cores' limits share. */
   cellMemoryMib: number;
-  /** How many cells the reconciler creates at most; unset, 1 with the Docker provider and unbounded otherwise. */
+  /** What each cell's cores' state directories may take before sleepers' local stores are evicted. */
+  cellDiskMib: number;
+  /** How many active cells the reconciler keeps at most; unset, 1 with the Docker provider and unbounded otherwise. */
   cellsMax: number | undefined;
+  /** The share of the fleet's memory, in percent, kept free beyond the largest core's limit. */
+  cellHeadroomPercent: number;
+  /** How long a draining cell's awake cores may stay before they are restarted elsewhere. */
+  cellDrainSeconds: number;
   /** The first core slot port on each cell. */
   corePort: number;
   /** How long an environment stays idle before it sleeps, until a player logs in; unset, environments never sleep. */
@@ -135,7 +141,10 @@ function machinesOf(env: Env, publicUrl: string): Machines | undefined {
     jvmImage,
     managementUrl: env.CHUNK_MACHINE_MANAGEMENT_URL ?? publicUrl,
     cellMemoryMib: positive(env, "CHUNK_CELL_MEMORY_MIB", 4096),
+    cellDiskMib: positive(env, "CHUNK_CELL_DISK_MIB", 32_768),
     cellsMax: env.CHUNK_CELLS_MAX ? positive(env, "CHUNK_CELLS_MAX", 1) : undefined,
+    cellHeadroomPercent: percent(env, "CHUNK_CELL_HEADROOM_PERCENT", 10),
+    cellDrainSeconds: positive(env, "CHUNK_CELL_DRAIN_SECONDS", 3600),
     corePort: positive(env, "CHUNK_CORE_PORT", defaultCorePort),
     suspendAfterSeconds: env.CHUNK_MACHINE_SUSPEND_AFTER_SECONDS
       ? positive(env, "CHUNK_MACHINE_SUSPEND_AFTER_SECONDS", 0)
@@ -209,6 +218,12 @@ function gatewaysOf(env: Env): Gateways | undefined {
 function positive(env: Env, name: string, fallback: number): number {
   const value = Number(env[name] ?? fallback);
   if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${name} must be a positive integer`);
+  return value;
+}
+
+function percent(env: Env, name: string, fallback: number): number {
+  const value = Number(env[name] ?? fallback);
+  if (!Number.isSafeInteger(value) || value < 0 || value > 100) throw new Error(`${name} must be from 0 to 100`);
   return value;
 }
 

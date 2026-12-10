@@ -96,6 +96,7 @@ export function cellService(deps: Deps): Partial<ServiceImpl<typeof CellService>
               message: core.message,
               exit_reason: core.lastExit?.reason ?? 0,
               exit_time: core.lastExit?.time ? timestampDate(core.lastExit.time) : null,
+              slot_port: core.slotPort,
             },
           ];
         }),

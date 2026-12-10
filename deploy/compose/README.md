@@ -52,6 +52,25 @@ services:
 An S3-compatible bucket for release archives (the `CHUNK_RELEASE_STORE_*` variables) and log storage (the
 `CHUNK_LOG_STORE_*` variables) are added the same way.
 
+## Cells
+
+Every environment's core runs as a process in one container, the cell, `chunk-cell-<install>-<number>`, which management
+creates when an environment first wakes. Each core may use 256 MiB, and the cores awake at once share
+`CHUNK_CELL_MEMORY_MIB` less 256 MiB; a wake that doesn't fit waits until another environment sleeps. Raise
+`CHUNK_CELL_MEMORY_MIB` in `.env` to run more environments at once. A sleeping environment's core stops and takes no
+memory, but keeps its data on the cell's volume.
+
+Without log storage that volume is the only copy of every environment's data, and environments never leave the cell.
+Changing `CHUNK_ENVIRONMENT_IMAGE` then doesn't replace the cell on its own: once no environment is awake, remove the
+cell's container, but not its volume (`docker rm -f chunk-cell-...`), and management creates it again on the new image
+with the same volume. With log storage, changing the image drains the cell: management creates a cell on the new image,
+sleeping environments move to it at once, awake ones at their next sleep, and an hour later (`CHUNK_CELL_DRAIN_SECONDS`)
+the rest are restarted there; then the old cell and its volume are removed. Its local copies also make room for
+themselves: when the cores' data passes 90% of `CHUNK_CELL_DISK_MIB` (32 GiB), the least recently used sleepers' copies
+are dropped and restored from the bucket at their next wake.
+
+The dashboard's Cells page, linked from the projects list, shows the cell, its cores and their usage, and can drain it.
+
 ## Reaching management
 
 The dashboard is at `CHUNK_PUBLIC_URL`, `http://localhost:8080` by default; sign in with the operator token from `.env`.

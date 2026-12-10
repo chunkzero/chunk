@@ -1,6 +1,8 @@
 import { createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
 
 import { Layout } from "./components/layout.tsx";
+import { Cell } from "./routes/cell.tsx";
+import { Cells } from "./routes/cells.tsx";
 import { Environment } from "./routes/environment.tsx";
 import { Deployments } from "./routes/environment/deployments.tsx";
 import { Domains } from "./routes/environment/domains.tsx";
@@ -42,6 +44,8 @@ export const routeTree = rootRoute.addChildren([
     component: SignedIn,
   }),
   createRoute({ getParentRoute: () => rootRoute, path: "/p/$project", component: Project }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/cells", component: Cells }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/cells/$cell", component: Cell }),
   environmentRoute.addChildren([
     section("/", Deployments),
     section("logs", Logs),

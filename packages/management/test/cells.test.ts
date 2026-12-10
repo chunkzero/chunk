@@ -3,11 +3,20 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Code } from "@connectrpc/connect";
 
 import { chooseCell } from "../src/cells/placement.ts";
+import { chooseDrain, chooseEvictions } from "../src/cells/scaling.ts";
 import { cellTokenContext, coreTokenContext } from "../src/cells/store.ts";
 import { reconcile, type ReconcilerOptions, takeLeadership } from "../src/environments/reconciler.ts";
 import { runnerCredential } from "../src/environments/runner.ts";
-import { CellEnforcement, CellService, CoreState } from "../src/gen/chunk/management/v1/cell_pb.ts";
+import { AuthService } from "../src/gen/chunk/management/v1/auth_pb.ts";
+import {
+  CellAdminService,
+  CellEnforcement,
+  CellService,
+  CellState,
+  CoreState,
+} from "../src/gen/chunk/management/v1/cell_pb.ts";
 import { CapacityState, EnvironmentService, Workload } from "../src/gen/chunk/management/v1/environment_pb.ts";
+import { ProjectService } from "../src/gen/chunk/management/v1/projects_pb.ts";
 import type { LogStoreIssuer } from "../src/logstore/issuer.ts";
 import { fakeProvider } from "./fake-provider.ts";
 import {
@@ -37,17 +46,125 @@ test("a waking core goes home when there is room, else to the fullest cell it fi
   expect(chooseCell([{ id: "d", seq: 4n, free_mib: 256 }, ...rooms], null, 256, true)).toBe("a");
 });
 
+test("scaling down drains the emptiest of several idle cells, only while the rest keep their headroom", () => {
+  const cell = (id: string, seq: bigint, free: number, cores: number) => ({
+    id,
+    seq,
+    memory_mib: 1000,
+    free_mib: free,
+    cores,
+  });
+  const busy = cell("busy", 1n, 200, 3);
+  expect(chooseDrain([busy, cell("a", 2n, 1000, 3), cell("b", 3n, 1000, 1)], 256, 10, true)).toBe("b");
+  // One idle cell stays as the fleet's headroom.
+  expect(chooseDrain([busy, cell("a", 2n, 1000, 0)], 256, 10, true)).toBeUndefined();
+  // Without it, the rest couldn't fit the largest core and 10% of their memory.
+  expect(chooseDrain([cell("a", 1n, 1000, 0), cell("b", 2n, 1000, 0)], 950, 10, true)).toBeUndefined();
+  // Cores can't leave without a log store, so only an empty cell drains.
+  expect(chooseDrain([busy, cell("a", 2n, 1000, 3), cell("b", 3n, 1000, 1)], 256, 10, false)).toBeUndefined();
+  expect(chooseDrain([cell("a", 2n, 1000, 3), cell("b", 3n, 1000, 0)], 256, 0, false)).toBe("b");
+});
+
+test("disk pressure evicts sleepers' local stores least recently used first, until back within 90%", () => {
+  const sleepers = [
+    { environment_id: "recent", disk_bytes: 30, stop_time: new Date(2_000) },
+    { environment_id: "old", disk_bytes: 40, stop_time: new Date(1_000) },
+    { environment_id: "unknown", disk_bytes: 10, stop_time: null },
+    { environment_id: "unmeasured", disk_bytes: 0, stop_time: null },
+  ];
+  expect(chooseEvictions(sleepers, 80, 100)).toEqual([]);
+  expect(chooseEvictions(sleepers, 100, 100)).toEqual(["unknown"]);
+  expect(chooseEvictions(sleepers, 100, 80)).toEqual(["unknown", "old"]);
+  expect(chooseEvictions(sleepers, 200, 80)).toEqual(["unknown", "old", "recent"]);
+});
+
+/** A deployed environment, placed by a pass, whose core attaches and can sleep and wake. */
+async function deployedIn(h: Harness, pass: () => Promise<void>) {
+  const { projectId, environmentId } = await createEnvironment(h);
+  await deployRelease(h, projectId, environmentId, "r1");
+  await pass();
+  const [row] = await h.sql<{ core_token: Uint8Array | null }[]>`
+    select core_token from environments where id = ${environmentId}`;
+  const sealed = row?.core_token ?? new Uint8Array();
+  const token = new TextDecoder().decode(await h.keys.cipher.open(sealed, coreTokenContext(environmentId)));
+  const client = h.client(EnvironmentService, token);
+  const aborts: AbortController[] = [];
+  let lease = 0n;
+  let sequence = 0n;
+  const revision = async () =>
+    (await h.sql<{ revision: bigint }[]>`select revision from environments where id = ${environmentId}`)[0]?.revision ??
+    0n;
+  /** A new core process attaches, as one does each time its cell starts it. */
+  const attach = async () => {
+    const abort = new AbortController();
+    aborts.push(abort);
+    const stream = client.attach({ instanceId: crypto.randomUUID(), core: true, epoch: 1n }, { signal: abort.signal });
+    ({ lease } = await next(stream[Symbol.asyncIterator]()));
+    sequence = 0n;
+    return lease;
+  };
+  const sleep = async () => {
+    await client.reportStatus({
+      lease,
+      sequence: ++sequence,
+      desiredRevision: await revision(),
+      readyToSuspend: true,
+    });
+    await pass();
+  };
+  const wake = async () => {
+    await h.sql`update environments set revision = revision + 1 where id = ${environmentId}`;
+    await pass();
+  };
+  return {
+    environmentId,
+    token,
+    client,
+    attach,
+    sleep,
+    wake,
+    lease: () => lease,
+    core: () => coreOf(h, environmentId),
+    close: () => {
+      for (const abort of aborts) abort.abort();
+    },
+  };
+}
+
+async function coreOf(h: Harness, environmentId: string) {
+  const [row] = await h.sql<{ cell_id: string | null; core_running: boolean; slot_port: number | null }[]>`
+    select cell_id, core_running, slot_port from environments where id = ${environmentId}`;
+  return row;
+}
+
+/** Cores may move between cells only with a log store, which these passes have. */
+const logStore: LogStoreIssuer = {
+  grant: () => Promise.reject(new Error("unused")),
+  readGrant: () => Promise.reject(new Error("unused")),
+  deleteEnvironment: async () => {},
+};
+
+/** The cell's agent reports `environmentId`'s core in `state`, with a process at `port` when given, or no core. */
+async function reportCore(
+  h: Harness,
+  cellId: string,
+  environmentId: string,
+  state: CoreState | undefined,
+  { port = 0, diskBytes = 0 } = {},
+) {
+  await h.sql`delete from cell_cores where cell_id = ${cellId} and environment_id = ${environmentId}`;
+  if (state === undefined) return;
+  await h.sql`
+    insert into cell_cores (cell_id, environment_id, state, failures, resident_bytes, cpu_micros, disk_bytes,
+      upload_lag_bytes, message, exit_reason, slot_port)
+    values (${cellId}, ${environmentId}, ${state}, 0, 0, 0, ${diskBytes}, 0, '', 0, ${port})`;
+}
+
 describe.skipIf(!databaseUrl)("cells", () => {
   let h: Harness;
   const { provider, machines, hooks } = fakeProvider();
   let options: ReconcilerOptions;
   let epoch = 0n;
-  /** Cores may move between cells only with a log store, which these passes have. */
-  const logStore: LogStoreIssuer = {
-    grant: () => Promise.reject(new Error("unused")),
-    readGrant: () => Promise.reject(new Error("unused")),
-    deleteEnvironment: async () => {},
-  };
   beforeAll(async () => {
     h = await startHarness({ suspendAfterSeconds: 300 });
     epoch = await takeLeadership(h.db);
@@ -59,6 +176,9 @@ describe.skipIf(!databaseUrl)("cells", () => {
       // Room for two cores of the default 256 MiB.
       cellMemoryMib: 768,
       cellsMax: 2,
+      cellDiskMib: 32_768,
+      cellHeadroomPercent: 0,
+      cellDrainSeconds: 3600,
       corePort: 7070,
       ...reconcilerLimits,
     };
@@ -67,72 +187,12 @@ describe.skipIf(!databaseUrl)("cells", () => {
 
   const pass = () => reconcile({ ...h.deps, logStore }, options, epoch);
 
-  async function coreOf(environmentId: string) {
-    const [row] = await h.sql<{ cell_id: string | null; core_running: boolean; slot_port: number | null }[]>`
-      select cell_id, core_running, slot_port from environments where id = ${environmentId}`;
-    return row;
-  }
-
   async function cellToken(cellId: string) {
     const [row] = await h.sql<{ token: Uint8Array }[]>`select token from cells where id = ${cellId}`;
     return new TextDecoder().decode(await h.keys.cipher.open(row?.token ?? new Uint8Array(), cellTokenContext(cellId)));
   }
 
-  /** A deployed environment, placed by a pass, whose core attaches and can sleep and wake. */
-  async function deployed() {
-    const { projectId, environmentId } = await createEnvironment(h);
-    await deployRelease(h, projectId, environmentId, "r1");
-    await pass();
-    const [row] = await h.sql<{ core_token: Uint8Array | null }[]>`
-      select core_token from environments where id = ${environmentId}`;
-    const sealed = row?.core_token ?? new Uint8Array();
-    const token = new TextDecoder().decode(await h.keys.cipher.open(sealed, coreTokenContext(environmentId)));
-    const client = h.client(EnvironmentService, token);
-    const aborts: AbortController[] = [];
-    let lease = 0n;
-    let sequence = 0n;
-    const revision = async () =>
-      (await h.sql<{ revision: bigint }[]>`select revision from environments where id = ${environmentId}`)[0]
-        ?.revision ?? 0n;
-    /** A new core process attaches, as one does each time its cell starts it. */
-    const attach = async () => {
-      const abort = new AbortController();
-      aborts.push(abort);
-      const stream = client.attach(
-        { instanceId: crypto.randomUUID(), core: true, epoch: 1n },
-        { signal: abort.signal },
-      );
-      ({ lease } = await next(stream[Symbol.asyncIterator]()));
-      sequence = 0n;
-      return lease;
-    };
-    const sleep = async () => {
-      await client.reportStatus({
-        lease,
-        sequence: ++sequence,
-        desiredRevision: await revision(),
-        readyToSuspend: true,
-      });
-      await pass();
-    };
-    const wake = async () => {
-      await h.sql`update environments set revision = revision + 1 where id = ${environmentId}`;
-      await pass();
-    };
-    return {
-      environmentId,
-      token,
-      client,
-      attach,
-      sleep,
-      wake,
-      lease: () => lease,
-      core: () => coreOf(environmentId),
-      close: () => {
-        for (const abort of aborts) abort.abort();
-      },
-    };
-  }
+  const deployed = () => deployedIn(h, pass);
 
   /** The cores cell `cellId` should run now, by environment. */
   async function running(cellId: string) {
@@ -141,15 +201,8 @@ describe.skipIf(!databaseUrl)("cells", () => {
     return rows.map(({ id }) => id);
   }
 
-  /** The cell's agent reports `environmentId`'s core in `state`, or none. */
-  async function report(cellId: string, environmentId: string, state: CoreState | undefined) {
-    await h.sql`delete from cell_cores where cell_id = ${cellId} and environment_id = ${environmentId}`;
-    if (state === undefined) return;
-    await h.sql`
-      insert into cell_cores (cell_id, environment_id, state, failures, resident_bytes, cpu_micros, disk_bytes,
-        upload_lag_bytes, message, exit_reason)
-      values (${cellId}, ${environmentId}, ${state}, 0, 0, 0, 0, 0, '', 0)`;
-  }
+  const report = (cellId: string, environmentId: string, state: CoreState | undefined) =>
+    reportCore(h, cellId, environmentId, state);
 
   test("CellService streams the cell's desired cores to its own agent alone, and keeps that agent's reports", async () => {
     const env = await deployed();
@@ -353,4 +406,122 @@ describe.skipIf(!databaseUrl)("cells", () => {
       )?.spec.name ?? ""
     );
   }
+});
+
+describe.skipIf(!databaseUrl)("draining cells", () => {
+  let h: Harness;
+  const { provider, machines } = fakeProvider();
+  let options: ReconcilerOptions;
+  let epoch = 0n;
+  beforeAll(async () => {
+    h = await startHarness({ suspendAfterSeconds: 300 });
+    epoch = await takeLeadership(h.db);
+    options = {
+      provider,
+      image: "chunk/environment:test",
+      jvmImage: "chunk-jvm:{java}",
+      managementUrl: h.url,
+      // Room for three cores of the default 256 MiB.
+      cellMemoryMib: 1024,
+      cellsMax: 2,
+      cellDiskMib: 32_768,
+      cellHeadroomPercent: 0,
+      cellDrainSeconds: 3600,
+      corePort: 7070,
+      ...reconcilerLimits,
+    };
+  });
+  afterAll(() => h.close());
+
+  const pass = () => reconcile({ ...h.deps, logStore }, options, epoch);
+  const report = (cellId: string, environmentId: string, state: CoreState | undefined, port = 0) =>
+    reportCore(h, cellId, environmentId, state, { port });
+  const cellOf = async (env: { core: () => Promise<{ cell_id: string | null } | undefined> }) =>
+    (await env.core())?.cell_id ?? null;
+
+  test("a draining cell sheds sleepers at once, awake cores as they sleep and the rest at its deadline, then goes", async () => {
+    const [e1, e2, e3] = [await deployedIn(h, pass), await deployedIn(h, pass), await deployedIn(h, pass)];
+    const a = (await cellOf(e1)) ?? "";
+    expect([await cellOf(e2), await cellOf(e3)]).toEqual([a, a]);
+    await h.sql`update cells set address = '10.0.1.5', instance_id = 'agent', report_time = now()`;
+    const [cellA] = await h.sql<{ machine_name: string }[]>`select machine_name from cells where id = ${a}`;
+    await e1.attach();
+    await e1.sleep();
+    await report(a, e1.environmentId, CoreState.STOPPED);
+    await report(a, e2.environmentId, CoreState.RUNNING, 7071);
+    await report(a, e3.environmentId, CoreState.RUNNING, 7072);
+
+    // Cells are the install's, so a token limited to one project can't see or drain them.
+    const { projectId } = await createEnvironment(h, "other");
+    const limited = await h.client(AuthService).createToken({ requestId: crypto.randomUUID(), name: "ci", projectId });
+    expect(await codeOf(h.client(CellAdminService, limited.secret).drainCell({ cellId: a }))).toBe(
+      Code.PermissionDenied,
+    );
+    const admin = h.client(CellAdminService);
+    expect((await admin.drainCell({ cellId: a })).cell?.state).toBe(CellState.DRAINING);
+    await pass();
+    // Its sleeper leaves at once, and with no active cell left another is recorded for the headroom.
+    expect(await cellOf(e1)).toBeNull();
+    expect([await cellOf(e2), await cellOf(e3)]).toEqual([a, a]);
+    const { cells } = await admin.listCells({});
+    expect(cells.map((cell) => cell.state)).toEqual([CellState.DRAINING, CellState.ACTIVE]);
+    expect(cells[0]?.drainDeadline).toBeDefined();
+
+    // An awake core leaves at its next sleep, once its process there is gone.
+    await e2.attach();
+    await e2.sleep();
+    await report(a, e2.environmentId, CoreState.STOPPING, 7071);
+    await pass();
+    expect(await cellOf(e2)).toBe(a);
+    await report(a, e2.environmentId, CoreState.STOPPED);
+    await pass();
+    expect(await cellOf(e2)).toBeNull();
+
+    // At the deadline the last awake core stops, and starts elsewhere only once its process here is gone.
+    await h.sql`update cells set drain_deadline = now() where id = ${a}`;
+    await pass();
+    expect(await e3.core()).toMatchObject({ cell_id: a, core_running: false });
+    await pass();
+    expect(await e3.core()).toMatchObject({ cell_id: a, core_running: false });
+    await report(a, e3.environmentId, CoreState.STOPPED);
+    await pass();
+    await pass();
+    const moved = await e3.core();
+    expect(moved?.cell_id).not.toBe(a);
+    expect(moved?.core_running).toBe(true);
+
+    // Empty, it is destroyed.
+    expect(await h.sql`select 1 from cells where id = ${a}`).toHaveLength(0);
+    expect(machines.has(cellA?.machine_name ?? "")).toBe(false);
+    for (const env of [e1, e2, e3]) env.close();
+  });
+
+  test("a slot port stays taken while its cell still reports a process at it", async () => {
+    const [b] = await h.sql<{ id: string }[]>`select id from cells`;
+    const cellId = b?.id ?? "";
+    await h.sql`update cells set address = '10.0.1.6', instance_id = 'agent', report_time = now()`;
+    const used = await h.sql<{ slot_port: number }[]>`select slot_port from environments where cell_id = ${cellId}`;
+    const ports = used.map(({ slot_port }) => slot_port);
+    const free = [7070, 7071, 7072].filter((port) => !ports.includes(port));
+    // A core that left the cell, still stopping at the lowest free port.
+    await report(cellId, "env_departed", CoreState.REMOVING, free[0]);
+    const env = await deployedIn(h, pass);
+    expect(await env.core()).toMatchObject({ cell_id: cellId, slot_port: free[1] });
+    env.close();
+  });
+
+  test("deleting an environment waits for its cell to drop its core, unless the cell went silent", async () => {
+    const [cell] = await h.sql<{ id: string }[]>`select id from cells`;
+    const cellId = cell?.id ?? "";
+    const env = await deployedIn(h, pass);
+    expect(await cellOf(env)).toBe(cellId);
+    await h.sql`update cells set instance_id = 'agent', report_time = now() where id = ${cellId}`;
+    await h.client(ProjectService).deleteEnvironment({ environmentId: env.environmentId });
+    await pass();
+    expect(await env.core()).toBeDefined();
+    await h.sql`update cells set report_time = now() - interval '5 minutes' where id = ${cellId}`;
+    await pass();
+    expect(await env.core()).toBeUndefined();
+    env.close();
+  });
 });

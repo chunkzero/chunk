@@ -110,3 +110,18 @@ export const useDomains = (environmentId: string) =>
         (response) => response.domains,
       ),
   });
+
+/** The install's cells; fails with PERMISSION_DENIED for callers that don't reach every project. */
+export const useCells = () =>
+  useQuery({
+    queryKey: ["cells"],
+    queryFn: async () => (await api.cells.listCells({})).cells,
+    refetchInterval: refreshMs,
+  });
+
+export const useCell = (cellId: string) =>
+  useQuery({
+    queryKey: ["cell", cellId],
+    queryFn: () => api.cells.getCell({ cellId }),
+    refetchInterval: refreshMs,
+  });

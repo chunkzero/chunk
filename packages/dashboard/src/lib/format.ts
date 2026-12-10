@@ -1,6 +1,7 @@
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 
+import { CellState, CoreState } from "../gen/chunk/management/v1/cell_pb.ts";
 import { DeploymentState, LogSeverity, LogSource } from "../gen/chunk/management/v1/common_pb.ts";
 import { DeploymentTrigger } from "../gen/chunk/management/v1/deployments_pb.ts";
 import { DomainState } from "../gen/chunk/management/v1/domains_pb.ts";
@@ -34,6 +35,22 @@ export const domainStatus: Record<DomainState, Status> = {
   [DomainState.UNSPECIFIED]: { label: "Unknown", tone: "muted" },
   [DomainState.PENDING_VERIFICATION]: { label: "Pending verification", tone: "warning" },
   [DomainState.VERIFIED]: { label: "Verified", tone: "success" },
+};
+
+export const cellStatus: Record<CellState, Status> = {
+  [CellState.UNSPECIFIED]: { label: "Unknown", tone: "muted" },
+  [CellState.ACTIVE]: { label: "Active", tone: "success" },
+  [CellState.DRAINING]: { label: "Draining", tone: "warning" },
+};
+
+export const coreStatus: Record<CoreState, Status> = {
+  [CoreState.UNSPECIFIED]: { label: "Unknown", tone: "muted" },
+  [CoreState.RUNNING]: { label: "Running", tone: "success" },
+  [CoreState.STOPPING]: { label: "Stopping", tone: "warning" },
+  [CoreState.STOPPED]: { label: "Stopped", tone: "muted" },
+  [CoreState.BACKOFF]: { label: "Backing off", tone: "warning" },
+  [CoreState.FAILED]: { label: "Failed", tone: "danger" },
+  [CoreState.REMOVING]: { label: "Removing", tone: "muted" },
 };
 
 export const triggerLabels: Record<DeploymentTrigger, string> = {

@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { AssetService } from "../gen/chunk/management/v1/assets_pb.ts";
 import { AuthService } from "../gen/chunk/management/v1/auth_pb.ts";
+import { CellAdminService } from "../gen/chunk/management/v1/cell_pb.ts";
 import { DeploymentService } from "../gen/chunk/management/v1/deployments_pb.ts";
 import { DomainService } from "../gen/chunk/management/v1/domains_pb.ts";
 import { LogService } from "../gen/chunk/management/v1/logs_pb.ts";
@@ -49,6 +50,7 @@ export const api = {
   secrets: createClient(SecretService, transport),
   domains: createClient(DomainService, transport),
   logs: createClient(LogService, transport),
+  cells: createClient(CellAdminService, transport),
 };
 
 const final = new Set([Code.Unauthenticated, Code.PermissionDenied, Code.NotFound, Code.InvalidArgument]);
