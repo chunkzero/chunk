@@ -1,0 +1,62 @@
+//! Ending a gateway's hold on its players: a newer login displaces its player's older claims, and core releases a
+//! gateway it can no longer hear from. Either withdraws the claims and cancels the moves pending from them, and the
+//! JVMs' reports, or reconciliation, release them.
+
+use crate::{
+    Control, Error, Result,
+    delivery::withdraw,
+    state::{Phase, State, Withdrawal},
+};
+
+impl Control {
+    /// Withdraws every open claim `gateway` holds, as once core can no longer hear from it, and returns how many it
+    /// withdrew.
+    /// # Errors
+    /// Reports a stopped store.
+    pub fn release_gateway(&self, gateway: &str) -> Result<usize> {
+        let state = self.state()?;
+        let open = |state: &State| -> Vec<String> {
+            let held = state.claims.iter().filter(|(_, claim)| claim.held_by(gateway) && claim.phase < Phase::Withdrawing);
+            held.map(|(operation, _)| operation.clone()).collect()
+        };
+        if open(&state).is_empty() {
+            return Ok(0);
+        }
+        self.update(|state| {
+            let operations = open(state);
+            for operation in &operations {
+                end(state, operation, None)?;
+            }
+            Ok(operations.len())
+        })
+    }
+}
+
+/// Withdraws the claims `player` owns so a newer login can take them over, returning whether they own any. The login
+/// waits until they're released.
+/// # Errors
+/// Refuses a seated player with [`crate::ALREADY_OWNED`], since no gateway holds them to disconnect.
+pub(crate) fn displace(state: &mut State, player: &str) -> Result<bool> {
+    let Some(owner) = state.players.get(player) else { return Ok(false) };
+    let owned: Vec<_> = [&owner.current, &owner.pending].into_iter().flatten().cloned().collect();
+    if owned.iter().any(|operation| state.claims.get(operation).is_none_or(|claim| claim.seating.is_some())) {
+        return Err(Error::Invalid(crate::ALREADY_OWNED));
+    }
+    for operation in &owned {
+        if state.claims[operation].phase < Phase::Withdrawing {
+            end(state, operation, Some(Withdrawal::Displaced))?;
+        }
+    }
+    Ok(!owned.is_empty())
+}
+
+/// Withdraws open claim `operation` for `withdrawal` and cancels the moves pending from it.
+fn end(state: &mut State, operation: &str, withdrawal: Option<Withdrawal>) -> Result<()> {
+    withdraw(state, operation, withdrawal)?;
+    for id in state.move_sources.get(operation).cloned().unwrap_or_default() {
+        if let Some(intent) = state.moves.get_mut(&id) {
+            intent.canceled = true;
+        }
+    }
+    Ok(())
+}

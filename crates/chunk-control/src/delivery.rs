@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use crate::{
     Control, Error, Result,
-    state::{Claim, Phase, State},
+    state::{Claim, Phase, State, Withdrawal},
 };
 
 impl Control {
@@ -64,13 +64,23 @@ impl Control {
     /// # Errors
     /// A JVM that does not confirm the withdrawal retains the reservation and membership.
     pub async fn cancel(&self, request: ClaimRequest) -> Result<ClaimIdentity> {
-        self.cancel_with_failure(request, None).await
+        self.cancel_with_failure(request, None, None).await
+    }
+
+    /// Withdraws this exact operation as [`Self::cancel`] does, for its gateway handing the player off to another
+    /// gateway: within the reconnect grace, the player's next login returns to the claim's session if its session type
+    /// takes reconnects.
+    /// # Errors
+    /// As [`Self::cancel`].
+    pub async fn hand_off(&self, request: ClaimRequest) -> Result<ClaimIdentity> {
+        self.cancel_with_failure(request, None, Some(Withdrawal::Handoff)).await
     }
 
     pub(crate) async fn cancel_with_failure(
         &self,
         request: ClaimRequest,
         failure: Option<String>,
+        withdrawal: Option<Withdrawal>,
     ) -> Result<ClaimIdentity> {
         let operation = self.operation(&request.operation_id)?;
         let _guard = operation.lock().await;
@@ -92,16 +102,10 @@ impl Control {
         let host = state.sessions.get(&claim.session).ok_or(Error::Invalid("missing session"))?.host.clone();
         // The claim may have been released since it was read, such as with its host's capacity.
         let released = self.update(|s| {
-            let claim = s.claims.get(&request.operation_id).ok_or(Error::Invalid("unknown claim"))?;
-            if claim.phase == Phase::Released {
+            if s.claims.get(&request.operation_id).ok_or(Error::Invalid("unknown claim"))?.phase == Phase::Released {
                 return Ok(true);
             }
-            // A claim its JVM already withdraws, or whose session retired, ends for that reason instead.
-            let ending = claim.phase == Phase::Withdrawing
-                || s.sessions.get(&claim.session).is_some_and(|session| session.retired);
-            let claim = s.claims.get_mut(&request.operation_id).ok_or(Error::Invalid("unknown claim"))?;
-            claim.canceled |= !ending;
-            set_phase(claim, Phase::Withdrawing).map(|()| false)
+            withdraw(s, &request.operation_id, withdrawal).map(|()| false)
         })?;
         if released {
             return Ok(identity);
@@ -262,6 +266,20 @@ fn lost_to_retirement(state: &State, identity: &ClaimIdentity) -> bool {
 /// still ran. Read from the session, so it holds however the claim itself ended; a session no longer kept has finished.
 pub(crate) fn retired(state: &State, claim: &Claim) -> bool {
     !claim.activated && !claim.canceled && state.sessions.get(&claim.session).is_none_or(|session| session.retired)
+}
+
+/// Begins withdrawing open claim `operation`, for `withdrawal` unless it was withdrawing already. A claim its JVM already
+/// withdraws, or whose session retired, ends for that reason instead of being canceled.
+pub(crate) fn withdraw(state: &mut State, operation: &str, withdrawal: Option<Withdrawal>) -> Result<()> {
+    let claim = state.claims.get(operation).ok_or(Error::Invalid("unknown claim"))?;
+    let withdrawing = claim.phase == Phase::Withdrawing;
+    let ending = withdrawing || state.sessions.get(&claim.session).is_some_and(|session| session.retired);
+    let claim = state.claims.get_mut(operation).ok_or(Error::Invalid("unknown claim"))?;
+    claim.canceled |= !ending;
+    if !withdrawing {
+        claim.withdrawal = withdrawal;
+    }
+    set_phase(claim, Phase::Withdrawing)
 }
 
 pub(crate) fn release(state: &mut State, operation: &str) -> Result<()> {

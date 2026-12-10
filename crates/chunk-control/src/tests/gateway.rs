@@ -25,6 +25,7 @@ fn add(control: &Control, gateway: &str, operations: impl IntoIterator<Item = St
                     roster: None,
                     canceled: false,
                     settled: false,
+                    withdrawal: None,
                 };
                 state.claims.insert(operation, claim);
             }
@@ -108,5 +109,88 @@ async fn each_update_carries_the_state_at_its_position_while_commits_race() {
     }
     writer.join().unwrap();
     assert_eq!(last, control.state().unwrap().position());
+    fixture.close().await;
+}
+
+/// Logs `player` in through `gateway` under `operation` and waits until the player arrived.
+async fn arrived(fixture: &Fixture, control: &Control, gateway: &str, operation: &str, player: &str) -> ClaimRequest {
+    let request = ClaimRequest {
+        proxy_id: gateway.into(),
+        connection_id: format!("{gateway}/{operation}"),
+        ..request(operation, player)
+    };
+    let assignment = control.claim(request.clone()).await.unwrap();
+    fixture.arrive(control, operation).await;
+    control.activate(assignment.claim.unwrap()).await.unwrap();
+    request
+}
+
+/// `operation`'s claim as its gateway's topic shows it.
+fn watched(control: &Control, gateway: &str, operation: &str) -> Option<crate::gateway::Watched> {
+    let (_, snapshot) = View::open(control, gateway, None).unwrap();
+    snapshot.upserts.into_iter().find(|(key, _)| key == operation).map(|(_, claim)| claim)
+}
+
+#[tokio::test]
+async fn a_newer_login_on_another_gateway_displaces_the_older_one() {
+    let fixture = Fixture::new();
+    let control = fixture.control().await;
+    let player = uuid::Uuid::new_v4().to_string();
+    let first = arrived(&fixture, &control, "gateway-1", "first", &player).await;
+    let demand = first.demand.clone().unwrap();
+    let move_request = MoveRequest { operation_id: "move".into(), player_id: player.clone(), demand, source: None };
+    control.move_player(move_request).unwrap();
+    assert!(pending_move(&control, &first).is_some());
+
+    fixture.runtime.stalled_withdrawal.store(true, Ordering::Release);
+    let second = ClaimRequest {
+        proxy_id: "gateway-2".into(),
+        connection_id: "gateway-2/second".into(),
+        ..request("second", &player)
+    };
+    for _ in 0..2 {
+        let displacing = control.claim(second.clone()).await;
+        assert!(matches!(displacing, Err(Error::Invalid(crate::DISPLACING))), "{displacing:?}");
+    }
+    // The older gateway sees its claim withdrawing for a newer login, without its move.
+    let older = watched(&control, "gateway-1", "first").unwrap();
+    assert!(older.displaced && older.phase == Phase::Withdrawing && older.pending_move.is_none());
+    assert!(control.state().unwrap().moves["move"].canceled);
+    assert!(!control.state().unwrap().claims.contains_key("second"));
+
+    // Once the JVM dropped the player, the retry under the same operation ID takes them over.
+    fixture.runtime.bindings.lock().unwrap().get_mut("first").unwrap().phase = JvmDeliveryPhase::Closed;
+    eventually(|| control.state().unwrap().claims["first"].phase == Phase::Released).await;
+    assert!(watched(&control, "gateway-1", "first").is_none());
+    control.claim(second.clone()).await.unwrap();
+    let state = control.state().unwrap();
+    assert_eq!(state.players[&player].current.as_deref(), Some("second"));
+    assert!(watched(&control, "gateway-2", "second").is_some_and(|claim| !claim.displaced));
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn a_player_handed_off_returns_to_their_session_within_the_grace() {
+    let fixture = Fixture::new();
+    let control = fixture.control().await;
+    let (handed, left) = (uuid::Uuid::new_v4().to_string(), uuid::Uuid::new_v4().to_string());
+    let first = arrived(&fixture, &control, "gateway-1", "first", &handed).await;
+    let other = arrived(&fixture, &control, "gateway-1", "other", &left).await;
+    let session = control.state().unwrap().claims["first"].session.clone();
+    control.hand_off(first).await.unwrap();
+    control.cancel(other).await.unwrap();
+
+    // Only the player handed off returns, though the release isn't draining.
+    assert!(control.reconnect(&left).unwrap().is_none());
+    let reservation = control.reconnect(&handed).unwrap().unwrap();
+    assert_eq!((reservation.session.as_str(), reservation.deployment.as_str()), (session.as_str(), "build"));
+    let again = ClaimRequest {
+        proxy_id: "gateway-2".into(),
+        reconnect_session: session.clone(),
+        deployment: "build".into(),
+        ..request("again", &handed)
+    };
+    control.claim(again).await.unwrap();
+    assert_eq!(control.state().unwrap().claims["again"].session, session);
     fixture.close().await;
 }

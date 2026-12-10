@@ -17,7 +17,7 @@ use crate::{Config, Error, Release, Result};
 use entities::Stamp;
 pub(crate) use entities::{
     Capacity, Claim, Drain, Holder, HostState, Machine, Meta, MoveFailure, MoveIntent, OperatorCall, OperatorMethod,
-    Phase, PlayerState, ReleaseDrain, ReleaseState, Roster, SessionState, UNADMITTED_MS,
+    Phase, PlayerState, ReleaseDrain, ReleaseState, Roster, SessionState, UNADMITTED_MS, Withdrawal,
 };
 pub use entities::{Generation, Launch, MachineKind};
 

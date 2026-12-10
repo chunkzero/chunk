@@ -14,7 +14,7 @@ pub(crate) use crate::held::position;
 use crate::{
     Control, Generation, Result,
     held::{self, Holding},
-    state::{Claim, Holder, Phase, State},
+    state::{Claim, Holder, Phase, State, Withdrawal},
 };
 
 /// One stream of a gateway's topic.
@@ -56,6 +56,8 @@ pub(crate) struct Watched {
     pub connection_id: String,
     /// The destination of the move pending from this arrived claim.
     pub pending_move: Option<ClaimRequest>,
+    /// A newer login of its player is taking them over.
+    pub displaced: bool,
 }
 
 impl Holding for Gateway {
@@ -77,6 +79,7 @@ impl Holding for Gateway {
             phase: claim.phase,
             connection_id: ClaimRequest::decode(claim.request.as_slice())?.connection_id,
             pending_move: moves.get(operation).cloned(),
+            displaced: claim.withdrawal == Some(Withdrawal::Displaced),
         })
     }
 }
@@ -87,6 +90,7 @@ fn encode(claim: Watched) -> Vec<u8> {
         generation: position(claim.generation),
         phase: phase(claim.phase).into(),
         connection_id: claim.connection_id,
+        displaced: claim.displaced,
         pending_move: claim.pending_move.map(|destination| sync::GatewayMove {
             operation_id: destination.operation_id,
             destination: destination.demand.map(|demand| sync::SessionDemand {

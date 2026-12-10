@@ -6,6 +6,7 @@ mod caches;
 mod callers;
 mod capacity;
 mod delivery;
+mod displacement;
 mod drain;
 mod draining;
 pub mod gateway;
@@ -79,8 +80,12 @@ pub const MAX_PROCESSES: u16 = 256;
 /// routes the login again through the current release.
 pub const ROUTE_AGAIN: &str = "routed release no longer accepts logins";
 
-/// Control's reply to a login whose player already owns a claim.
+/// Control's reply to a login or seating whose player holds a seat, and to a seating whose player already owns a claim.
 pub const ALREADY_OWNED: &str = "player already owned";
+
+/// Control's reply to a login whose player older gateway claims still own. Control withdraws them, and the login is
+/// retried under the same operation ID until they're released.
+pub const DISPLACING: &str = "displacing the player's older login";
 
 /// Control's reply to an activation while other members of its roster have yet to activate. Nothing was admitted.
 pub const ROSTER_WAITING: &str = "roster awaiting members";
