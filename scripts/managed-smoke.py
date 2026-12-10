@@ -43,6 +43,7 @@ BUNDLE = ROOT / 'deploy/compose'
 PROJECT = 'chunk-staging-managed-smoke'
 PROJECT_LABEL = f'com.docker.compose.project={PROJECT}'
 NETWORK = 'chunk'
+RUNNER_LABEL = 'chunk.workload=runner'
 ENGINE_LOCK = 'chunk-managed-smoke-lock'
 TAG = 'managed-smoke'
 RUNTIME_DIR = os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}'
@@ -254,6 +255,12 @@ class Smoke:
 
     def record_machines(self):
         self.record(f'chunk.environment={self.environment}')
+
+    def remove_runner(self):
+        """Removes the install's function runner, which keeps the network in use like the environment's machines."""
+        self.record(RUNNER_LABEL)
+        for container in self.ids('ps', '-a', '-q', '--no-trunc', '--filter', f'label={RUNNER_LABEL}'):
+            self.run([self.engine, 'rm', '-f', '-v', container], timeout=120)
 
     def prepare(self):
         step(f'building examples/local into {self.work / "release"}')
@@ -536,9 +543,11 @@ class Smoke:
         if self.up and self.environment:
             self.attempt('deleting the environment', lambda: self.delete(timeout=90))
         if self.up:
+            self.attempt('removing the function runner', self.remove_runner)
             self.attempt('compose down', lambda: self.run([*self.compose, 'down', '-v', '--timeout', '20'],
                                                           'compose-down.log', timeout=300))
             self.record_compose()
+            self.record(RUNNER_LABEL)
         if self.environment:
             self.record_machines()
         self.remove_leftovers()

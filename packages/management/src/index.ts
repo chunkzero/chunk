@@ -11,6 +11,7 @@ export {
   NoCapacityError,
   OwnershipError,
   type Provider,
+  type RunnerSpec,
 } from "./providers/provider.ts";
 export { ProviderTimeoutError } from "./providers/bounded.ts";
 export { type LogStoreGrant, type LogStoreIssuer } from "./logstore/issuer.ts";

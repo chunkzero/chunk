@@ -21,6 +21,8 @@ export interface Keys {
   fingerprint(data: Uint8Array): Uint8Array;
   sign(data: string): string;
   verify(data: string, signature: string): boolean;
+  /** The key function runners check cores' credentials with. */
+  runnerKey: string;
 }
 
 const format = 1;
@@ -61,6 +63,7 @@ export function deriveKeys(master: Uint8Array): Keys {
       const actual = Buffer.from(signature);
       return expected.length === actual.length && timingSafeEqual(expected, actual);
     },
+    runnerKey: derive("runner-key").toString("base64url"),
   };
 }
 

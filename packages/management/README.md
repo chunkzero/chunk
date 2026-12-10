@@ -154,12 +154,22 @@ Core gets `CHUNK_MANAGEMENT_URL`, `CHUNK_ENVIRONMENT_ID`, its `CHUNK_ENVIRONMENT
 `CHUNK_TRUSTED_EDGES`, `CHUNK_OFFLINE_LOGINS` and (core only) `CHUNK_SUSPEND_AFTER_SECONDS`. Credentials are stored
 sealed and never returned. Traffic between machines is plaintext, so they must share a private, encrypted network.
 
+Cores run their backend functions on a [function runner](../../crates/chunk-runner/README.md): the environment image's
+`chunk-runner` command. Before it creates or observes a core, the reconciler asks the provider to make sure a runner is
+running for the environment, and the provider answers with the runner's private endpoint; it decides where runners live
+and how many environments share one. Core gets it as `CHUNK_FUNCTION_RUNNER`, with `CHUNK_FUNCTION_RUNNER_CREDENTIAL`,
+which management derives for the environment from the runner key. Management derives that key from `CHUNK_SECRET_KEY`
+and hands it to runners as `CHUNK_RUNNER_KEY`, so changing the secret key changes it too. The Docker provider runs one
+runner for the install, `chunk-runner-<install ID>` on the machine network, created when the first core needs it,
+restarted by the engine, recreated by the reconciler if it disappears, and kept while management runs; cores reach it by
+name. It has 4 GiB of memory and no CPU limit, and the reconciler's sweep leaves it alone.
+
 Every container and named volume the provider creates carries `chunk.install`, `chunk.environment`, `chunk.request` and
-`chunk.workload` labels (anonymous volumes an image declares, such as the JVM runner's cache, go with their container),
-and the provider refuses to touch anything under a name it uses that lacks this install's labels. Core restarts with the
-engine. A gateway machine that exits is replaced under the same request and credential. A JVM machine boots at most
-once: if it exits or disappears, its request fails and core asks for new capacity. A released request never gets a
-running machine.
+`chunk.workload` labels (the function runner only `chunk.install` and `chunk.workload`) (anonymous volumes an image
+declares, such as the JVM runner's cache, go with their container), and the provider refuses to touch anything under a
+name it uses that lacks this install's labels. Core restarts with the engine. A gateway machine that exits is replaced
+under the same request and credential. A JVM machine boots at most once: if it exits or disappears, its request fails
+and core asks for new capacity. A released request never gets a running machine.
 
 When core reports that it may be suspended, the reconciler suspends the environment's machines (the Docker provider
 pauses them, keeping their memory). An accepted `EdgeService.Wake` or a due wake alarm resumes them. A JVM request whose
@@ -171,8 +181,9 @@ operation per environment, and tears down released machines alongside those oper
 on its own releases. It gives up on a provider call after its timeout and observes the machines again on the next pass.
 
 **Providers.** The package exports `start(config, extensions)` from `src/index.ts`. An install can plug in its own
-provider, extra Connect services and migrations, its own authentication, and its own log store credential issuer through
-`Extensions`, instead of the Docker/Podman provider `src/main.ts` uses.
+provider (`Provider` in `src/providers/provider.ts`, including `ensureRunner`, which places function runners), extra
+Connect services and migrations, its own authentication, and its own log store credential issuer through `Extensions`,
+instead of the Docker/Podman provider `src/main.ts` uses.
 
 ## Log storage
 
