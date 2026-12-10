@@ -4,11 +4,8 @@ import type { Database, Db } from "./db.ts";
 
 const channel = "chunk_management_changes";
 
-/** What changed: an environment's desired state, status or routes, or its stored logs. */
-export interface Change {
-  kind: "environment" | "logs";
-  environmentId: string;
-}
+/** What changed: an environment's desired state, status or routes, its stored logs, or a cell's desired cores. */
+export type Change = { kind: "environment" | "logs"; environmentId: string } | { kind: "cell"; cellId: string };
 
 /** Wakes streams when data they serve changes. */
 export interface Changes {
@@ -24,17 +21,21 @@ export interface Subscription {
 
 /** Announces a change. Inside a transaction, Postgres delivers it only when the transaction commits. */
 export async function notify(db: Db, change: Change): Promise<void> {
-  await db.execute(sql`select pg_notify(${channel}, ${`${change.kind}:${change.environmentId}`})`);
+  const id = change.kind === "cell" ? change.cellId : change.environmentId;
+  await db.execute(sql`select pg_notify(${channel}, ${`${change.kind}:${id}`})`);
 }
 
 /** Listens for changes from every process sharing the database, on a connection Bun.SQL keeps for listening. */
 export async function listenForChanges(db: Database): Promise<Changes> {
   const subscribers = new Set<{ matches: (change: Change) => boolean; signal: () => void }>();
   await db.$client.listen(channel, (payload) => {
-    const [kind, environmentId = ""] = payload.split(":");
-    if (kind !== "environment" && kind !== "logs") return;
+    const [kind, id = ""] = payload.split(":");
+    let change: Change;
+    if (kind === "environment" || kind === "logs") change = { kind, environmentId: id };
+    else if (kind === "cell") change = { kind, cellId: id };
+    else return;
     for (const subscriber of subscribers) {
-      if (subscriber.matches({ kind, environmentId })) subscriber.signal();
+      if (subscriber.matches(change)) subscriber.signal();
     }
   });
   return {

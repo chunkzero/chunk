@@ -25,7 +25,10 @@ export interface Provider {
    * destroyed machine fails and starts nothing.
    */
   start(id: string): Promise<Machine>;
-  /** Suspends the machine, keeping its memory where the host can; a suspended machine stays suspended. */
+  /**
+   * Suspends the machine, keeping its memory where the host can; a suspended machine stays suspended. Only JVM machines
+   * are suspended; cells run until destroyed.
+   */
   suspend(id: string): Promise<Machine>;
   /** Stops the machine, keeping its volumes; a stopped machine stays stopped. */
   stop(id: string): Promise<Machine>;
@@ -48,12 +51,12 @@ export interface Provider {
    */
   list(): Promise<Machine[]>;
   /**
-   * Makes sure a function runner built from `spec` is running where environment `environmentId`'s core reaches it, and
-   * returns its private endpoint, `http://<host>:<port>`. The provider names, places and sizes runners, and may share
-   * one among many environments; it keeps each running for as long as it likes, and must keep the endpoint it returns
-   * for an environment stable, since core reads it only when it starts.
+   * Makes sure a function runner built from `spec` is running beside the cell machine named `cell`, in a machine of its
+   * own where the cell's cores reach it, and returns its private endpoint, `http://<host>:<port>`. The provider names,
+   * places and sizes runners, and may share one among many cells; it keeps each running for as long as it likes, and
+   * must keep the endpoint it returns for a cell stable, since cores read it only when they start.
    */
-  ensureRunner(environmentId: string, spec: RunnerSpec): Promise<string>;
+  ensureRunner(cell: string, spec: RunnerSpec): Promise<string>;
 }
 
 /** A function runner: the environment image's `chunk-runner`, which serves cores on `port`. */

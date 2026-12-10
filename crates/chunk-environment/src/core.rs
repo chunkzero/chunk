@@ -10,7 +10,7 @@ pub use archives::ReleaseArchive;
 pub use runner::CommandLauncher;
 pub use runner::{LaunchSpec, Launcher, READINESS, RELEASE_TIMEOUT, RunnerConfig};
 
-use crate::Running;
+use crate::{Running, limits::FileQuota};
 use chunk_contract::ControlConnection;
 use chunk_proxy::{GatewayCredential, MachineAddresses, Route};
 use std::{
@@ -134,7 +134,8 @@ impl Core {
         if let Some(address) = config.private_address.filter(|address| !chunk_service::net::private(*address)) {
             return Err(io::Error::other(format!("{address} is not a private address")));
         }
-        let aot = Some(Arc::new(AotCaches::new(config.state.join("aot"))));
+        let quota = config.limits.file_bytes().map(|bytes| FileQuota { state: config.state.clone(), bytes });
+        let aot = Some(Arc::new(AotCaches::new(config.state.join("aot"), quota)));
         let mut core = Self {
             environment: config.environment.clone(),
             aot,

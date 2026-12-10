@@ -32,13 +32,14 @@ bun src/main.ts
 | `CHUNK_GATEWAY_DOMAIN`                 | unset                         | New environments get the hostname `env-<24 hex digits>.<domain>`; point `*.<domain>` at the gateways.    |
 | `CHUNK_GATEWAY_PORT`                   | `25565`                       | The gateways' player port, used in custom domains' SRV records and environments' join addresses.         |
 | `CHUNK_GATEWAY_TOKEN`                  | unset                         | The token gateways call `GatewayService` with, at least 32 characters, recorded on start.                |
-| `CHUNK_ENVIRONMENT_IMAGE`              | unset                         | The image core machines and function runners run. Unset, no machines run and nothing can be deployed.    |
+| `CHUNK_ENVIRONMENT_IMAGE`              | unset                         | The image cells and function runners run. Unset, no machines run and nothing can be deployed.            |
 | `CHUNK_JVM_IMAGE`                      | unset                         | The JVM runner image, containing `{java}`, which is replaced by the release's Java version.              |
 | `DOCKER_HOST`                          | `unix:///var/run/docker.sock` | The Docker or Podman API socket machines run on; only `unix://` works.                                   |
 | `CHUNK_MACHINE_NETWORK`                | `chunk`                       | The container network machines join; created when missing.                                               |
 | `CHUNK_MACHINE_MANAGEMENT_URL`         | `$CHUNK_PUBLIC_URL`           | How machines reach this service, including release downloads.                                            |
-| `CHUNK_CORE_MEMORY_MIB`                | `256`                         | Memory for each core machine, which core sizes its budgets to; it gets one CPU per 2 GiB, at least one.  |
-| `CHUNK_CORE_PORT`                      | `7070`                        | The port core listens on for gateways and the environment's JVM machines.                                |
+| `CHUNK_CELL_MEMORY_MIB`                | `4096`                        | Memory for each cell; its awake cores' limits share all but 256 MiB. One CPU per 2 GiB, at least one.    |
+| `CHUNK_CELLS_MAX`                      | `1` with Docker               | How many cells the reconciler creates; unbounded with an install's own provider.                         |
+| `CHUNK_CORE_PORT`                      | `7070`                        | The first slot port on each cell; each core listens at its own port from there.                          |
 | `CHUNK_MACHINE_SUSPEND_AFTER_SECONDS`  | unset                         | Seconds idle before an environment sleeps; it wakes when a player logs in. Never if unset.               |
 | `CHUNK_RECONCILE_CONCURRENCY`          | `8`                           | How many environments the reconciler works on at once.                                                   |
 | `CHUNK_PROVIDER_START_TIMEOUT_SECONDS` | `120`                         | How long the reconciler waits for a machine's create or start.                                           |
@@ -137,42 +138,51 @@ The connection settings fall back to the log store's, so one bucket can hold bot
 
 ## Machines
 
-The reconciler gives each environment with a deployment a core machine running `CHUNK_ENVIRONMENT_IMAGE`
-([`chunk-environment`](../../crates/chunk-environment/README.md)). Core asks for JVM machines with
-`EnvironmentService.EnsureCapacity`, which run `CHUNK_JVM_IMAGE` ([`chunk-jvm`](../../crates/chunk-jvm/README.md)).
-Players reach every environment through the install's gateways, which management doesn't run.
+The reconciler runs environments' cores on cells: machines running `CHUNK_ENVIRONMENT_IMAGE`'s `chunk-cell` agent
+([`chunk-cell`](../../crates/chunk-cell)), which dials `CellService` with its own token and runs one
+[`chunk-environment`](../../crates/chunk-environment/README.md) process for each core management lists for it. Core asks
+for JVM machines with `EnvironmentService.EnsureCapacity`, which run `CHUNK_JVM_IMAGE`
+([`chunk-jvm`](../../crates/chunk-jvm/README.md)). Players reach every environment through the install's gateways, which
+management doesn't run.
 
-Core gets `CHUNK_MANAGEMENT_URL`, `CHUNK_ENVIRONMENT_ID`, its `CHUNK_ENVIRONMENT_TOKEN` and
-`CHUNK_CORE_BIND=[::]:$CHUNK_CORE_PORT`, and `CHUNK_MACHINE_SUSPEND_AFTER_SECONDS` as `CHUNK_SUSPEND_AFTER_SECONDS`. JVM
-machines never call management: they get `CHUNK_CORE_ENDPOINT` (core's first IP address and `CHUNK_CORE_PORT`),
-`CHUNK_ENVIRONMENT_ID`, the `CHUNK_JVM_CREDENTIAL` core minted for them, and the request's `CHUNK_RELEASE_ID`,
-`CHUNK_APP_ID` and `CHUNK_MACHINE_PROFILE`, which the JVM runner checks core's launch against. Credentials are stored
-sealed and never returned. Traffic between machines is plaintext, so they must share a private, encrypted network.
+Each environment has limits (256 MiB of memory, 2 GiB of disk and 4 MiB/s of log upload by default), and the memory of a
+cell's awake cores never adds up to more than the cell has. A core is placed when it wakes: on its home cell, which
+holds its local store, when that has room; otherwise, with a log store to restore from, on the cell with the least room
+that fits it; otherwise on a new cell, up to `CHUNK_CELLS_MAX`. Without a log store a core never leaves its cell. A
+sleeping core takes no memory, and an awake one never moves. Each core gets a slot on its cell, a port from
+`CHUNK_CORE_PORT` and a uid, its token, its limits, and `CHUNK_MACHINE_SUSPEND_AFTER_SECONDS` as
+`CHUNK_SUSPEND_AFTER_SECONDS`. JVM machines never call management: they get `CHUNK_CORE_ENDPOINT` (the cell's address
+and the core's port), `CHUNK_ENVIRONMENT_ID`, the `CHUNK_JVM_CREDENTIAL` core minted for them, and the request's
+`CHUNK_RELEASE_ID`, `CHUNK_APP_ID` and `CHUNK_MACHINE_PROFILE`, which the JVM runner checks core's launch against.
+Credentials are stored sealed and never returned. Traffic between machines is plaintext, so they must share a private,
+encrypted network.
 
 Cores run their backend functions on a [function runner](../../crates/chunk-runner/README.md): the environment image's
-`chunk-runner` command. Before it creates or observes a core, the reconciler asks the provider to make sure a runner is
-running for the environment, and the provider answers with the runner's private endpoint; it decides where runners live
-and how many environments share one. Core gets it as `CHUNK_FUNCTION_RUNNER`, with `CHUNK_FUNCTION_RUNNER_CREDENTIAL`,
-which management derives for the environment from the runner key. Management derives that key from `CHUNK_SECRET_KEY`
-and hands it to runners as `CHUNK_RUNNER_KEY`, so changing the secret key changes it too. The Docker provider runs one
-runner for the install, `chunk-runner-<install ID>` on the machine network, created when the first core needs it,
-restarted by the engine, recreated by the reconciler if it disappears, and kept while management runs; cores reach it by
-name. It has 4 GiB of memory and no CPU limit, and the reconciler's sweep leaves it alone.
+`chunk-runner` command. The reconciler asks the provider to make sure a runner is running beside each cell, and the
+provider answers with the runner's private endpoint; it decides where runners live and how many cells share one. Core
+gets it as `CHUNK_FUNCTION_RUNNER`, with `CHUNK_FUNCTION_RUNNER_CREDENTIAL`, which management derives for the
+environment from the runner key. Management derives that key from `CHUNK_SECRET_KEY` and hands it to runners as
+`CHUNK_RUNNER_KEY`, so changing the secret key changes it too. The Docker provider runs one runner for the install,
+`chunk-runner-<install ID>` on the machine network, created when the first cell needs it, restarted by the engine,
+recreated by the reconciler if it disappears, and kept while management runs; cores reach it by name. It has 4 GiB of
+memory and no CPU limit, and the reconciler's sweep leaves it alone.
 
 Every container and named volume the provider creates carries `chunk.install`, `chunk.environment`, `chunk.request` and
 `chunk.workload` labels (the function runner only `chunk.install` and `chunk.workload`) (anonymous volumes an image
 declares, such as the JVM runner's cache, go with their container), and the provider refuses to touch anything under a
-name it uses that lacks this install's labels. Core restarts with the engine. A JVM machine boots at most once: if it
-exits or disappears, its request fails and core asks for new capacity. A released request never gets a running machine.
+name it uses that lacks this install's labels. A cell is one container, `chunk-cell-<cell ID>`, with a named volume for
+its cores' local stores, and restarts with the engine. A JVM machine boots at most once: if it exits or disappears, its
+request fails and core asks for new capacity. A released request never gets a running machine.
 
-When core reports that it may be suspended, the reconciler suspends the environment's machines (the Docker provider
-pauses them, keeping their memory). An accepted `GatewayService.Wake` or a due wake alarm resumes them. A JVM request
-whose machine stopped instead of pausing fails, and core asks for new capacity once it wakes.
+When core reports that it may be suspended, the reconciler suspends the environment's JVM machines (the Docker provider
+pauses them) and takes core out of its cell's running set, so the agent stops it. An accepted `GatewayService.Wake` or a
+due wake alarm starts core again as a new process, which releases the JVM machines of the one before.
 
 Several management processes may share a database; the one holding the reconciler's advisory lock leads, and a new
 leader fences the old one's writes. The leader works on up to `CHUNK_RECONCILE_CONCURRENCY` environments at once, one
-operation per environment, and tears down released machines alongside those operations, so core's suspension never waits
-on its own releases. It gives up on a provider call after its timeout and observes the machines again on the next pass.
+operation per environment, and tears down released machines alongside those operations, so an environment going to sleep
+never waits on its own releases. It gives up on a provider call after its timeout and observes the machines again on the
+next pass.
 
 **Providers.** The package exports `start(config, extensions)` from `src/index.ts`. An install can plug in its own
 provider (`Provider` in `src/providers/provider.ts`, including `ensureRunner`, which places function runners), extra

@@ -1,6 +1,9 @@
 //! Loading the releases the management service deploys, checked with `chunk build`'s own rules.
 
-use crate::core::{Archives, ReleaseArchive};
+use crate::{
+    core::{Archives, ReleaseArchive},
+    limits::FileQuota,
+};
 use chunk_build::{ArchiveDigest, Installed, VerifiedRelease};
 use chunk_management::{Client, v1};
 use serde::{Deserialize, Serialize};
@@ -43,7 +46,7 @@ impl Store {
             aot: state.join("aot"),
             claims: Claims::default(),
             kept,
-            quota: quota.map(|bytes| Quota { state: state.into(), bytes }),
+            quota: quota.map(|bytes| Quota(FileQuota { state: state.into(), bytes })),
         }
     }
 
@@ -52,44 +55,23 @@ impl Store {
     }
 }
 
-/// What core's files may take of the state directory: everything in it but the backend's store, which the database's
-/// own limit bounds.
-pub(super) struct Quota {
-    state: PathBuf,
-    bytes: u64,
-}
+/// Core's files quota as releases and assets see it.
+pub(super) struct Quota(FileQuota);
 
 impl Quota {
-    /// Fails unless `incoming` more bytes of `what` fit beside the files the state directory holds.
+    /// Fails unless `incoming` more bytes of `what` fit beside the files the state directory holds. AOT caches don't
+    /// count: core can drop and rebuild them, and records one only while it fits.
     pub(super) async fn admit(&self, incoming: u64, what: &str) -> io::Result<()> {
-        let state = self.state.clone();
-        let used = blocking(move || files_size(&state, Some(&state.join("backend")))).await?;
-        if used.saturating_add(incoming) > self.bytes {
+        let quota = self.0.clone();
+        let left = blocking(move || quota.left(&["aot"])).await?;
+        if incoming > left {
             return Err(io::Error::other(format!(
-                "the {what} take {incoming} bytes, but core's disk quota for files leaves {} of {}",
-                self.bytes.saturating_sub(used),
-                self.bytes
+                "the {what} take {incoming} bytes, but core's disk quota for files leaves {left} of {}",
+                self.0.bytes
             )));
         }
         Ok(())
     }
-}
-
-/// The bytes of the files under `path`, leaving out `skipped`.
-fn files_size(path: &Path, skipped: Option<&Path>) -> io::Result<u64> {
-    let mut total = 0;
-    for entry in entries(path)? {
-        if Some(entry.as_path()) == skipped {
-            continue;
-        }
-        let metadata = match fs::symlink_metadata(&entry) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error),
-        };
-        total += if metadata.is_dir() { files_size(&entry, None)? } else { metadata.len() };
-    }
-    Ok(total)
 }
 
 /// The digest a kept archive was verified against.

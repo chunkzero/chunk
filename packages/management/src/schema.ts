@@ -21,6 +21,7 @@ import {
 } from "drizzle-orm/pg-core";
 
 import type { AssetRevisionState } from "./gen/chunk/management/v1/assets_pb.ts";
+import type { CellEnforcement, CoreExitReason, CoreState } from "./gen/chunk/management/v1/cell_pb.ts";
 import type { DeploymentState, LogSeverity, LogSource, SleepingPingMode } from "./gen/chunk/management/v1/common_pb.ts";
 import type { DeploymentTrigger, ReleaseState } from "./gen/chunk/management/v1/deployments_pb.ts";
 import type { DomainState } from "./gen/chunk/management/v1/domains_pb.ts";
@@ -108,6 +109,71 @@ export const logins = pgTable("logins", {
   create_time: createTime(),
 });
 
+/**
+ * Machines that each run many environments' cores, one process per core under the `chunk-cell` agent. The agent dials
+ * `CellService` with its token and runs the cores management lists for it.
+ */
+export const cells = pgTable(
+  "cells",
+  {
+    seq: seq(),
+    id: text().primaryKey(),
+    /** The provider machine's name, and its ID once created. */
+    machine_name: text().notNull().unique(),
+    machine_id: text().notNull().default(""),
+    /** What awake cores' limits may add up to. */
+    memory_mib: integer().notNull(),
+    cpus: integer().notNull(),
+    /** `active` takes new cores; `draining` takes none. */
+    state: text().$type<CellStatus>().notNull().default("active"),
+    /** The agent's token, sealed, saved before the machine is created; and its SHA-256, which authenticates the agent. */
+    token: bytea().notNull(),
+    token_hash: bytea().notNull().unique(),
+    /** Advances with every change to the cell's desired cores. */
+    revision: int8()
+      .notNull()
+      .default(sql`1`),
+    /** The function runner beside the cell, which its cores run backend functions on; empty until ensured. */
+    runner_endpoint: text().notNull().default(""),
+    // The agent's latest attach: its run, image version, and the address its cores listen at.
+    instance_id: text().notNull().default(""),
+    version: text().notNull().default(""),
+    address: text().notNull().default(""),
+    // The agent's latest report from that run.
+    enforcement: smallint().$type<CellEnforcement>().notNull().default(0),
+    enforcement_message: text().notNull().default(""),
+    reported_revision: int8()
+      .notNull()
+      .default(sql`0`),
+    report_time: time(),
+    create_time: createTime(),
+  },
+  (t) => [check("cells_state", sql`${t.state} in ('active', 'draining')`)],
+);
+
+export type CellStatus = "active" | "draining";
+
+/** Each core the cell's agent last reported, by environment, replaced whole by every report. */
+export const cellCores = pgTable(
+  "cell_cores",
+  {
+    cell_id: text()
+      .notNull()
+      .references(() => cells.id, { onDelete: "cascade" }),
+    environment_id: text().notNull(),
+    state: smallint().$type<CoreState>().notNull(),
+    failures: integer().notNull(),
+    resident_bytes: int8().notNull(),
+    cpu_micros: int8().notNull(),
+    disk_bytes: int8().notNull(),
+    upload_lag_bytes: int8().notNull(),
+    message: text().notNull(),
+    exit_reason: smallint().$type<CoreExitReason>().notNull(),
+    exit_time: time(),
+  },
+  (t) => [primaryKey({ columns: [t.cell_id, t.environment_id] }), index("cell_cores_environment").on(t.environment_id)],
+);
+
 export const environments = pgTable(
   "environments",
   {
@@ -171,10 +237,24 @@ export const environments = pgTable(
     alarm_due_seconds: int8(),
     alarm_due_nanos: integer(),
     alarm_fired: boolean().notNull().default(false),
-    // The provider machine running core, once created, and the token it was created with, sealed.
-    machine_id: text().notNull().default(""),
-    machine_addresses: text().array().notNull().default([]),
-    machine_token: bytea(),
+    /** Core's token, sealed, issued before core first runs. */
+    core_token: bytea(),
+    // The cell holding core, and core's slot there: the port it listens at and the uid it runs as. A sleeping core
+    // keeps its cell, which holds its local store, until it wakes somewhere else.
+    cell_id: text().references(() => cells.id),
+    slot_port: integer(),
+    slot_uid: integer(),
+    /** Whether core should run on its cell; false while the environment sleeps. */
+    core_running: boolean().notNull().default(false),
+    /** Counts core's starts, so its cell replaces the process at each one, even having missed the stop before it. */
+    core_start: int8()
+      .notNull()
+      .default(sql`0`),
+    // Core's limits: its memory, which awake cores on one cell never exceed in total, its state directory's size, and
+    // its log upload rate.
+    memory_mib: integer().notNull().default(256),
+    disk_mib: integer().notNull().default(2048),
+    upload_kib_per_second: integer().notNull().default(4096),
     // Accepted wakes that advanced the revision within the current one-minute window, for the per-environment
     // limit, and the login wakes among them that no login reported since has confirmed yet.
     wake_window_start: time().notNull().defaultNow(),
@@ -192,6 +272,12 @@ export const environments = pgTable(
   },
   (t) => [
     unique().on(t.project_id, t.name),
+    uniqueIndex("environments_cell_port").on(t.cell_id, t.slot_port),
+    uniqueIndex("environments_cell_uid").on(t.cell_id, t.slot_uid),
+    check(
+      "environments_slot",
+      sql`(${t.cell_id} is null) = (${t.slot_port} is null) and (${t.cell_id} is null) = (${t.slot_uid} is null)`,
+    ),
     check("environments_drain_max_age_seconds_check", sql`${t.drain_max_age_seconds} > 0`),
     check("environments_drain_deadline_seconds_check", sql`${t.drain_deadline_seconds} > 0`),
     check("drain_deadline_after_max_age", sql`${t.drain_deadline_seconds} >= ${t.drain_max_age_seconds}`),

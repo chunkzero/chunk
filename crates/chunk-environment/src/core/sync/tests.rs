@@ -257,7 +257,7 @@ impl Fixture {
         let stop = CancellationToken::new();
         let streams = CancellationToken::new();
         let archives = Arc::new(super::super::Archives::default());
-        let aot = Arc::new(super::super::AotCaches::new(directory.path().join("aot")));
+        let aot = Arc::new(super::super::AotCaches::new(directory.path().join("aot"), None));
         let config = chunk_control::server::Config {
             state: directory.path().join("control"),
             system: backend.system(),

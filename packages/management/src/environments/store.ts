@@ -1,5 +1,6 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 
+import { touchCell } from "../cells/store.ts";
 import { notify } from "../changes.ts";
 import type { Database, Db } from "../db.ts";
 import { CapacityState } from "../gen/chunk/management/v1/environment_pb.ts";
@@ -113,15 +114,15 @@ export function fenceLease(current: bigint, lease: bigint): void {
 }
 
 /**
- * Deletes an environment at once when it never had machines; otherwise marks it DELETING, revokes its tokens and
- * leaves removing the machines, then its log objects, then the row, to the reconciler. Core's token is saved before any
- * machine is created, so an environment without one has none, even ones whose create reply was lost.
+ * Deletes an environment at once when its core never ran; otherwise marks it DELETING, which drops it from its cell's
+ * cores, revokes its tokens and leaves removing its machines and core, then its log objects, then the row, to the
+ * reconciler. Core's token is saved before core is placed, so an environment without one has no core or machines.
  */
 export async function deleteEnvironment(db: Database, environmentId: string): Promise<void> {
   await db.transaction(async (tx) => {
     const thisEnvironment = eq(environments.id, environmentId);
     const [environment] = await tx
-      .select({ provisioned: sql<boolean>`${environments.machine_token} is not null` })
+      .select({ provisioned: sql<boolean>`${environments.core_token} is not null`, cell_id: environments.cell_id })
       .from(environments)
       .where(thisEnvironment)
       .for("update");
@@ -130,6 +131,7 @@ export async function deleteEnvironment(db: Database, environmentId: string): Pr
       await tx.delete(environments).where(thisEnvironment);
     } else {
       await tx.update(environments).set({ state: EnvironmentState.DELETING }).where(thisEnvironment);
+      await touchCell(tx, environment.cell_id);
       await tx
         .update(apiTokens)
         .set({ revoke_time: sql`now()` })

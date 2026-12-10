@@ -1,12 +1,13 @@
 import { createHash, createHmac } from "node:crypto";
-import { isIP, isIPv6 } from "node:net";
+import { isIP } from "node:net";
 
 import { create } from "@bufbuild/protobuf";
 import { sql } from "drizzle-orm";
 
+import { coreTokenContext } from "../cells/store.ts";
 import type { Keys } from "../crypto.ts";
 import { type Db, fetchRows } from "../db.ts";
-import { coreHostOf } from "../environments/machines.ts";
+import { coreEndpoint } from "../environments/machines.ts";
 import type { SleepingPingMode } from "../gen/chunk/management/v1/common_pb.ts";
 import { DomainState } from "../gen/chunk/management/v1/domains_pb.ts";
 import { CapacityState } from "../gen/chunk/management/v1/environment_pb.ts";
@@ -20,32 +21,27 @@ interface RouteRow {
   sleeping_ping: SleepingPingMode;
   serving: boolean;
   pings: Record<string, string>;
-  machine_token: Uint8Array | null;
-  /** Core machine's addresses. */
-  core_addresses: string[];
-  /** Every address of a machine provisioned for the environment. */
+  core_token: Uint8Array | null;
+  /** Core's cell's address, and core's port there. */
+  cell_address: string | null;
+  slot_port: number | null;
+  /** Every address of a JVM machine provisioned for the environment. */
   machine_addresses: string[];
   domains: string[];
-}
-
-/** Which gateway the routes are for, and where gateways reach core. */
-export interface RouteOptions {
-  gatewayId: string;
-  corePort: number;
 }
 
 /**
  * Every hostname's route for gateway `gatewayId`, keyed by hostname: environment hostnames and verified custom domains.
  * Core's endpoint and the gateway's credential are listed only while the environment runs and core serves, and only
- * machines provisioned for it may be dialed.
+ * JVM machines provisioned for it may be dialed, never a cell, where other environments' cores listen.
  */
-export async function routeTable(db: Db, keys: Keys, options: RouteOptions): Promise<Map<string, Route>> {
+export async function routeTable(db: Db, keys: Keys, gatewayId: string): Promise<Map<string, Route>> {
   const rows = await fetchRows<RouteRow>(
     db,
     sql`
-    select e.id, e.hostname, e.state, e.sleeping_ping, e.serving, e.pings, e.machine_token,
-      e.machine_addresses as core_addresses,
-      e.machine_addresses || coalesce((
+    select e.id, e.hostname, e.state, e.sleeping_ping, e.serving, e.pings, e.core_token, e.slot_port,
+      (select c.address from cells c where c.id = e.cell_id) as cell_address,
+      coalesce((
         select array_agg(address)
         from capacity_requests c, unnest(c.machine_addresses) address
         where c.environment_id = e.id and c.state = ${CapacityState.READY}
@@ -60,7 +56,7 @@ export async function routeTable(db: Db, keys: Keys, options: RouteOptions): Pro
   );
   const routes = new Map<string, Route>();
   for (const row of rows) {
-    const core = await coreOf(keys, row, options);
+    const core = await coreOf(keys, row, gatewayId);
     const machineAddresses = row.machine_addresses.filter((address) => isIP(address) !== 0);
     for (const hostname of [row.hostname, ...row.domains]) {
       if (!hostname || routes.has(hostname)) continue;
@@ -82,12 +78,12 @@ export async function routeTable(db: Db, keys: Keys, options: RouteOptions): Pro
 }
 
 /** Core's endpoint and the gateway's credential, while the environment runs and core serves. */
-async function coreOf(keys: Keys, row: RouteRow, { gatewayId, corePort }: RouteOptions) {
-  const host = coreHostOf(row.core_addresses);
-  if (row.state !== EnvironmentState.RUNNING || !row.serving || !host || !row.machine_token) return {};
-  const token = new TextDecoder().decode(await keys.cipher.open(row.machine_token, `machine-token/${row.id}`));
+async function coreOf(keys: Keys, row: RouteRow, gatewayId: string) {
+  const { cell_address: address, slot_port: port, core_token: sealed } = row;
+  if (row.state !== EnvironmentState.RUNNING || !row.serving || !address || !port || !sealed) return {};
+  const token = new TextDecoder().decode(await keys.cipher.open(sealed, coreTokenContext(row.id)));
   return {
-    coreEndpoint: `http://${isIPv6(host) ? `[${host}]` : host}:${corePort}`,
+    coreEndpoint: coreEndpoint(address, port),
     credential: gatewayCredential(token, row.id, gatewayId),
   };
 }

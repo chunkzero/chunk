@@ -1,4 +1,4 @@
-import { isIP, isIPv6 } from "node:net";
+import { isIPv6 } from "node:net";
 
 import { sha256 } from "../crypto.ts";
 import { Workload } from "../gen/chunk/management/v1/environment_pb.ts";
@@ -7,18 +7,22 @@ import type { CapacityRow } from "./capacity.ts";
 
 /** How machines are built for environments. */
 export interface MachineOptions {
-  /** The environment image, which core machines and function runners run. */
+  /** The environment image, which cells and function runners run. */
   image: string;
   /** The image JVM machines run, with `{java}` standing for the release's Java version. */
   jvmImage: string | undefined;
   /** Where machines reach this service. */
   managementUrl: string;
-  coreMemoryMib: number;
-  /** The port core's network listener binds on every interface, and JVM machines and gateways reach it on. */
+  /** Each new cell's memory; its cores may take all of it but `cellReserveMib`. */
+  cellMemoryMib: number;
+  /** How many cells the reconciler creates at most. */
+  cellsMax: number;
+  /** The first slot port on each cell; each core listens at its own port from here. */
   corePort: number;
-  /** Passed to core as `CHUNK_SUSPEND_AFTER_SECONDS`, the idle time after which it may be suspended; unset, it never is. */
-  suspendAfterSeconds?: number | undefined;
 }
+
+/** What a cell keeps for its agent and page cache, outside its cores' limits. */
+export const cellReserveMib = 256;
 
 /** The runner image for a release's Java version, or undefined when there is none. */
 export function jvmImage(template: string | undefined, javaVersion: number | null | undefined): string | undefined {
@@ -26,18 +30,14 @@ export function jvmImage(template: string | undefined, javaVersion: number | nul
   return template.replaceAll("{java}", String(javaVersion));
 }
 
-/** The first IP literal among core's addresses, which is what JVM machines and gateways accept as core's endpoint. */
-export function coreHostOf(addresses: string[]): string | undefined {
-  return addresses.find((address) => isIP(address) !== 0);
-}
-
 /** Machine names are unique per provider and valid hostnames, so they carry the environment ID with `_` as `-`. */
 function namePrefix(environmentId: string): string {
   return `chunk-${environmentId.replaceAll("_", "-")}`;
 }
 
-export function coreMachineName(environmentId: string): string {
-  return `${namePrefix(environmentId)}-core`;
+/** A cell's machine name, from its ID. */
+export function cellMachineName(cellId: string): string {
+  return `chunk-${cellId.replaceAll("_", "-")}`;
 }
 
 /** Stable per request, so a replacement machine takes the name of the one it replaces. */
@@ -68,51 +68,49 @@ export interface FunctionRunner {
   credential: string;
 }
 
-/** Core keeps its data volume and is restarted by the host. */
-export function coreMachineSpec(
+/**
+ * A cell runs the image's `chunk-cell` agent, which dials management with `token` and runs the cores it lists. It keeps
+ * their local stores on its volume, mounted where the image lets its user write, and is restarted by the host.
+ */
+export function cellSpec(
   options: MachineOptions,
-  environmentId: string,
+  cell: { id: string; machine_name: string },
   token: string,
-  runner: FunctionRunner,
 ): MachineSpec {
   return {
-    name: coreMachineName(environmentId),
+    name: cell.machine_name,
     image: options.image,
-    env: {
-      CHUNK_ENVIRONMENT_ID: environmentId,
-      CHUNK_MANAGEMENT_URL: options.managementUrl,
-      CHUNK_ENVIRONMENT_TOKEN: token,
-      CHUNK_CORE_BIND: `[::]:${options.corePort}`,
-      CHUNK_MEMORY_MIB: String(options.coreMemoryMib),
-      ...(options.suspendAfterSeconds ? { CHUNK_SUSPEND_AFTER_SECONDS: String(options.suspendAfterSeconds) } : {}),
-      CHUNK_FUNCTION_RUNNER: runner.endpoint,
-      CHUNK_FUNCTION_RUNNER_CREDENTIAL: runner.credential,
-    },
-    memoryMib: options.coreMemoryMib,
-    cpus: cpusFor(options.coreMemoryMib),
-    labels: { "chunk.environment": environmentId, "chunk.request": "core", "chunk.workload": "core" },
-    volumes: [{ name: `${namePrefix(environmentId)}-data`, path: "/data" }],
+    command: ["/usr/local/bin/chunk-cell"],
+    env: { CHUNK_MANAGEMENT_URL: options.managementUrl, CHUNK_CELL_TOKEN: token, CHUNK_CELL_STATE: "/data" },
+    memoryMib: options.cellMemoryMib,
+    cpus: cpusFor(options.cellMemoryMib),
+    labels: { "chunk.cell": cell.id, "chunk.workload": "cell" },
+    volumes: [{ name: `${cell.machine_name}-state`, path: "/data" }],
     restart: true,
   };
 }
 
+/** Core's endpoint on its cell, where its JVMs and gateways reach it. */
+export function coreEndpoint(address: string, port: number): string {
+  return `http://${isIPv6(address) ? `[${address}]` : address}:${port}`;
+}
+
 /**
- * A JVM machine joins core directly with the credential core minted for it; it never calls this service, and is never
+ * A JVM machine joins core at `core`, its endpoint, directly with the credential core minted for it; it never calls this service, and is never
  * restarted by the host. It runs the runner image for its release's Java.
  */
 export function capacityMachineSpec(
-  options: MachineOptions,
+  options: Pick<MachineOptions, "jvmImage">,
   request: CapacityRow,
-  { coreHost, credential }: { coreHost: string; credential: string },
+  { core, credential }: { core: string; credential: string },
 ): MachineSpec {
   const workload = workloadName(request.workload);
-  const host = isIPv6(coreHost) ? `[${coreHost}]` : coreHost;
   const env = {
     CHUNK_ENVIRONMENT_ID: request.environment_id,
     CHUNK_RELEASE_ID: request.release_id,
     CHUNK_APP_ID: request.app_id,
     CHUNK_MACHINE_PROFILE: request.machine_profile,
-    CHUNK_CORE_ENDPOINT: `http://${host}:${options.corePort}`,
+    CHUNK_CORE_ENDPOINT: core,
     CHUNK_JVM_CREDENTIAL: credential,
   };
   const image = jvmImage(options.jvmImage, request.java_version);

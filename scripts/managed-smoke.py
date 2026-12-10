@@ -45,12 +45,14 @@ PROJECT = 'chunk-staging-managed-smoke'
 PROJECT_LABEL = f'com.docker.compose.project={PROJECT}'
 NETWORK = 'chunk'
 RUNNER_LABEL = 'chunk.workload=runner'
+CELL_LABEL = 'chunk.workload=cell'
 ENGINE_LOCK = 'chunk-managed-smoke-lock'
 TAG = 'managed-smoke'
 RUNTIME_DIR = os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}'
 LOCK = Path(RUNTIME_DIR if Path(RUNTIME_DIR).is_dir() else tempfile.gettempdir()) / 'chunk-managed-smoke.lock'
-# Workload.JVM, and CapacityState.READY and RELEASED, as management stores them.
+# Workload.JVM, CapacityState.READY and RELEASED, and CoreState.STOPPED, as management stores them.
 JVM, READY, RELEASED = 1, 2, 4
+CORE_STOPPED = 3
 LISTINGS = {
     'container': ('ps', '-a', '-q', '--no-trunc'),
     'volume': ('volume', 'ls', '-q'),
@@ -259,11 +261,14 @@ class Smoke:
     def record_machines(self):
         self.record(f'chunk.environment={self.environment}')
 
-    def remove_runner(self):
-        """Removes the install's function runner, which keeps the network in use like the environment's machines."""
-        self.record(RUNNER_LABEL)
-        for container in self.ids('ps', '-a', '-q', '--no-trunc', '--filter', f'label={RUNNER_LABEL}'):
-            self.run([self.engine, 'rm', '-f', '-v', container], timeout=120)
+    def remove_install_machines(self):
+        """Removes the install's cell and function runner, which keep the network in use like environments' machines."""
+        for label in (CELL_LABEL, RUNNER_LABEL):
+            self.record(label)
+            for container in self.ids('ps', '-a', '-q', '--no-trunc', '--filter', f'label={label}'):
+                self.run([self.engine, 'rm', '-f', '-v', container], timeout=120)
+        for volume in self.ids('volume', 'ls', '-q', '--filter', f'label={CELL_LABEL}'):
+            self.run([self.engine, 'volume', 'rm', '-f', volume], timeout=120)
 
     def prepare(self):
         step(f'building examples/local into {self.work / "release"}')
@@ -397,7 +402,11 @@ class Smoke:
         return self.rpc('ProjectService/GetEnvironment', {'environmentId': self.environment})['environment']['state']
 
     def core_state(self):
-        return [state for _, _, state in self.machines('core')]
+        """Whether the environment's cell should run its core, and the state the cell last reported it in."""
+        [row] = self.sql(f"select e.core_running, coalesce(r.state, 0) from environments e "
+                         f"left join cell_cores r on r.cell_id = e.cell_id and r.environment_id = e.id "
+                         f"where e.id = '{self.environment}'")
+        return row[0] == 't', int(row[1])
 
     def jvm_requests(self):
         return self.sql(f"select request_id, app_id, state from capacity_requests "
@@ -439,15 +448,15 @@ class Smoke:
         step(f'waiting for the idle environment to sleep after {SUSPEND_AFTER_SECONDS}s')
         wait_for(lambda: self.environment_state() == 'ENVIRONMENT_STATE_SUSPENDED', 'the environment to sleep',
                  SUSPEND_AFTER_SECONDS + 180, interval=5)
-        wait_for(lambda: self.core_state() == ['paused'], 'the core machine to be paused', 60)
-        step('PASS: the idle environment sleeps and its core machine is paused')
+        wait_for(lambda: self.core_state() == (False, CORE_STOPPED), 'the cell to stop the core', 120)
+        step('PASS: the idle environment sleeps and its cell stopped its core')
 
     def cached_ping(self):
         response = self.status_response('status-asleep.json')
         if not response or not self.from_backend(response) or response.get('players', {}).get('online') != 0:
             raise Failed(f'expected the status the backend reported, with 0 online, got {response}')
         time.sleep(5)
-        if self.environment_state() != 'ENVIRONMENT_STATE_SUSPENDED' or self.core_state() != ['paused']:
+        if self.environment_state() != 'ENVIRONMENT_STATE_SUSPENDED' or self.core_state() != (False, CORE_STOPPED):
             raise Failed(f'the ping woke the environment: {self.environment_state()}, core {self.core_state()}')
         step('PASS: the gateway answers a ping from the reported status without waking the environment')
 
@@ -484,6 +493,10 @@ class Smoke:
     def dump_logs(self):
         try:
             self.run([*self.compose, 'logs', '--no-color', '--timestamps'], 'compose.log', check=False, timeout=60)
+            cells = self.run([self.engine, 'ps', '-a', '--filter', f'label={CELL_LABEL}', '--format', '{{.Names}}'],
+                             check=False, timeout=60)
+            for name in cells.stdout.split():
+                self.run([self.engine, 'logs', '--timestamps', name], f'{name}.log', check=False, timeout=60)
             if self.environment:
                 for name, image, _ in self.machines():
                     self.run([self.engine, 'logs', '--timestamps', name], f'{name}.log', check=False, timeout=60)
@@ -554,11 +567,12 @@ class Smoke:
         if self.up and self.environment:
             self.attempt('deleting the environment', lambda: self.delete(timeout=90))
         if self.up:
-            self.attempt('removing the function runner', self.remove_runner)
+            self.attempt('removing the cell and the function runner', self.remove_install_machines)
             self.attempt('compose down', lambda: self.run([*self.compose, 'down', '-v', '--timeout', '20'],
                                                           'compose-down.log', timeout=300))
             self.record_compose()
             self.record(RUNNER_LABEL)
+            self.record(CELL_LABEL)
         if self.environment:
             self.record_machines()
         self.remove_leftovers()

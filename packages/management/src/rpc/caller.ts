@@ -9,6 +9,7 @@ import {
 } from "@connectrpc/connect";
 
 import { AuthService } from "../gen/chunk/management/v1/auth_pb.ts";
+import { CellService } from "../gen/chunk/management/v1/cell_pb.ts";
 import { EnvironmentService } from "../gen/chunk/management/v1/environment_pb.ts";
 import { GatewayService } from "../gen/chunk/management/v1/gateway_pb.ts";
 import { notFound } from "./validate.ts";
@@ -38,13 +39,14 @@ export interface Caller {
 }
 
 /**
- * What a bearer token authenticates: a person or CI job, one environment's processes, a gateway, or a subject of an
+ * What a bearer token authenticates: a person or CI job, one environment's processes, a gateway, a cell's agent, or a subject of an
  * install's own authenticator, which may call only the extension service whose type name is `service`.
  */
 export type Identity =
   | { kind: "person"; caller: Caller }
   | { kind: "environment"; environmentId: string; tokenId: string }
   | { kind: "gateway"; tokenId: string }
+  | { kind: "cell"; cellId: string }
   | { kind: "extension"; service: string; subject: string };
 
 /** Resolves a bearer token to an identity; undefined rejects the request. */
@@ -54,12 +56,14 @@ export interface Authenticator {
 
 const callerKey = createContextKey<Caller | undefined>(undefined, { description: "caller" });
 const environmentKey = createContextKey<string | undefined>(undefined, { description: "environment" });
+const cellKey = createContextKey<string | undefined>(undefined, { description: "cell" });
 const subjectKey = createContextKey<string | undefined>(undefined, { description: "subject" });
 
 /** Services that only one kind of token may call; every other service is for people. */
 const serviceKinds = new Map<string, Identity["kind"]>([
   [EnvironmentService.typeName, "environment"],
   [GatewayService.typeName, "gateway"],
+  [CellService.typeName, "cell"],
 ]);
 
 /** A method's `<service type name>/<method name>`. */
@@ -98,6 +102,7 @@ export async function authorize(
   }
   if (identity.kind === "person") values.set(callerKey, identity.caller);
   if (identity.kind === "environment") values.set(environmentKey, identity.environmentId);
+  if (identity.kind === "cell") values.set(cellKey, identity.cellId);
   if (identity.kind === "extension") values.set(subjectKey, identity.subject);
   return values;
 }
@@ -113,6 +118,13 @@ export function environmentOf(context: HandlerContext): string {
   const environmentId = context.values.get(environmentKey);
   if (!environmentId) throw new ConnectError("an environment token is required", Code.Unauthenticated);
   return environmentId;
+}
+
+/** The cell whose agent's token made the request. */
+export function cellOf(context: HandlerContext): string {
+  const cellId = context.values.get(cellKey);
+  if (!cellId) throw new ConnectError("a cell token is required", Code.Unauthenticated);
+  return cellId;
 }
 
 /** The subject of the extension identity that called an extension service. */

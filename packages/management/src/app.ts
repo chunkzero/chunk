@@ -6,7 +6,7 @@ import type { ConnectRouter } from "@connectrpc/connect";
 
 import { ensureGatewayToken, ensureOperatorToken, tokenAuthenticator } from "./auth/tokens.ts";
 import { listenForChanges } from "./changes.ts";
-import { type Config, defaultCorePort } from "./config.ts";
+import type { Config } from "./config.ts";
 import { deriveKeys } from "./crypto.ts";
 import { connect, migrate } from "./db.ts";
 import type { Deps } from "./deps.ts";
@@ -102,7 +102,7 @@ export async function start(config: Config, extensions: Extensions = {}) {
       publicUrl: config.publicUrl,
       machineUrl,
       gateways: config.gateways,
-      corePort: config.machines?.corePort ?? defaultCorePort,
+      suspendAfterSeconds: config.machines?.suspendAfterSeconds,
       logStore: extensions.logStore ?? (config.logStore && logStoreIssuer(config.logStore)),
       jvmImage: config.machines?.jvmImage,
       changes: await listenForChanges(db),
@@ -120,10 +120,13 @@ export async function start(config: Config, extensions: Extensions = {}) {
     if (machines) {
       const [installed] = await db.select({ id: installation.id }).from(installation);
       const installId = installed?.id ?? "";
+      const custom = extensions.provider?.(deps, installId);
       const provider =
-        extensions.provider?.(deps, installId) ??
+        custom ??
         dockerProvider({ socketPath: socketPathFrom(machines.dockerHost), network: machines.network, installId });
-      reconciler = startReconciler(deps, { ...machines, provider }, config.databaseUrl);
+      // The Docker provider runs every cell on one host, where more than one only splits its memory.
+      const cellsMax = machines.cellsMax ?? (custom ? Number.MAX_SAFE_INTEGER : 1);
+      reconciler = startReconciler(deps, { ...machines, cellsMax, provider }, config.databaseUrl);
     }
     stopExtensions = await extensions.start?.(deps);
     server = Bun.serve({

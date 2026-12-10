@@ -160,14 +160,14 @@ describe.skipIf(!socketExists)("dockerProvider", () => {
     const runner = `chunk-runner-${prefix}`;
     names.push(runner);
     const spec = { image, command: ["sh", "-c", "trap 'exit 0' TERM; sleep 3600 & wait"], env: {}, port: 25570 };
-    const endpoint = await provider.ensureRunner("env_a", spec);
+    const endpoint = await provider.ensureRunner("chunk-cell-a", spec);
     expect(endpoint).toBe(`http://${runner}:25570`);
-    expect(await provider.ensureRunner("env_b", spec)).toBe(endpoint);
+    expect(await provider.ensureRunner("chunk-cell-b", spec)).toBe(endpoint);
     expect((await provider.find(runner))?.state).toBe("running");
     expect((await provider.list()).map(({ name }) => name)).not.toContain(runner);
 
     await engine("DELETE", `/containers/${runner}?force=true`);
-    await provider.ensureRunner("env_a", spec);
+    await provider.ensureRunner("chunk-cell-a", spec);
     expect((await provider.find(runner))?.state).toBe("running");
   }, 60_000);
 

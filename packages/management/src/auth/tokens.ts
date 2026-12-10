@@ -6,7 +6,7 @@ import { type Db, fetchRows } from "../db.ts";
 import { type Token, TokenSchema } from "../gen/chunk/management/v1/auth_pb.ts";
 import type { Authenticator, Principal } from "../rpc/caller.ts";
 import { timestamp } from "../rpc/validate.ts";
-import { apiTokens } from "../schema.ts";
+import { apiTokens, cells } from "../schema.ts";
 
 /** The single-tenant install's one person. */
 export const operator: Principal = { id: "operator", displayName: "Operator" };
@@ -140,7 +140,13 @@ export function tokenAuthenticator(db: Db): Authenticator {
         )
         select id, kind, principal_id, project_id, environment_id from found`,
       );
-      if (!row) return undefined;
+      if (!row) {
+        const [cell] = await db
+          .select({ id: cells.id })
+          .from(cells)
+          .where(eq(cells.token_hash, sha256(bearer)));
+        return cell && { kind: "cell", cellId: cell.id };
+      }
       if (row.kind === "environment" && row.environment_id) {
         return { kind: "environment", environmentId: row.environment_id, tokenId: row.id };
       }

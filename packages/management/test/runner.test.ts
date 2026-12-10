@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
+import { desiredCores } from "../src/cells/desired.ts";
 import { deriveKeys } from "../src/crypto.ts";
-import { coreMachineName } from "../src/environments/machines.ts";
 import { reconcile, takeLeadership } from "../src/environments/reconciler.ts";
 import { runnerCredential } from "../src/environments/runner.ts";
 import { fakeProvider } from "./fake-provider.ts";
@@ -34,15 +34,16 @@ describe.skipIf(!databaseUrl)("function runners", () => {
   });
   afterAll(() => h.close());
 
-  test("cores get the runner the provider ensures, with their own credential", async () => {
-    const { provider, machines, runners } = fakeProvider();
+  test("cores get the runner the provider ensures beside their cell, with their own credential", async () => {
+    const { provider, runners } = fakeProvider();
     const key = h.keys.runnerKey;
     const options = {
       provider,
       image: "chunk/environment:test",
       jvmImage: "chunk-jvm:{java}",
       managementUrl: h.url,
-      coreMemoryMib: 1024,
+      cellMemoryMib: 4096,
+      cellsMax: 1,
       corePort: 7070,
       ...reconcilerLimits,
     };
@@ -50,15 +51,19 @@ describe.skipIf(!databaseUrl)("function runners", () => {
     await deployRelease(h, projectId, environmentId, "r1");
     await reconcile(h.deps, options, await takeLeadership(h.db));
 
-    expect(runners.get(environmentId)).toEqual({
+    const [cell] = await h.sql<{ id: string; machine_name: string }[]>`
+      select c.id, c.machine_name from cells c join environments e on e.cell_id = c.id where e.id = ${environmentId}`;
+    expect(runners.get(cell?.machine_name ?? "")).toEqual({
       image: "chunk/environment:test",
       command: ["/usr/local/bin/chunk-runner"],
       env: { CHUNK_RUNNER_KEY: key, CHUNK_RUNNER_BIND: "0.0.0.0:25570" },
       port: 25570,
     });
-    expect(machines.get(coreMachineName(environmentId))?.spec.env).toMatchObject({
-      CHUNK_FUNCTION_RUNNER: "http://runner:25570",
-      CHUNK_FUNCTION_RUNNER_CREDENTIAL: runnerCredential(key, environmentId),
+    const desired = await desiredCores(h.deps, cell?.id ?? "");
+    expect(desired?.cores[0]).toMatchObject({
+      environmentId,
+      functionRunner: "http://runner:25570",
+      functionRunnerCredential: runnerCredential(key, environmentId),
     });
   });
 });

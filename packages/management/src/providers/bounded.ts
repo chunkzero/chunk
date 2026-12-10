@@ -51,7 +51,6 @@ export function boundedProvider(provider: Provider, timeouts: ProviderTimeouts, 
     find: (name) => bound("find", callMs, () => provider.find(name)),
     destroy: (name, options) => bound("destroy", callMs, () => provider.destroy(name, options)),
     list: () => bound("list", callMs, () => provider.list()),
-    ensureRunner: (environmentId, spec) =>
-      bound("ensureRunner", startMs, () => provider.ensureRunner(environmentId, spec)),
+    ensureRunner: (cell, spec) => bound("ensureRunner", startMs, () => provider.ensureRunner(cell, spec)),
   };
 }
