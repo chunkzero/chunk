@@ -1,12 +1,18 @@
 use super::release;
-use crate::{CoreConfig, ManagementConfig, core::Archives};
+use crate::{
+    CoreConfig, ManagementConfig,
+    core::{AotCaches, Archives},
+    limits::FileQuota,
+};
 use bytes::Bytes;
 use chunk_contract::ControlConnection;
 use chunk_management::v1::{
     AttachRequest, AttachResponse, DeploymentProgress, DeploymentState, DrainSettings, ObjectStore, ReleaseArtifact,
     ReportStatusRequest, Restore,
 };
-use chunk_proto::sync::v1::{CallRequest, call_response::Outcome, core_client::CoreClient, error::Code};
+use chunk_proto::sync::v1::{
+    CallRequest, JvmAotWrite, call_response::Outcome, core_client::CoreClient, error::Code, jvm_launch::Aot,
+};
 use http_body_util::{BodyExt, Full, StreamBody, combinators::BoxBody};
 use hyper::body::{Frame, Incoming};
 use prost::Message;
@@ -815,6 +821,38 @@ async fn a_release_past_the_disk_quota_is_refused_before_its_download() {
     assert!(fs::read_dir(harness.state().join("archives")).unwrap().next().is_none());
 
     let store = release::Store::new(&harness.state(), Arc::new(Archives::default()), Some(64 * artifact.size_bytes));
+    release::load(&client, &store, &artifact, &CancellationToken::new()).await.unwrap().unwrap();
+    assert!(harness.archive(&artifact.release_id).exists());
+}
+
+#[tokio::test]
+async fn an_aot_cache_past_the_disk_quota_is_skipped_and_never_refuses_a_release() {
+    let harness = Harness::new().await;
+    let client = chunk_management::Client::new(harness.url.clone()).with_token("secret");
+    let artifact = harness.valid();
+    let quota = FileQuota { state: harness.state(), bytes: 4 * artifact.size_bytes };
+    let caches = AotCaches::new(harness.state().join("aot"), Some(quota.clone()));
+    let Some(Aot::Record(_)) = caches.plan("host", "boot", &artifact.release_id, "lobby", "java").await else {
+        panic!("expected a recording");
+    };
+    let cache = vec![0; usize::try_from(quota.bytes).unwrap() + 1];
+    let write = JvmAotWrite {
+        boot: "boot".into(),
+        offset: 0,
+        size: cache.len() as u64,
+        sha256: format!("{:x}", Sha256::digest(&cache)),
+        data: cache[..1024].to_vec(),
+        abandon: false,
+    };
+    let error = caches.write("host", "boot", write).await.unwrap_err();
+    assert_eq!(error.code(), Code::Denied, "{}", error.message);
+    assert!(fs::read_dir(harness.state().join("aot")).is_err(), "nothing of the cache is written");
+
+    // Caches already past the quota, from before it shrank, don't count against a release.
+    let kept = harness.state().join("aot").join(&artifact.release_id).join("lobby");
+    fs::create_dir_all(&kept).unwrap();
+    fs::write(kept.join("runtime"), &cache).unwrap();
+    let store = release::Store::new(&harness.state(), Arc::new(Archives::default()), Some(quota.bytes));
     release::load(&client, &store, &artifact, &CancellationToken::new()).await.unwrap().unwrap();
     assert!(harness.archive(&artifact.release_id).exists());
 }

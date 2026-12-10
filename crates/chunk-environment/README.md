@@ -27,7 +27,7 @@ beside a [gateway](../chunk-proxy/README.md); this crate's `chunk-environment` b
 | `CHUNK_REPLICATION_ENDPOINT`          | AWS                                     | The endpoint URL, for other S3-compatible stores; an `http://` URL allows plain HTTP.            |
 | `CHUNK_REPLICATION_PREFIX`            | unset                                   | A key prefix within the bucket.                                                                  |
 | `CHUNK_MEMORY_MIB`                    | `256` under management, else unset      | The memory core's backend budgets share; the machine's or cgroup's applies when lower.           |
-| `CHUNK_DISK_MIB`                      | `1024` under management, else unset     | Core's disk quota for `CHUNK_STATE`. Unset, the disk is the limit.                               |
+| `CHUNK_DISK_MIB`                      | `2048` under management, else unset     | Core's disk quota for `CHUNK_STATE`. Unset, the disk is the limit.                               |
 | `CHUNK_UPLOAD_KIB_PER_SECOND`         | `4096` under management, else unset     | How fast the log uploads to the bucket. Unset, as fast as the bucket takes it.                   |
 | `RUST_LOG`                            | `info`                                  | The log filter.                                                                                  |
 
@@ -48,7 +48,8 @@ non-zero if that final flush fails, so a clean exit means the bucket holds every
 more beside it, and a quarter for releases, assets and control's files. A commit that would grow the database past its
 share fails that mutation as overloaded and changes nothing. Core refuses to download a release whose archive and
 install, counted as twice the archive's size, or asset blobs that would take its files past their share, and the
-deployment fails.
+deployment fails. Remote runners' AOT caches don't count against that check: core skips recording a cache that would
+take its files past their share, and a release never waits on one.
 
 ## Under management
 

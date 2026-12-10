@@ -1,8 +1,10 @@
 //! The Leyden AOT caches remote runners make and use. Each belongs to a release, an app and the Java runtime a runner
 //! reports, and lives at `<state>/aot/<release>/<app>/<runtime key>`, the key being the SHA-256 of that runtime. One host
 //! at a time records the cache a key lacks, and its release waits a bounded time for its upload. A released or stopped
-//! host is ended for good: it never plans, writes or installs a cache again.
+//! host is ended for good: it never plans, writes or installs a cache again. Caches are optional: one that wouldn't fit
+//! core's files quota is not recorded.
 
+use crate::limits::FileQuota;
 use chunk_proto::sync::v1::{Error, JvmAotRecord, JvmAotUse, JvmAotWrite, error::Code, jvm_launch::Aot};
 use sha2::{Digest, Sha256};
 use std::{
@@ -28,6 +30,7 @@ const UPLOAD_GRACE: Duration = Duration::from_secs(90);
 
 pub(crate) struct AotCaches {
     root: PathBuf,
+    quota: Option<FileQuota>,
     state: Arc<Mutex<State>>,
 }
 
@@ -92,8 +95,8 @@ impl Drop for Upload {
 }
 
 impl AotCaches {
-    pub fn new(root: PathBuf) -> Self {
-        Self { root, state: Arc::default() }
+    pub fn new(root: PathBuf, quota: Option<FileQuota>) -> Self {
+        Self { root, quota, state: Arc::default() }
     }
 
     /// What `host`, booted as `boot`, does about the cache of `release`'s `app` for `runtime`: use it once it exists,
@@ -139,7 +142,8 @@ impl AotCaches {
     }
 
     /// Takes one chunk of the cache `host`, booted as `boot`, records, and installs the cache once its last chunk
-    /// matches the declared size and digest. A chunk that doesn't fit ends the recording.
+    /// matches the declared size and digest. A chunk that doesn't fit ends the recording, as does a first chunk of a
+    /// cache that wouldn't fit core's files quota.
     pub async fn write(&self, host: &str, boot: &str, write: JvmAotWrite) -> Result<(), Error> {
         let (upload, path) = match lock(&self.state).hosts.get(host) {
             Some(Host { boot: bound, path, role: Role::Record(recording) }) if bound == boot => {
@@ -156,8 +160,19 @@ impl AotCaches {
             return Err(error(Code::Overloaded, "another AOT cache chunk of this host is being written"));
         };
         let (state, root, host) = (self.state.clone(), self.root.clone(), host.to_owned());
+        let quota = self.quota.clone();
         let written = tokio::task::spawn_blocking(move || {
             let mut guard = guard;
+            let fits = || quota.as_ref().is_none_or(|quota| quota.left(&[]).is_ok_and(|left| write.size <= left));
+            if guard.is_none() && !fits() {
+                tracing::info!(
+                    host,
+                    size = write.size,
+                    "the AOT cache doesn't fit core's disk quota for files; skipping it"
+                );
+                end_recording(&state, &host, &upload);
+                return Err(error(Code::Denied, "the AOT cache doesn't fit core's disk quota for files"));
+            }
             let appended = append(&mut guard, &root, &write).map_err(|error| error.to_string());
             match appended {
                 Ok(false) => Ok(()),
@@ -349,7 +364,7 @@ mod tests {
     #[tokio::test]
     async fn an_upload_admitted_before_its_host_ends_never_installs() {
         let directory = tempfile::tempdir().unwrap();
-        let caches = AotCaches::new(directory.path().to_owned());
+        let caches = AotCaches::new(directory.path().to_owned(), None);
         assert!(matches!(caches.plan("host", "boot", "release", "app", "java").await, Some(Aot::Record(_))));
         let (upload, path) = match lock(&caches.state).hosts.get("host") {
             Some(Host { path, role: Role::Record(recording), .. }) => (recording.upload.clone(), path.clone()),

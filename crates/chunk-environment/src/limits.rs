@@ -2,7 +2,10 @@
 //! bandwidth for its log.
 
 use chunk_service::optional;
-use std::io;
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 const MIB: u64 = 1024 * 1024;
 
@@ -20,7 +23,7 @@ pub struct CoreLimits {
 
 impl CoreLimits {
     /// A core's limits under management, unless its environment sets others.
-    pub const MANAGED: Self = Self { memory_mib: Some(256), disk_mib: Some(1024), upload_kib_per_second: Some(4096) };
+    pub const MANAGED: Self = Self { memory_mib: Some(256), disk_mib: Some(2048), upload_kib_per_second: Some(4096) };
 
     /// Reads `CHUNK_MEMORY_MIB`, `CHUNK_DISK_MIB` and `CHUNK_UPLOAD_KIB_PER_SECOND`, each defaulting to `defaults`.
     /// # Errors
@@ -67,4 +70,44 @@ impl CoreLimits {
     fn disk_bytes(self) -> Option<u64> {
         self.disk_mib.map(|mib| mib.saturating_mul(MIB))
     }
+}
+
+/// What core's files may take of the state directory: everything in it but the backend's store, which the database's
+/// own limit bounds.
+#[derive(Clone, Debug)]
+pub(crate) struct FileQuota {
+    pub state: PathBuf,
+    pub bytes: u64,
+}
+
+impl FileQuota {
+    /// The bytes left beside the files in the state directory, not counting its `skipped` entries. Blocks while it
+    /// walks the directory.
+    pub(crate) fn left(&self, skipped: &[&str]) -> io::Result<u64> {
+        let skipped: Vec<_> = ["backend"].iter().chain(skipped).map(|name| self.state.join(name)).collect();
+        Ok(self.bytes.saturating_sub(files_size(&self.state, &skipped)?))
+    }
+}
+
+/// The bytes of the files under `path`, leaving out `skipped`.
+fn files_size(path: &Path, skipped: &[PathBuf]) -> io::Result<u64> {
+    let entries = match fs::read_dir(path) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+    };
+    let mut total = 0;
+    for entry in entries {
+        let entry = entry?.path();
+        if skipped.contains(&entry) {
+            continue;
+        }
+        let metadata = match fs::symlink_metadata(&entry) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        total += if metadata.is_dir() { files_size(&entry, &[])? } else { metadata.len() };
+    }
+    Ok(total)
 }
