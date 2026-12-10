@@ -1,4 +1,5 @@
 mod backend;
+mod cell;
 mod config;
 mod control;
 mod fixtures;
@@ -28,6 +29,9 @@ use config::{Config, Scenario};
 
 fn main() -> Result<()> {
     tracing_subscriber::fmt().with_max_level(tracing::Level::WARN).with_ansi(false).with_writer(std::io::stderr).init();
+    if cell::is_worker() {
+        return cell::worker();
+    }
     if std::env::args().nth(1).as_deref() == Some("--worker") {
         let mut line = String::new();
         std::io::stdin().lock().read_line(&mut line)?;
@@ -43,13 +47,19 @@ fn main() -> Result<()> {
     let id = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
     let output = root.join("target/bench").join(format!("{id}-{}", std::process::id()));
     std::fs::create_dir_all(&output)?;
-    let metadata = resources::metadata(root)?;
+    let mut metadata = resources::metadata(root)?;
+    if config.scenario == Scenario::Cell {
+        metadata["scope"] = "local cell supervisor; 128 MiB/core RSS polling, 4 GiB/core disk, 4 MiB/s upload; two Tokio workers/core; filesystem ObjectStorage stand-in; no management".into();
+    }
     let config = Arc::new(config);
     serde_json::to_writer_pretty(
         File::create(output.join("config.json"))?,
         &json!({"config": config.as_ref(), "resolved_rate":config.rate(), "machine":metadata}),
     )?;
     let result = runtime(config.generator_threads)?.block_on(async {
+        if config.scenario == Scenario::Cell {
+            return cell::run(config, &output).await;
+        }
         tokio::select! {
             result = run(config, &output) => result,
             result = tokio::signal::ctrl_c() => { result?; anyhow::bail!("benchmark interrupted"); }

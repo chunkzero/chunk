@@ -94,3 +94,21 @@ impl Sampler {
         Ok(samples)
     }
 }
+
+/// Linux process memory. RSS includes shared mappings; PSS apportions them, private bytes exclude them.
+pub fn process_memory(pid: u32) -> Result<Value> {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup"))?;
+    let bytes = |name: &str| -> Result<u64> {
+        Ok(text
+            .lines()
+            .find_map(|line| line.strip_prefix(name))
+            .context("smaps field")?
+            .split_whitespace()
+            .next()
+            .context("smaps value")?
+            .parse::<u64>()?
+            * 1024)
+    };
+    Ok(json!({"pid":pid, "rss_bytes":bytes("Rss:")?, "pss_bytes":bytes("Pss:")?,
+        "private_bytes":bytes("Private_Clean:")? + bytes("Private_Dirty:")?}))
+}
