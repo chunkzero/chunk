@@ -3,7 +3,7 @@
 A Minecraft application platform. Gameplay is written as Java or Kotlin apps
 on Minestom and backend logic in TypeScript; chunk builds both into one release
 and runs it as an environment. Rust crates in `crates/` implement the
-environment's services, the edge, the toolchain and the `chunk` CLI. Java
+environment's services, the gateway, the toolchain and the `chunk` CLI. Java
 libraries in `jvm/`, with optional Kotlin adapters, run inside each gameplay
 JVM. `packages/` holds the self-hosted management service and its dashboard.
 See `README.md` for how the pieces fit together.
@@ -125,5 +125,5 @@ See `README.md` for how the pieces fit together.
   install can plug in its own.
 - **Suspend / wake**: management suspends an idle environment's machines once
   core reports it may, keeping their memory where the provider can. A player's
-  login through the edge or a due wake alarm resumes it. A suspended
+  login through a gateway or a due wake alarm resumes it. A suspended
   environment is sleeping.
