@@ -12,7 +12,10 @@ pub(super) const VERSION: &str = "0.5.1";
 
 /// A host the pinned toolchain runs on, with the SHA-512 of its npm packages and the SHA-256 of its Zig wheel.
 struct Platform {
+    /// The suffix of its npm packages.
     name: &'static str,
+    /// scriptc's ID for it in a toolchain manifest.
+    target: &'static str,
     cli: &'static str,
     llvm: &'static str,
     zig: (&'static str, &'static str),
@@ -21,6 +24,7 @@ struct Platform {
 const PLATFORMS: [Platform; 4] = [
     Platform {
         name: "linux-x64-gnu",
+        target: "linux-x64-gnu",
         cli: "eee645b7998a2a6fda59c2c8340df067612b4cdd3b6a2b1dcb0606bacc97d1758c3c075572356456ecb4712fdfba1a0b41ed7f60dd746460c9705056d1a47f0d",
         llvm: "e7a7a015d4452720b4e68875cf7171076560aa6bcc1ea2a84677e88c0679e67fce7d2fe4e7c4de91795afe46c0a72be7fd49916523fc60a6ff3dd8b90e526965",
         zig: (
@@ -30,6 +34,7 @@ const PLATFORMS: [Platform; 4] = [
     },
     Platform {
         name: "linux-arm64-gnu",
+        target: "linux-arm64-gnu",
         cli: "8846650827d6e74caef65b1e2e84829e98959648e120365e938e4da257bd9daa50f2b94a7a0bf0d776f896daed62b88f4b9d43db73dcb69817945029d42cf98a",
         llvm: "7925eeffb5cbb4937eb8a274cd5e28a4882d16f68bbdbdcb131f3d6b9f3a76363845be06464ac2e43fa0e0d2daca219c6d8a26f9b0ecae3467328107206450e5",
         zig: (
@@ -39,6 +44,7 @@ const PLATFORMS: [Platform; 4] = [
     },
     Platform {
         name: "darwin-x64",
+        target: "macos-x64",
         cli: "f7a30a4091fca7411aa70c9c5b8c0aab3ab7ab49651a9422de7013b515358f9ffc77c6f46612e8fd3f9427b0c761e678c71593bcae01d20d3e258844b699f601",
         llvm: "31cf90893c2ac308e1fa752ccfe98b503095251d8647675f2cc1ecc9195ce13acc665855b94e90362b3aed19e89be31fbe303bd839048bd59c91957c62037490",
         zig: (
@@ -48,6 +54,7 @@ const PLATFORMS: [Platform; 4] = [
     },
     Platform {
         name: "darwin-arm64",
+        target: "macos-arm64",
         cli: "d9ca91e88b0daf777e9a8c089792460dc3b6afb3f85fe071edebf3e4a3fd2d27900bcf2cf04e8b724756e5a08b1fb0fd052eb5b39527418c22b82076974bc601",
         llvm: "e266cbf8021f48bee31599f31f66d24a956078e72d07b32026e9788dca456beedb8d6f52e6a2c9860126628f3eef78a097c324cfccf6bd697f3a466b77408e65",
         zig: (
@@ -82,7 +89,7 @@ impl Toolchain {
     /// Fails on hosts without a pinned toolchain or without a cache directory.
     pub fn cached() -> io::Result<Option<Self>> {
         let (root, platform) = location()?;
-        Ok(root.is_dir().then_some(Self { root, target: platform.name }))
+        Ok(root.is_dir().then_some(Self { root, target: platform.target }))
     }
 
     /// The cached toolchain, downloading, verifying and unpacking it first when it isn't cached.
@@ -121,7 +128,7 @@ impl Toolchain {
         {
             return Err(error);
         }
-        Ok(Self { root, target: platform.name })
+        Ok(Self { root, target: platform.target })
     }
 
     pub(crate) fn path(&self, relative: &str) -> PathBuf {
@@ -352,7 +359,7 @@ mod tests {
 
     #[test]
     fn windows_hosts_are_pointed_at_wsl() {
-        assert_eq!(platform("macos", "aarch64").unwrap().name, "darwin-arm64");
+        assert_eq!(platform("macos", "aarch64").unwrap().target, "macos-arm64");
         let error = platform("windows", "x86_64").err().unwrap();
         assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
         assert!(error.to_string().contains("WSL"));
