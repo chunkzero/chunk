@@ -9,7 +9,6 @@ use chunk_management::v1::{
     Capacity, CapacityState, EnsureCapacityRequest, EnsureCapacityResponse, ReleaseCapacityRequest,
     ReleaseCapacityResponse, Workload,
 };
-use std::sync::OnceLock;
 
 /// Management's capacity requests, kept by the rules of `packages/management`.
 #[derive(Default)]
@@ -294,15 +293,12 @@ async fn a_launch_waits_for_the_first_attach_and_a_release_keeps_its_lease_after
     assert!(harness.management.ensures().is_empty());
 
     let core = Core::start(harness.core(), || {}).await.unwrap();
-    let gateway = OnceLock::new();
     let managed = Managed::new(
         &harness.management_config(),
         lease,
         crate::managed::Registration::local("env_test"),
         &harness.state(),
         &core,
-        &gateway,
-        None,
     );
     let ready = async {
         harness.management.ensured(1).await;

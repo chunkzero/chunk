@@ -25,8 +25,12 @@ pub async fn login(
     username: &str,
     demand: SessionDemand,
 ) -> io::Result<String> {
-    let target =
-        PlatformTarget { core: core.into(), gateway, deployment: String::new(), machines: MachineAddresses::Private };
+    let target = PlatformTarget {
+        core: core.into(),
+        gateway,
+        deployment: String::new(),
+        machines: crate::routes::Machines::fixed(MachineAddresses::Private),
+    };
     let platform = Platform::new(target)?;
     let (guard, assignment) = arrived(&platform, uuid, username, demand).await?;
     drop(guard);

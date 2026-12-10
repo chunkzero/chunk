@@ -4,7 +4,6 @@ use crate::{
     managed::{Lease, Managed, Registration, log_store::LogStore},
 };
 use object_store::CredentialProvider;
-use std::sync::OnceLock;
 
 impl Management {
     /// Grants `store` from the next desired state on.
@@ -170,16 +169,8 @@ async fn a_fork_s_core_forks_the_named_log_and_reports_its_newest_deployment_wit
     config.replication = Some(replicated(&target));
     let core = Core::start(config, || {}).await.unwrap();
     assert!(target.keys().iter().any(|key| key.contains("/snapshots/")), "{:?}", target.keys());
-    let (gateway, lease) = (OnceLock::new(), watch::Sender::new(Lease::Waiting));
-    let managed = Managed::new(
-        &harness.management_config(),
-        lease,
-        registration,
-        &harness.state(),
-        &core,
-        &gateway,
-        Some(GatewayConfig::new("127.0.0.1:0".parse().unwrap())),
-    );
+    let lease = watch::Sender::new(Lease::Waiting);
+    let managed = Managed::new(&harness.management_config(), lease, registration, &harness.state(), &core);
     let reported = async {
         while harness.management.restored.lock().unwrap().is_empty() {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -189,9 +180,9 @@ async fn a_fork_s_core_forks_the_named_log_and_reports_its_newest_deployment_wit
         error = managed.run() => panic!("{error}"),
         () = reported => {}
     }
+    assert!(!managed.serving());
     drop(managed);
     assert_eq!(*harness.management.restored.lock().unwrap(), ["dep_abandoned_1"]);
-    assert!(gateway.get().is_none());
     assert_eq!(core.control().unwrap().current_release().unwrap(), None);
     core.stop(|| {}).await.unwrap();
 }
@@ -233,9 +224,8 @@ async fn temporary_log_store_credentials_renew_before_the_core_attach_and_after_
     renewed(&log_store, "restoring").await;
 
     let core = Core::start(harness.core(), || {}).await.unwrap();
-    let (gateway, lease) = (OnceLock::new(), watch::Sender::new(Lease::Waiting));
-    let managed =
-        Managed::new(&harness.management_config(), lease, registration, &harness.state(), &core, &gateway, None);
+    let lease = watch::Sender::new(Lease::Waiting);
+    let managed = Managed::new(&harness.management_config(), lease, registration, &harness.state(), &core);
     let renewer = managed.renewer();
     let serving = async {
         while managed.renewal.lock().unwrap().is_some() {

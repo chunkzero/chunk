@@ -96,7 +96,7 @@ describe.skipIf(!databaseUrl)("EnvironmentService", () => {
         lease,
         sequence,
         desiredRevision: revision,
-        gatewayAddresses: ["10.0.0.2:25565"],
+        serving: true,
         onlinePlayers: 3,
         deployment: { deploymentId, state },
       });
@@ -108,9 +108,6 @@ describe.skipIf(!databaseUrl)("EnvironmentService", () => {
     const { environment: env } = await h.client(ProjectService).getEnvironment({ environmentId });
     expect(env).toMatchObject({ activeDeploymentId: deploymentId, onlinePlayers: 3 });
 
-    expect(await codeOf(client.reportStatus({ lease, sequence: 3n, gatewayAddresses: ["10.0.0.2"] }))).toBe(
-      Code.InvalidArgument,
-    );
     core.close();
   });
 
@@ -162,18 +159,11 @@ describe.skipIf(!databaseUrl)("EnvironmentService", () => {
     await client.reportUsage({ records: [record] });
     await client.reportUsage({ records: [record] });
     core.close();
-    await client.reportFailedAuth({
-      failures: [{ clientAddress: "2001:db8:1:2:3:4:5:6" }, { clientAddress: "::ffff:192.0.2.1" }],
-    });
-    expect(await codeOf(client.reportFailedAuth({ failures: [{ clientAddress: "nope" }] }))).toBe(Code.InvalidArgument);
 
     const [counts] = await h.sql<{ logs: bigint; usage: bigint }[]>`
       select (select count(*) from log_entries where environment_id = ${environmentId}) as logs,
         (select count(*) from usage_records where environment_id = ${environmentId}) as usage`;
     expect(counts).toEqual({ logs: 2n, usage: 1n });
-    const blocked = await h.sql<{ address: string }[]>`
-      select address from blocked_addresses where environment_id = ${environmentId} order by address`;
-    expect(blocked.map((row) => row.address)).toEqual(["192.0.2.1", "2001:db8:1:2::/64"]);
   });
 
   test("usage is cut at the takeover on management's clock, whatever the cores' clocks say", async () => {

@@ -4,13 +4,9 @@ use super::*;
 use crate::{
     Core,
     managed::{
-        ATTACH_IDLE, Lease, Managed, REATTACH,
-        status::{INTERVAL, OBSERVE, Observed, PrivateAddress, REPORT_TIMEOUT, Reporter},
+        ATTACH_IDLE, Lease, Managed, REATTACH, private_address,
+        status::{INTERVAL, OBSERVE, Observed, REPORT_TIMEOUT, Reporter},
     },
-};
-use std::{
-    net::{IpAddr, SocketAddr},
-    sync::OnceLock,
 };
 
 /// Keeps paused time from advancing on its own while the returned sender lives, however long real work takes.
@@ -29,35 +25,21 @@ pub(super) async fn advance_for(limit: Duration) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_gateway_is_reported_at_the_address_management_is_reached_from_once_it_starts() {
+async fn core_reports_it_serves_once_its_deployment_is_active() {
     let mut harness = Harness::new().await;
     harness.deploy("dep_a", harness.valid());
-    let gateway = GatewayConfig::new("0.0.0.0:0".parse().unwrap());
-    let (stop, running) = harness.start_with(gateway, crate::RELEASE_TIMEOUT);
-    let loading = harness.expect(1, "dep_a", DeploymentState::InProgress).await;
-    assert!(loading.gateway_addresses.is_empty());
-    let active = harness.expect(1, "dep_a", DeploymentState::Active).await;
-    let [address] = active.gateway_addresses.as_slice() else { panic!("{:?}", active.gateway_addresses) };
-    let address: SocketAddr = address.parse().unwrap();
-    assert!(address.ip().is_loopback() && address.port() != 0, "{address}");
+    let (stop, running) = harness.start();
+    assert!(!harness.expect(1, "dep_a", DeploymentState::InProgress).await.serving);
+    assert!(harness.expect(1, "dep_a", DeploymentState::Active).await.serving);
 
     stop.cancel();
     tokio::time::timeout(Duration::from_secs(30), running).await.unwrap().unwrap().unwrap();
 }
 
 #[tokio::test]
-async fn a_gateway_on_every_interface_is_reported_only_at_an_address_of_the_family_it_accepts() {
-    let reached = async |configured: &str, bound: &str| {
-        let configured: IpAddr = configured.parse().unwrap();
-        let address = PrivateAddress::new(Some(configured), "http://127.0.0.1:1").gateway(bound.parse().unwrap()).await;
-        address.map(|address| address.to_string())
-    };
-    assert_eq!(reached("10.0.0.2", "0.0.0.0:25565").await.as_deref(), Some("10.0.0.2:25565"));
-    assert_eq!(reached("::ffff:10.0.0.2", "[::ffff:0.0.0.0]:25565").await.as_deref(), Some("10.0.0.2:25565"));
-    assert_eq!(reached("fd00::2", "[::]:25565").await.as_deref(), Some("[fd00::2]:25565"));
-    assert_eq!(reached("fd00::2", "0.0.0.0:25565").await, None);
-    assert_eq!(reached("10.0.0.2", "[::]:25565").await, None);
-    assert_eq!(reached("10.0.0.2", "[::ffff:10.0.0.3]:25565").await.as_deref(), Some("10.0.0.3:25565"));
+async fn the_private_address_is_the_one_management_is_reached_from() {
+    let address = private_address("http://127.0.0.1:1").await.unwrap();
+    assert!(address.is_loopback(), "{address}");
 }
 
 /// Lets real work, such as a report in flight, settle while paused time stands still.
@@ -81,18 +63,18 @@ async fn applied_after(
     std::iter::from_fn(|| reported.try_recv().ok()).collect()
 }
 
-/// [`applied_after`], as each report's lease, sequence and gateway addresses.
+/// [`applied_after`], as each report's lease, sequence and whether it said core serves.
 async fn tick(
     ticks: u32,
     observations: &mut mpsc::UnboundedReceiver<()>,
     reported: &mut mpsc::UnboundedReceiver<ReportStatusRequest>,
-) -> Vec<(u64, u64, Vec<String>)> {
+) -> Vec<(u64, u64, bool)> {
     let applied = applied_after(ticks, observations, reported).await;
-    applied.into_iter().map(|report| (report.lease, report.sequence, report.gateway_addresses)).collect()
+    applied.into_iter().map(|report| (report.lease, report.sequence, report.serving)).collect()
 }
 
 #[tokio::test(start_paused = true)]
-async fn reports_repeat_under_one_lease_a_changed_address_reports_at_once_and_a_new_lease_starts_over() {
+async fn reports_repeat_under_one_lease_a_change_reports_at_once_and_a_new_lease_starts_over() {
     let mut harness = Harness::new().await;
     let _time = hold_time();
     let reporter = Reporter::new(harness.management_config().client(), CancellationToken::new());
@@ -109,22 +91,21 @@ async fn reports_repeat_under_one_lease_a_changed_address_reports_at_once_and_a_
         observations.recv().await.unwrap();
         let first = applied.recv().await.unwrap();
         assert_eq!((first.lease, first.sequence, first.desired_revision), (0, 1, 1));
-        assert!(first.gateway_addresses.is_empty() && first.deployment.is_none() && !first.ready_to_suspend);
+        assert!(!first.serving && first.deployment.is_none() && !first.ready_to_suspend);
         // No tick a report is due on ends a `tick` call, so each call's reports are exact.
         assert_eq!(tick(interval - 1, &mut observations, applied).await, []);
-        assert_eq!(tick(2, &mut observations, applied).await, [(0, 2, vec![])]);
+        assert_eq!(tick(2, &mut observations, applied).await, [(0, 2, false)]);
         assert_eq!(tick(interval - 2, &mut observations, applied).await, []);
-        assert_eq!(tick(2, &mut observations, applied).await, [(0, 3, vec![])]);
+        assert_eq!(tick(2, &mut observations, applied).await, [(0, 3, false)]);
 
-        let address = vec!["10.0.0.2:25565".to_owned()];
-        observed.lock().unwrap().as_mut().unwrap().gateway_addresses.clone_from(&address);
-        assert_eq!(tick(2, &mut observations, applied).await, [(0, 4, address.clone())]);
+        observed.lock().unwrap().as_mut().unwrap().serving = true;
+        assert_eq!(tick(2, &mut observations, applied).await, [(0, 4, true)]);
 
         // Under the next attach's lease, the sequence starts over.
         harness.management.lease.send_replace(1);
         observed.lock().unwrap().as_mut().unwrap().lease = 1;
         assert_eq!(tick(interval - 2, &mut observations, applied).await, []);
-        assert_eq!(tick(2, &mut observations, applied).await, [(1, 1, address)]);
+        assert_eq!(tick(2, &mut observations, applied).await, [(1, 1, true)]);
 
         // Superseded or stopping, core reports nothing more.
         *observed.lock().unwrap() = None;
@@ -153,14 +134,13 @@ async fn a_change_management_did_not_accept_is_sent_again_with_backoff_until_it_
         observations.recv().await.unwrap();
         assert!(applied.recv().await.unwrap().ready_to_suspend);
 
-        // Readiness is revoked, the address changes and a player logs in, but management refuses the next three
+        // Readiness is revoked, core starts serving and a player logs in, but management refuses the next three
         // reports.
         *harness.management.unavailable_reports.lock().unwrap() = 3;
-        let address = vec!["10.0.0.2:25565".to_owned()];
         {
             let mut observed = observed.lock().unwrap();
             observed.ready_to_suspend = false;
-            observed.gateway_addresses.clone_from(&address);
+            observed.serving = true;
             observed.logins = 1;
         }
         let mut ticks = 0;
@@ -172,10 +152,7 @@ async fn a_change_management_did_not_accept_is_sent_again_with_backoff_until_it_
             assert!(ticks < 10, "the change was not sent again");
         };
         // Sent at once, then again after one, two and four seconds, each under a new sequence.
-        assert_eq!(
-            (report.sequence, report.ready_to_suspend, report.gateway_addresses, report.logins),
-            (5, false, address, 1)
-        );
+        assert_eq!((report.sequence, report.ready_to_suspend, report.serving, report.logins), (5, false, true, 1));
         assert_eq!(*harness.management.unavailable_reports.lock().unwrap(), 0);
     };
     tokio::select! {
@@ -263,7 +240,7 @@ async fn a_report_fenced_under_the_held_lease_stops_core_while_its_attach_delive
     let mut harness = Harness::new().await;
     harness.management.publish(&mut harness.management.records.lock().unwrap());
     let core = Core::start(harness.core(), || {}).await.unwrap();
-    let (gateway, lease) = (OnceLock::new(), watch::Sender::new(Lease::Waiting));
+    let lease = watch::Sender::new(Lease::Waiting);
     let published = lease.subscribe();
     let managed = Managed::new(
         &harness.management_config(),
@@ -271,8 +248,6 @@ async fn a_report_fenced_under_the_held_lease_stops_core_while_its_attach_delive
         crate::managed::Registration::local("env_test"),
         &harness.state(),
         &core,
-        &gateway,
-        None,
     );
     let mut running = Box::pin(managed.run());
     tokio::select! {
@@ -302,7 +277,7 @@ async fn a_report_fenced_while_core_attaches_again_leaves_it_serving_under_the_n
     let mut harness = Harness::new().await;
     harness.management.publish(&mut harness.management.records.lock().unwrap());
     let core = Core::start(harness.core(), || {}).await.unwrap();
-    let (gateway, lease) = (OnceLock::new(), watch::Sender::new(Lease::Waiting));
+    let lease = watch::Sender::new(Lease::Waiting);
     let published = lease.subscribe();
     let managed = Managed::new(
         &harness.management_config(),
@@ -310,8 +285,6 @@ async fn a_report_fenced_while_core_attaches_again_leaves_it_serving_under_the_n
         crate::managed::Registration::local("env_test"),
         &harness.state(),
         &core,
-        &gateway,
-        None,
     );
     let mut running = Box::pin(managed.run());
     tokio::select! {

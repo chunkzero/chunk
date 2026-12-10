@@ -1,6 +1,6 @@
 [package]
 name = "chunk-bots"
-description = "Offline-mode Minecraft load bots for chunk gateways and edges"
+description = "Offline-mode Minecraft load bots for chunk gateways"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -3,16 +3,16 @@
 use super::status::{advance_for, hold_time};
 use super::{launcher::respond, *};
 use crate::{
-    Core, Gateway, Route,
+    Core,
     managed::{Lease, Managed, READ_WAIT, alarm::Alarm, read_within},
+    tests::LocalGateway,
 };
 use chunk_management::v1::{SetWakeAlarmRequest, SetWakeAlarmResponse};
 use chunk_proto::sync::v1::{ActiveArguments, GatewayArguments, SubscribeRequest, Update};
+use chunk_proxy::Route;
 use std::{
     net::SocketAddr,
     pin::Pin,
-    sync::OnceLock,
-    task::Poll,
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::{
@@ -113,18 +113,10 @@ async fn core_is_ready_to_suspend_only_after_the_grace_period_and_a_login_or_a_w
     let mut harness = Harness::new().await;
     harness.deploy("dep_a", harness.valid());
     let core = Core::start(harness.core(), || {}).await.unwrap();
-    let (gateway, lease) = (OnceLock::new(), watch::Sender::new(Lease::Waiting));
+    let lease = watch::Sender::new(Lease::Waiting);
     let config = ManagementConfig { suspend_after: Some(GRACE), ..harness.management_config() };
-    let listener = GatewayConfig::new("127.0.0.1:0".parse().unwrap());
-    let managed = Managed::new(
-        &config,
-        lease,
-        crate::managed::Registration::local("env_test"),
-        &harness.state(),
-        &core,
-        &gateway,
-        Some(listener),
-    );
+    let managed =
+        Managed::new(&config, lease, crate::managed::Registration::local("env_test"), &harness.state(), &core);
     let mut running = Box::pin(managed.run());
     let deployed = async {
         harness.expect(1, "dep_a", DeploymentState::InProgress).await;
@@ -134,6 +126,7 @@ async fn core_is_ready_to_suspend_only_after_the_grace_period_and_a_login_or_a_w
         error = &mut running => panic!("{error}"),
         report = deployed => assert!(!report.ready_to_suspend),
     }
+    let gateway = LocalGateway::start(core.route().unwrap()).await;
 
     tokio::time::pause();
     let time = hold_time();
@@ -150,7 +143,7 @@ async fn core_is_ready_to_suspend_only_after_the_grace_period_and_a_login_or_a_w
     assert!(until_ready(&mut running, reported, 2, true).await + SLACK >= GRACE);
 
     // A ping links the gateway to core, which ends it, and the grace period starts over once it's answered.
-    let pinged = ping(gateway.get().unwrap().address());
+    let pinged = ping(gateway.address);
     tokio::pin!(pinged);
     loop {
         tokio::select! {
@@ -163,7 +156,7 @@ async fn core_is_ready_to_suspend_only_after_the_grace_period_and_a_login_or_a_w
     until_ready(&mut running, reported, 2, true).await;
 
     // A login ends it within a second, and once the player leaves, the grace period starts over.
-    let login = connect(gateway.get().unwrap().address()).await;
+    let login = connect(gateway.address).await;
     let ended = until_ready(&mut running, reported, 2, false).await;
     assert!(ended <= SLACK, "{ended:?}");
     drop(login);
@@ -181,6 +174,7 @@ async fn core_is_ready_to_suspend_only_after_the_grace_period_and_a_login_or_a_w
 
     drop((running, time));
     tokio::time::resume();
+    gateway.stop().await;
     core.stop(|| {}).await.unwrap();
 }
 
@@ -253,17 +247,10 @@ async fn a_gateway_core_can_t_hear_from_keeps_it_awake_until_a_new_stream_report
     let mut harness = Harness::new().await;
     harness.deploy("dep_a", harness.valid());
     let core = Core::start(harness.core(), || {}).await.unwrap();
-    let (gateway, lease) = (OnceLock::new(), watch::Sender::new(Lease::Waiting));
+    let lease = watch::Sender::new(Lease::Waiting);
     let config = ManagementConfig { suspend_after: Some(GRACE), ..harness.management_config() };
-    let managed = Managed::new(
-        &config,
-        lease,
-        crate::managed::Registration::local("env_test"),
-        &harness.state(),
-        &core,
-        &gateway,
-        None,
-    );
+    let managed =
+        Managed::new(&config, lease, crate::managed::Registration::local("env_test"), &harness.state(), &core);
     let mut running = Box::pin(managed.run());
     let deployed = async {
         harness.expect(1, "dep_a", DeploymentState::InProgress).await;
@@ -366,17 +353,10 @@ async fn a_gateway_cut_off_from_core_keeps_it_awake_for_the_player_it_still_hold
     let mut harness = Harness::new().await;
     harness.deploy("dep_a", harness.valid());
     let core = Core::start(harness.core(), || {}).await.unwrap();
-    let (gateway, lease) = (OnceLock::new(), watch::Sender::new(Lease::Waiting));
+    let lease = watch::Sender::new(Lease::Waiting);
     let config = ManagementConfig { suspend_after: Some(SHORT), ..harness.management_config() };
-    let managed = Managed::new(
-        &config,
-        lease,
-        crate::managed::Registration::local("env_test"),
-        &harness.state(),
-        &core,
-        &gateway,
-        None,
-    );
+    let managed =
+        Managed::new(&config, lease, crate::managed::Registration::local("env_test"), &harness.state(), &core);
     let mut running = Box::pin(managed.run());
     let deployed = async {
         harness.expect(1, "dep_a", DeploymentState::InProgress).await;
@@ -391,8 +371,8 @@ async fn a_gateway_cut_off_from_core_keeps_it_awake_for_the_player_it_still_hold
     let (open, opened) = watch::channel(true);
     let relayed = relay(route.core.as_ref().unwrap().strip_prefix("http://").unwrap().parse().unwrap(), opened).await;
     let route = Route { core: Some(format!("http://{relayed}")), ..route };
-    let listener = Gateway::start(GatewayConfig::new("127.0.0.1:0".parse().unwrap()), route).await.unwrap();
-    ping(listener.address()).await;
+    let listener = LocalGateway::start(route).await;
+    ping(listener.address).await;
 
     tokio::time::pause();
     let time = hold_time();
@@ -402,7 +382,7 @@ async fn a_gateway_cut_off_from_core_keeps_it_awake_for_the_player_it_still_hold
     // The gateway's stream breaks, and while it's cut off a player connects, which core can't hear of. However long
     // the grace period passes, core stays awake for the player the gateway may hold.
     open.send_replace(false);
-    let player = connect(listener.address()).await;
+    let player = connect(listener.address).await;
     assert!(until_ready(&mut running, reported, 1, false).await <= SLACK);
     let reports = reports_for(&mut running, reported, SHORT * 2).await;
     assert!(reports.iter().all(|report| !report.ready_to_suspend));
@@ -416,68 +396,7 @@ async fn a_gateway_cut_off_from_core_keeps_it_awake_for_the_player_it_still_hold
 
     drop((running, time));
     tokio::time::resume();
-    listener.stop().await.unwrap();
-    core.stop(|| {}).await.unwrap();
-}
-
-#[tokio::test]
-async fn a_held_address_lookup_keeps_core_awake_without_holding_up_its_reports() {
-    let mut harness = Harness::new().await;
-    harness.deploy("dep_a", harness.valid());
-    let core = Core::start(harness.core(), || {}).await.unwrap();
-    let (gateway, lease) = (OnceLock::new(), watch::Sender::new(Lease::Waiting));
-    let config = ManagementConfig { suspend_after: Some(GRACE), ..harness.management_config() };
-    let managed = Managed::new(
-        &config,
-        lease,
-        crate::managed::Registration::local("env_test"),
-        &harness.state(),
-        &core,
-        &gateway,
-        None,
-    );
-    let mut running = Box::pin(managed.run());
-    let deployed = async {
-        harness.expect(1, "dep_a", DeploymentState::InProgress).await;
-        harness.expect(1, "dep_a", DeploymentState::Active).await
-    };
-    tokio::select! {
-        error = &mut running => panic!("{error}"),
-        _ = deployed => {}
-    }
-
-    tokio::time::pause();
-    let time = hold_time();
-    let reported = &mut harness.reported;
-    until_ready(&mut running, reported, 1, true).await;
-
-    // A gateway on every interface starts while the lookup of the address that reaches management is held.
-    let mut held =
-        Box::pin(managed.private_address.management.get_or_try_init(std::future::pending::<std::io::Result<_>>));
-    std::future::poll_fn(|context| {
-        assert!(held.as_mut().poll(context).is_pending());
-        Poll::Ready(())
-    })
-    .await;
-    let started =
-        Gateway::start(GatewayConfig::new("0.0.0.0:0".parse().unwrap()), core.route().unwrap()).await.unwrap();
-    assert!(gateway.set(started).is_ok());
-
-    // Each observation gives up on the lookup: core isn't ready however long nothing happens, and reports keep going
-    // out without an address management hasn't accepted.
-    let reports = reports_for(&mut running, reported, GRACE + SLACK * 2).await;
-    assert!(reports.len() >= 2, "{} reports", reports.len());
-    assert!(reports.iter().all(|report| !report.ready_to_suspend && report.gateway_addresses.is_empty()));
-
-    // Once the lookup answers, the gateway's address is reported, and core is ready after a full grace period.
-    drop(held);
-    let address = format!("127.0.0.1:{}", gateway.get().unwrap().address().port());
-    let reports = reports_for(&mut running, reported, SLACK).await;
-    assert!(reports.iter().any(|report| report.gateway_addresses == [address.clone()]), "{address}");
-    assert!(until_ready(&mut running, reported, 1, true).await + SLACK * 2 >= GRACE);
-
-    drop((running, time));
-    tokio::time::resume();
+    listener.stop().await;
     core.stop(|| {}).await.unwrap();
 }
 

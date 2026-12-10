@@ -11,7 +11,6 @@ use chunk_proto::{
 use std::{
     net::{IpAddr, SocketAddr},
     process::{Command, Stdio},
-    sync::OnceLock,
 };
 
 /// Removes every container this run started, named with its prefix, including after a failure.
@@ -151,7 +150,6 @@ async fn a_managed_core_runs_its_jvm_in_the_chunk_jvm_image() {
         )),
     };
     let core = Core::start_with_launcher(config, RunnerConfig::new(Arc::new(launcher))).await.unwrap();
-    let gateway = OnceLock::new();
     let lease = watch::Sender::new(crate::managed::Lease::Waiting);
     let managed = Managed::new(
         &harness.management_config(),
@@ -159,8 +157,6 @@ async fn a_managed_core_runs_its_jvm_in_the_chunk_jvm_image() {
         crate::managed::Registration::local("env_test"),
         &harness.state(),
         &core,
-        &gateway,
-        None,
     );
 
     let checks = async {

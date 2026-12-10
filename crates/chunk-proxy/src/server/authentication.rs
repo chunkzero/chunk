@@ -36,27 +36,12 @@ pub(super) struct Authentication {
     offline: bool,
 }
 
-/// A client that failed authentication: it sent no Login Start before the login deadline; or, once sent the encryption
-/// request, it closed or reset the connection, as offline-mode clients close it, sent anything but a valid Encryption
-/// Response, or sent nothing before the deadline; or the session service didn't vouch for the name it claimed.
-#[derive(Debug)]
-struct Unauthenticated(String);
-
-impl std::fmt::Display for Unauthenticated {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for Unauthenticated {}
-
+/// A client that failed authentication, as `PermissionDenied`: it sent no Login Start before the login deadline; or,
+/// once sent the encryption request, it closed or reset the connection, as offline-mode clients close it, sent
+/// anything but a valid Encryption Response, or sent nothing before the deadline; or the session service didn't vouch
+/// for the name it claimed.
 fn unauthenticated(reason: impl Into<String>) -> io::Error {
-    io::Error::new(io::ErrorKind::PermissionDenied, Unauthenticated(reason.into()))
-}
-
-/// Whether `error` ended a login because the client failed authentication.
-pub(super) fn failed(error: &io::Error) -> bool {
-    error.get_ref().is_some_and(<dyn std::error::Error + Send + Sync>::is::<Unauthenticated>)
+    io::Error::new(io::ErrorKind::PermissionDenied, reason.into())
 }
 
 /// An authenticated identity and its connection, after Login Acknowledged.

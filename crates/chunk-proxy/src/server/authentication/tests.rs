@@ -153,7 +153,7 @@ async fn rejected_session_receives_an_encrypted_disconnect() {
         let mut client = Transport::new(client);
         let server = async {
             let error = auth.login(Transport::new(server), 776, Some(256), far()).await.err().unwrap();
-            assert!(failed(&error), "{error}");
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
         };
         let client = async {
             let request = begin_login(&mut client).await;
@@ -183,7 +183,7 @@ async fn session_service_fails_closed_on_bad_status_and_oversized_bodies() {
     ] {
         let (auth, request) = mock_session(response).await;
         let error = auth.verify("Alex", "hash").await.unwrap_err();
-        assert!(!failed(&error), "the session service's own failure: {error}");
+        assert_ne!(error.kind(), io::ErrorKind::PermissionDenied, "the session service's own failure: {error}");
         request.await.unwrap();
     }
 }
@@ -209,7 +209,7 @@ async fn a_client_that_answers_the_encryption_request_with_anything_but_a_valid_
         };
         let (error, ()) = tokio::join!(server, client);
         let error = error.err().unwrap();
-        assert!(failed(&error), "{why}: {error}");
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{why}: {error}");
     }
 }
 
@@ -240,7 +240,7 @@ async fn a_client_silent_until_the_login_deadline_failed() {
         };
         let (error, _client) = tokio::join!(server, client);
         let error = error.err().unwrap();
-        assert!(failed(&error), "login start sent: {sends_login_start}: {error}");
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "login start sent: {sends_login_start}: {error}");
     }
 }
 

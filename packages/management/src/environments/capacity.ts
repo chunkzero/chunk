@@ -43,10 +43,10 @@ export function capacityServices({ db, keys, jvmImage }: Deps): CapacityServices
       const environmentId = environmentOf(context);
       const { requestId, workload, machineProfile, releaseId, appId, credential } = request;
       if (!requestId || requestId.length > 128) throw invalid("request_id must be set, and at most 128 characters");
-      if (![Workload.JVM, Workload.GATEWAY].includes(workload)) throw invalid("workload must be JVM or GATEWAY");
+      if (workload !== Workload.JVM) throw invalid("workload must be JVM");
       required(machineProfile, "machine_profile");
       required(releaseId, "release_id");
-      if ((workload === Workload.JVM) !== (appId !== "")) throw invalid("app_id is required for JVM workloads only");
+      required(appId, "app_id");
       required(credential, "credential");
       const plaintext = new TextEncoder().encode(credential);
       const digest = keys.fingerprint(plaintext);
@@ -84,11 +84,10 @@ export function capacityServices({ db, keys, jvmImage }: Deps): CapacityServices
         const { profiles } = release.manifest;
         const profile = Object.hasOwn(profiles, machineProfile) ? profiles[machineProfile] : undefined;
         if (!profile) throw invalid(`release ${releaseId} has no machine profile ${JSON.stringify(machineProfile)}`);
-        const jvm = workload === Workload.JVM;
-        if (jvm && !release.manifest.apps.some((app) => app.id === appId)) {
+        if (!release.manifest.apps.some((app) => app.id === appId)) {
           throw invalid(`release ${releaseId} has no app ${JSON.stringify(appId)}`);
         }
-        if (jvm) requireJvmImage(release.manifest, jvmImage);
+        requireJvmImage(release.manifest, jvmImage);
         const sealed = await keys.cipher.seal(plaintext, capacityCredentialContext(environmentId, requestId));
         const [inserted] = await tx
           .insert(capacityRequests)
@@ -100,7 +99,7 @@ export function capacityServices({ db, keys, jvmImage }: Deps): CapacityServices
             release_id: releaseId,
             app_id: appId,
             memory_mib: profile.memory_mib,
-            java_version: jvm ? (release.manifest.java_version ?? null) : null,
+            java_version: release.manifest.java_version ?? null,
             state: CapacityState.PROVISIONING,
             credential: sealed,
             credential_digest: digest,

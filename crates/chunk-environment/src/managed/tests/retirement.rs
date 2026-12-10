@@ -4,7 +4,6 @@ use super::*;
 use crate::{Core, managed::Managed};
 use chunk_backend::{Call, DeploymentId};
 use chunk_proto::control::v1::{ClaimRequest, Identity, SessionDemand};
-use std::sync::OnceLock;
 
 fn hold(deployment: &str) -> Call {
     let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() * 1000 + 3_600_000;
@@ -40,15 +39,13 @@ async fn an_occupied_stopped_release_with_a_backend_job_is_retired_without_slot_
     let mut harness = Harness::new().await;
     harness.deploy("dep_a", harness.valid());
     let core = Core::start(harness.core(), || {}).await.unwrap();
-    let (gateway, lease) = (OnceLock::new(), watch::Sender::new(crate::managed::Lease::Waiting));
+    let lease = watch::Sender::new(crate::managed::Lease::Waiting);
     let managed = Managed::new(
         &harness.management_config(),
         lease,
         crate::managed::Registration::local("env_test"),
         &harness.state(),
         &core,
-        &gateway,
-        None,
     );
     let checks = async {
         harness.expect(1, "dep_a", DeploymentState::InProgress).await;
@@ -93,10 +90,9 @@ async fn an_occupied_stopped_release_with_a_backend_job_is_retired_without_slot_
 async fn a_pending_deployment_forces_out_the_oldest_when_all_sixteen_resist_release() {
     let harness = Harness::new().await;
     let core = Core::start(harness.core(), || {}).await.unwrap();
-    let (gateway, lease) = (OnceLock::new(), watch::Sender::new(crate::managed::Lease::Waiting));
+    let lease = watch::Sender::new(crate::managed::Lease::Waiting);
     let registration = crate::managed::Registration::local("env_test");
-    let managed =
-        Managed::new(&harness.management_config(), lease, registration, &harness.state(), &core, &gateway, None);
+    let managed = Managed::new(&harness.management_config(), lease, registration, &harness.state(), &core);
     let desired = |id: &str| AttachResponse {
         deployment_id: id.into(),
         release: Some(harness.valid()),
@@ -153,10 +149,9 @@ async fn a_pending_deployment_forces_out_the_oldest_when_all_sixteen_resist_rele
 async fn waiting_to_retire_one_deployment_does_not_delay_the_retirement_of_another() {
     let harness = Harness::new().await;
     let core = Core::start(harness.core(), || {}).await.unwrap();
-    let (gateway, lease) = (OnceLock::new(), watch::Sender::new(crate::managed::Lease::Waiting));
+    let lease = watch::Sender::new(crate::managed::Lease::Waiting);
     let registration = crate::managed::Registration::local("env_test");
-    let managed =
-        Managed::new(&harness.management_config(), lease, registration, &harness.state(), &core, &gateway, None);
+    let managed = Managed::new(&harness.management_config(), lease, registration, &harness.state(), &core);
     let desired = |id: &str| AttachResponse {
         deployment_id: id.into(),
         release: Some(harness.valid()),
@@ -267,10 +262,9 @@ async fn a_fork_keeps_its_restored_contracts_until_its_first_deployment_installs
     // meanwhile.
     for _ in 0..2 {
         let core = Core::start(harness.core(), || {}).await.unwrap();
-        let (gateway, lease) = (OnceLock::new(), watch::Sender::new(crate::managed::Lease::Waiting));
+        let lease = watch::Sender::new(crate::managed::Lease::Waiting);
         let registration = crate::managed::Registration::local("env_test");
-        let managed =
-            Managed::new(&harness.management_config(), lease, registration, &harness.state(), &core, &gateway, None);
+        let managed = Managed::new(&harness.management_config(), lease, registration, &harness.state(), &core);
         {
             let mut deployments = crate::managed::lock(&managed.deployments);
             deployments.desired = Some("dep_fork".into());

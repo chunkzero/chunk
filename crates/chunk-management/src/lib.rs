@@ -4,8 +4,8 @@
 //! It covers the calls its first users make, 44 of the API's 50 methods:
 //!
 //! - environments: `attach`, `report_status`, `set_wake_alarm`, `ensure_capacity`, `release_capacity`,
-//!   `report_failed_auth`, `report_usage`, `report_logs` and `report_metrics`;
-//! - edges: `watch_routes` and `wake`;
+//!   `report_usage`, `report_logs` and `report_metrics`;
+//! - gateways: `watch_routes`, `wake` and `report_gateway_status`;
 //! - the CLI: `start_login`, `poll_login`, `get_current_principal`, `revoke_token`, `create_project`,
 //!   `list_projects`, `create_environment`, `get_environment`, `list_environments`, `delete_environment`,
 //!   `upload_release`, `complete_release_upload`, `deploy`, `promote`, `rollback`, `get_deployment`,

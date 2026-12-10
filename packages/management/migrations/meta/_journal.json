@@ -43,6 +43,13 @@
       "when": 1795207330303,
       "tag": "0005_resident_deployments",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796914088077,
+      "tag": "0006_gateway_fleet",
+      "breakpoints": true
     }
   ]
 }

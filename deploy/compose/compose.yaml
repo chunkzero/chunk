@@ -1,4 +1,4 @@
-# Self-hosts chunk on one Docker or Podman host: Postgres, management and the edge. Management runs each environment's
+# Self-hosts chunk on one Docker or Podman host: Postgres, management and a gateway. Management runs each environment's
 # machines on the `chunk` network through the engine socket. Settings come from .env; see README.md.
 name: chunk
 
@@ -28,17 +28,15 @@ services:
       DATABASE_URL: postgres://chunk:${POSTGRES_PASSWORD}@postgres:5432/chunk
       CHUNK_SECRET_KEY: ${CHUNK_SECRET_KEY:?set it in .env; see .env.example}
       CHUNK_OPERATOR_TOKEN: ${CHUNK_OPERATOR_TOKEN:?set it in .env; see .env.example}
-      CHUNK_EDGE_TOKEN: ${CHUNK_EDGE_TOKEN:?set it in .env; see .env.example}
+      CHUNK_GATEWAY_TOKEN: ${CHUNK_GATEWAY_TOKEN:?set it in .env; see .env.example}
       CHUNK_PUBLIC_URL: ${CHUNK_PUBLIC_URL:-http://localhost:8080}
-      CHUNK_EDGE_DOMAIN: ${CHUNK_EDGE_DOMAIN:-localhost}
-      CHUNK_EDGE_PORT: ${CHUNK_PLAYER_PORT:-25565}
+      CHUNK_GATEWAY_DOMAIN: ${CHUNK_GATEWAY_DOMAIN:-localhost}
+      CHUNK_GATEWAY_PORT: ${CHUNK_PLAYER_PORT:-25565}
       CHUNK_ENVIRONMENT_IMAGE: ${CHUNK_ENVIRONMENT_IMAGE:-chunk-environment:0.1.0}
       CHUNK_JVM_IMAGE: ${CHUNK_JVM_IMAGE:-chunk-jvm:{java}}
       DOCKER_HOST: unix:///var/run/docker.sock
       CHUNK_MACHINE_NETWORK: chunk
       CHUNK_MACHINE_MANAGEMENT_URL: http://management:8080
-      # The edge alone, so no machine on the network can claim a player's address.
-      CHUNK_MACHINE_TRUSTED_EDGES: 10.231.0.2
     volumes:
       - ${CHUNK_ENGINE_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
       - management:/data
@@ -57,33 +55,27 @@ services:
       interval: 5s
       retries: 20
 
-  edge:
-    image: ${CHUNK_EDGE_IMAGE:-chunk-edge:0.1.0}
+  gateway:
+    image: ${CHUNK_GATEWAY_IMAGE:-chunk-gateway:0.1.0}
     restart: unless-stopped
     depends_on:
       management:
         condition: service_healthy
     environment:
       CHUNK_MANAGEMENT_URL: http://management:8080
-      CHUNK_EDGE_TOKEN: ${CHUNK_EDGE_TOKEN:?set it in .env; see .env.example}
+      CHUNK_GATEWAY_TOKEN: ${CHUNK_GATEWAY_TOKEN:?set it in .env; see .env.example}
+      # Stable across restarts, so cores keep recognizing the gateway that holds their players.
+      CHUNK_GATEWAY_ID: gateway-1
       CHUNK_BIND: 0.0.0.0:25565
     ports:
       # IPv4 only: Docker's userland proxy would hide IPv6 players' addresses behind the bridge.
       - ${CHUNK_PLAYER_BIND:-0.0.0.0}:${CHUNK_PLAYER_PORT:-25565}:25565
-    networks:
-      chunk:
-        ipv4_address: 10.231.0.2
+    networks: [chunk]
 
 networks:
   chunk:
     # Fixed, so the machines management creates join the same network.
     name: chunk
-    ipam:
-      config:
-        # Dynamic addresses come from the upper half, leaving the edge's static address free.
-        - subnet: 10.231.0.0/16
-          ip_range: 10.231.128.0/17
-          gateway: 10.231.0.1
 
 volumes:
   postgres:

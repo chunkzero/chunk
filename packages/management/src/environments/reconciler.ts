@@ -5,7 +5,7 @@ import { issueEnvironmentToken } from "../auth/tokens.ts";
 import { notify } from "../changes.ts";
 import { advisoryLock, type Database, type Db } from "../db.ts";
 import type { Deps } from "../deps.ts";
-import { CapacityState, Workload } from "../gen/chunk/management/v1/environment_pb.ts";
+import { CapacityState } from "../gen/chunk/management/v1/environment_pb.ts";
 import { EnvironmentState } from "../gen/chunk/management/v1/projects_pb.ts";
 import { boundedProvider, type ProviderTimeouts, ProviderTimeoutError } from "../providers/bounded.ts";
 import { type Machine, NoCapacityError, type Provider } from "../providers/provider.ts";
@@ -410,12 +410,11 @@ async function runCore(run: Run, environment: EnvironmentRow, active: CapacityRo
       if (!machineId) continue;
       const key = capacityKey(request);
       const what = `suspending capacity ${request.request_id}`;
-      const jvm = request.workload === Workload.JVM;
       const machine = await isolated(retries, key, what, () => provider.status(machineId));
       if (!machine) continue;
       if (machine.state !== "running") {
         retries.clear(key);
-        if (jvm && request.started && machine.state === "stopped") await failStopped(request, machine.id);
+        if (request.started && machine.state === "stopped") await failStopped(request, machine.id);
         continue;
       }
       // Seen running, so its resume finished, and the next suspension may be resumed.
@@ -437,7 +436,7 @@ async function runCore(run: Run, environment: EnvironmentRow, active: CapacityRo
       const suspended = await isolated(retries, key, what, () => provider.suspend(machine.id));
       if (!suspended) continue;
       retries.clear(key);
-      if (jvm && suspended.state === "stopped") await failStopped(request, machine.id);
+      if (suspended.state === "stopped") await failStopped(request, machine.id);
     }
     if (core.state === "running") {
       if (!(await stillIdle())) return;
@@ -448,15 +447,15 @@ async function runCore(run: Run, environment: EnvironmentRow, active: CapacityRo
   }
 
   if (core.state !== "running") {
-    // A stopped core's gateways went with it, and no report of its lease is accepted after this; its successor attaches
-    // under a new lease. The environment is starting from here, so the successor's first report with gateways runs it
-    // without waiting for the start to return. A suspended core keeps its gateways, which serve again once it resumes.
+    // A stopped core serves no one, and no report of its lease is accepted after this; its successor attaches under a
+    // new lease. The environment is starting from here, so the successor's first report that it serves runs it without
+    // waiting for the start to return. A suspended core still serves once it resumes.
     if (core.state === "stopped") {
       await fenced((tx) =>
         tx
           .update(environments)
           .set({
-            gateway_addresses: [],
+            serving: false,
             report_sequence: closedSequence,
             state: sql`case
               when state in (${EnvironmentState.PENDING}, ${EnvironmentState.SUSPENDED}) then ${EnvironmentState.STARTING}::smallint
@@ -471,13 +470,13 @@ async function runCore(run: Run, environment: EnvironmentRow, active: CapacityRo
   }
   await saveCoreAddresses(deps, fenced, environment, core);
   if (environment.state === EnvironmentState.PENDING || environment.state === EnvironmentState.SUSPENDED) {
-    // Core may report its gateways before its start returns, and such a report leaves the state as it is.
+    // Core may report that it serves before its start returns, and such a report leaves the state as it is.
     await fenced((tx) =>
       tx
         .update(environments)
         .set({
           state: sql`case
-            when cardinality(gateway_addresses) > 0 then ${EnvironmentState.RUNNING}::smallint
+            when serving then ${EnvironmentState.RUNNING}::smallint
             else ${EnvironmentState.STARTING}::smallint
           end`,
         })
@@ -563,7 +562,7 @@ async function createCore(
   return machine;
 }
 
-/** Addresses can change whenever a machine starts, and routes only list gateways on the current ones. */
+/** Addresses can change whenever a machine starts, and routes list core's endpoint at the current ones. */
 async function saveCoreAddresses({ db }: Deps, fenced: Fence, environment: EnvironmentRow, core: Machine) {
   if (sameList(environment.machine_addresses, core.addresses)) return;
   await fenced((tx) =>
@@ -578,7 +577,7 @@ async function saveCoreAddresses({ db }: Deps, fenced: Fence, environment: Envir
  * by name, or created again when missing. Each resume is recorded the same way until the machine is seen running, and
  * one never seen to finish fails its request rather than being resumed again, since a resume left under way could land
  * after the repeat and the JVM's exit, and boot it again. Failing tears the machine down, so a late start finds it gone
- * or is undone. Gateway machines are stateless and are replaced, with the same credential.
+ * or is undone.
  * Machines are started by ID, and removed only under the ID observed, so a call a superseded pass left under way, or
  * one this leader gave up on, can neither start a destroyed machine nor remove its replacement. A transient provider
  * failure leaves the request as it is, and a later run retries with backoff; any other provider error, or transient
@@ -590,7 +589,6 @@ async function keepRunning(run: Run, core: Machine, request: CapacityRow) {
   const { provider } = options;
   const key = capacityKey(request);
   if (retries.waiting(key)) return;
-  const jvm = request.workload === Workload.JVM;
   const name = capacityMachineName(request);
   const active = and(
     eq(capacityRequests.environment_id, request.environment_id),
@@ -619,23 +617,16 @@ async function keepRunning(run: Run, core: Machine, request: CapacityRow) {
         .where(and(active, eq(capacityRequests.machine_id, machine.id)))
         .for("update");
       if (!row) return false;
-      if (jvm) {
-        if (spent(row, machine)) throw notRunning(machine);
-        resuming = machine.state === "suspended";
-        await tx.update(capacityRequests).set({ started: true, resuming }).where(active);
-      }
+      if (spent(row, machine)) throw notRunning(machine);
+      resuming = machine.state === "suspended";
+      await tx.update(capacityRequests).set({ started: true, resuming }).where(active);
       return true;
     });
   try {
     let machine = request.machine_id ? await provider.status(request.machine_id) : undefined;
-    if (jvm && spent(request, machine)) throw notRunning(machine);
-    if (!machine || machine.state === "missing" || (!jvm && machine.state === "stopped")) {
+    if (spent(request, machine)) throw notRunning(machine);
+    if (!machine || machine.state === "missing") {
       let found = await provider.find(name);
-      // A stopped gateway is replaced: the one observed, or one left from an attempt whose create reply was lost.
-      if (!jvm && found?.state === "stopped") {
-        await provider.destroy(name, { id: found.id });
-        found = undefined;
-      }
       if (!found) {
         const coreHost = coreHostOf(core.addresses);
         if (!coreHost) return;

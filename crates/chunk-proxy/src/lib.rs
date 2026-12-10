@@ -1,5 +1,6 @@
-//! Owns player sockets, serves status, authenticates login, and hosts a packet-simulated limbo. One gateway serves
-//! many environments, each a tenant of its own, which the route of a connection's hostname names.
+//! The gateway: owns player sockets, serves status, authenticates login, and hosts a packet-simulated limbo. One gateway
+//! serves many environments, each a tenant of its own, which the route of a connection's hostname names. The
+//! `chunk-gateway` binary ([`gateway`]) follows management's routes; `chunk dev` routes every hostname to its one core.
 
 #[cfg(feature = "mc-26-2")]
 mod command_tree;
@@ -8,6 +9,9 @@ mod command_tree;
 mod server;
 #[cfg(feature = "mc-26-2")]
 pub use server::{Drain, Proxy};
+
+#[cfg(feature = "mc-26-2")]
+pub mod gateway;
 
 #[cfg(feature = "bench-support")]
 #[doc(hidden)]
@@ -21,16 +25,20 @@ pub use server::testing;
 mod disabled;
 mod reports;
 mod routes;
-mod trusted_edges;
+mod trusted_proxies;
 #[cfg(not(feature = "mc-26-2"))]
 pub use disabled::{Drain, Proxy};
-pub use reports::Reports;
+pub use reports::{Reports, Status};
 pub use routes::{
-    GatewayCredential, Limits, MachineAddresses, Pending, Route, RouteSource, RouteTable, StaticRoutes, normalize,
+    GatewayCredential, Limits, MachineAddresses, Pending, Route, RouteSource, RouteTable, Sleeping, StaticRoutes,
+    WakeReason, normalize,
 };
-pub use trusted_edges::TrustedEdges;
+pub use trusted_proxies::TrustedProxies;
 
 use std::{num::NonZeroUsize, sync::Arc, time::Duration};
+
+/// The longest login deadline, in seconds; a larger one could overflow the deadline's `Instant`.
+pub const MAX_CONNECTION_TIMEOUT_SECONDS: u64 = 3600;
 
 /// Limits for login and configuration, and the server-list response.
 #[derive(Clone)]
@@ -50,8 +58,8 @@ pub struct Config {
     pub configuration_timeout: Duration,
     /// Accepts logins without encryption or Mojang verification, as vanilla offline mode does. Local testing only.
     pub offline_logins: bool,
-    /// Edges whose connections name the player with a PROXY protocol v2 header.
-    pub trusted_edges: TrustedEdges,
+    /// Load balancers whose connections name the player with a PROXY protocol v2 header.
+    pub trusted_proxies: TrustedProxies,
 }
 
 impl Default for Config {
@@ -65,7 +73,7 @@ impl Default for Config {
             compression_threshold: Some(256),
             configuration_timeout: Duration::from_secs(300),
             offline_logins: false,
-            trusted_edges: TrustedEdges::default(),
+            trusted_proxies: TrustedProxies::default(),
         }
     }
 }

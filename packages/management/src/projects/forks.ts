@@ -29,7 +29,7 @@ const listTimeoutMs = 30_000;
 export function forkHandlers({
   db,
   keys,
-  edge,
+  gateways,
   logStore,
 }: Deps): Pick<ServiceImpl<typeof ProjectService>, "forkEnvironment" | "listSnapshots"> {
   /** The source environment, once its log is known to hold the snapshot the request names, or any for its latest. */
@@ -83,7 +83,7 @@ export function forkHandlers({
               name,
               state: EnvironmentState.PENDING,
               sleeping_ping: SleepingPingMode.CACHE,
-              hostname: hostnameOf(id, edge),
+              hostname: hostnameOf(id, gateways),
               forked_from_environment_id: source.id,
               forked_from_snapshot_id: request.snapshotId,
             })
@@ -93,7 +93,7 @@ export function forkHandlers({
         if (request.copySecrets) await copySecrets(tx, keys, source.id, id);
         await notify(tx, { kind: "environment", environmentId: id });
         return {
-          response: create(ForkEnvironmentResponseSchema, { environment: toEnvironment(row, edge) }),
+          response: create(ForkEnvironmentResponseSchema, { environment: toEnvironment(row, gateways) }),
           projectId: row.project_id,
         };
       });

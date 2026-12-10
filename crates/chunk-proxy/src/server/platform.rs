@@ -12,7 +12,7 @@ use tonic::{
 };
 
 use super::{claim::Claim, transport::invalid_data};
-use crate::{GatewayCredential, MachineAddresses, Reports};
+use crate::{GatewayCredential, reports::Reporter, routes::Machines};
 
 mod claims;
 mod commands;
@@ -36,7 +36,7 @@ pub(in crate::server) struct PlatformTarget {
     pub gateway: GatewayCredential,
     /// The deployment whose domain manifest and hooks route logins.
     pub deployment: String,
-    pub machines: MachineAddresses,
+    pub machines: Machines,
 }
 
 #[derive(Clone)]
@@ -48,18 +48,18 @@ pub(super) struct Platform {
     /// The domain manifest of the target's deployment, read once.
     manifest: Arc<OnceCell<Option<Arc<DomainManifest>>>>,
     sync: Arc<sync::Connection>,
-    /// Where each status answered is kept for core to report.
-    pub reports: Arc<Reports>,
+    /// Where each status answered is kept for management.
+    pub reports: Reporter,
 }
 
 impl Platform {
     pub fn new(target: PlatformTarget) -> io::Result<Self> {
         let sync = sync::Connection::new(&target.core, target.gateway.clone())?;
-        Ok(Self::with(target, Arc::new(sync), tokio_util::task::TaskTracker::new(), Arc::default()))
+        Ok(Self::with(target, Arc::new(sync), tokio_util::task::TaskTracker::new(), Reporter::default()))
     }
 
-    /// This platform, keeping each status it answers in `reports`.
-    pub fn reporting(self, reports: Arc<Reports>) -> Self {
+    /// This platform, keeping each status it answers with `reports`.
+    pub fn reporting(self, reports: Reporter) -> Self {
         Self { reports, ..self }
     }
 
@@ -89,7 +89,7 @@ impl Platform {
         target: PlatformTarget,
         sync: Arc<sync::Connection>,
         cleanup: tokio_util::task::TaskTracker,
-        reports: Arc<Reports>,
+        reports: Reporter,
     ) -> Self {
         Self {
             manifest: Arc::default(),

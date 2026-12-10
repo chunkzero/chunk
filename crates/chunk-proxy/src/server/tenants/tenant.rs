@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     io,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
@@ -6,14 +7,14 @@ use std::{
 
 use chunk_service::{Activity, Busy};
 use tokio::{
-    sync::{Notify, OwnedSemaphorePermit, Semaphore},
-    time::{Instant, sleep, timeout},
+    sync::{Notify, OwnedSemaphorePermit, Semaphore, watch},
+    time::{Instant, sleep, timeout, timeout_at},
 };
 use tokio_util::sync::{CancellationToken, WaitForCancellationFuture};
 
 use super::{Tenants, link::Link};
 use crate::{
-    Limits, Route,
+    Limits, MachineAddresses, Route, WakeReason,
     server::{
         Retarget,
         limits::{Bucket, Metered},
@@ -25,6 +26,10 @@ use crate::{
 const ACTIVE_EVERY: Duration = Duration::from_secs(1);
 /// How long a closing tenant waits for its connections to end and their claims to be withdrawn.
 const CLOSE_WAIT: Duration = Duration::from_secs(10);
+/// How long a status from the environment's hooks answers pings for its hostname, so ping floods don't reach core.
+const STATUS_FRESH: Duration = Duration::from_secs(5);
+/// Hostnames whose statuses are kept.
+const MAX_STATUSES: usize = 64;
 
 /// One environment as this gateway serves it.
 pub(in crate::server) struct Tenant {
@@ -36,6 +41,10 @@ pub(in crate::server) struct Tenant {
     logins: Mutex<Bucket>,
     egress: Arc<Mutex<Bucket>>,
     link: Mutex<Option<Arc<Link>>>,
+    /// The machines the environment's route lists now.
+    machines: watch::Sender<MachineAddresses>,
+    /// The status packet last answered for each normalised hostname, and when.
+    statuses: tokio::sync::Mutex<HashMap<String, (Instant, Vec<u8>)>>,
     closed: CancellationToken,
     idle_since: Mutex<Option<Instant>>,
 }
@@ -52,6 +61,8 @@ impl Tenant {
             logins: Mutex::new(Bucket::new(limits.logins_per_second.into())),
             egress: Bucket::shared(limits.egress_bytes_per_second),
             link: Mutex::default(),
+            machines: watch::Sender::new(route.machines.clone()),
+            statuses: tokio::sync::Mutex::default(),
             closed: CancellationToken::new(),
             idle_since: Mutex::default(),
         }
@@ -96,26 +107,51 @@ impl Tenant {
         stream.limit(Bucket::shared(self.limits.player_egress_bytes_per_second));
     }
 
+    /// The machines the environment's route lists, as they change.
+    pub(super) fn machines(&self) -> watch::Receiver<MachineAddresses> {
+        self.machines.subscribe()
+    }
+
+    /// Whether the tenant can go on serving the environment by `route`: its link, if it has one, is to the core and
+    /// with the credential `route` names. Takes the machines `route` lists.
+    pub(super) fn follows(&self, route: &Route) -> bool {
+        self.machines.send_if_modified(|machines| {
+            let changed = *machines != route.machines;
+            machines.clone_from(&route.machines);
+            changed
+        });
+        lock(&self.link).as_ref().is_none_or(|link| link.serves(route))
+    }
+
     /// The tenant's platform at its current deployment, once core serves the environment, claims other processes
     /// under this gateway's ID left open are withdrawing, and core named a deployment. A sleeping environment is woken
-    /// when `wake` is set, and is otherwise `None`.
-    pub async fn current(self: &Arc<Self>, tenants: &Arc<Tenants>, wake: bool) -> io::Result<Option<Retarget>> {
-        let link = match self.link(tenants)? {
-            Some(link) => link,
-            None if wake => self.wake(tenants).await?,
-            None => return Ok(None),
+    /// for `wake`, and without one is `None`.
+    pub async fn current(
+        self: &Arc<Self>,
+        tenants: &Arc<Tenants>,
+        wake: Option<WakeReason>,
+    ) -> io::Result<Option<Retarget>> {
+        let link = match (self.link(tenants)?, wake) {
+            (Some(link), _) => link,
+            (None, Some(reason)) => self.wake(tenants, reason).await?,
+            (None, None) => return Ok(None),
         };
+        self.ready(&link).await.map(Some)
+    }
+
+    /// The platform at the current deployment, once `link` is ready for logins.
+    async fn ready(&self, link: &Link) -> io::Result<Retarget> {
         tokio::select! {
-            ready = link.ready() => ready.map(|()| Some(link.current.clone())),
+            ready = link.ready() => ready.map(|()| link.current.clone()),
             () = self.closed() => Err(unavailable()),
         }
     }
 
     /// Wakes the sleeping environment, waiting until its route lists core.
-    async fn wake(self: &Arc<Self>, tenants: &Arc<Tenants>) -> io::Result<Arc<Link>> {
+    async fn wake(self: &Arc<Self>, tenants: &Arc<Tenants>, reason: WakeReason) -> io::Result<Arc<Link>> {
         let mut routes = tenants.source.routes();
-        tracing::info!(environment = %self.environment, "waking environment for a login");
-        tenants.source.wake(&self.environment).await?;
+        tracing::info!(environment = %self.environment, ?reason, "waking environment");
+        tenants.source.wake(&self.environment, reason).await?;
         loop {
             if let Some(link) = self.link(tenants)? {
                 return Ok(link);
@@ -154,12 +190,42 @@ impl Tenant {
         Ok(Some(started))
     }
 
-    /// The status packet for `host` from the environment's hooks, or `None` while it sleeps.
-    pub async fn status(self: &Arc<Self>, tenants: &Arc<Tenants>, host: &str) -> io::Result<Option<Vec<u8>>> {
-        match self.current(tenants, false).await? {
-            Some(current) => current.platform().status(host).await.map(Some),
-            None => Ok(None),
+    /// The status packet for `host` from the environment's hooks, at most [`STATUS_FRESH`] old, or `None` while it
+    /// has no core or isn't ready by `until`. A sleeping environment is woken first when `wake` is set.
+    pub async fn status(
+        self: &Arc<Self>,
+        tenants: &Arc<Tenants>,
+        host: &str,
+        wake: bool,
+        until: Instant,
+    ) -> io::Result<Option<Vec<u8>>> {
+        let link = match self.link(tenants)? {
+            Some(link) => link,
+            None if wake => match timeout_at(until, self.wake(tenants, WakeReason::Ping)).await {
+                Ok(Ok(link)) => link,
+                Ok(Err(error)) => {
+                    tracing::debug!(environment = %self.environment, %error, "a ping didn't wake the environment");
+                    return Ok(None);
+                }
+                Err(_) => return Ok(None),
+            },
+            None => return Ok(None),
+        };
+        let Ok(current) = timeout_at(until, self.ready(&link)).await else { return Ok(None) };
+        let current = current?;
+        let mut statuses = self.statuses.lock().await;
+        let key = crate::normalize(host);
+        if let Some((at, status)) = statuses.get(&key)
+            && at.elapsed() < STATUS_FRESH
+        {
+            return Ok(Some(status.clone()));
         }
+        let status = current.platform().status(host).await?;
+        if statuses.len() >= MAX_STATUSES {
+            statuses.clear();
+        }
+        statuses.insert(key, (Instant::now(), status.clone()));
+        Ok(Some(status))
     }
 
     /// Ends the tenant's connections and link, waits for their claims to be withdrawn, and with `leaving`, tells core

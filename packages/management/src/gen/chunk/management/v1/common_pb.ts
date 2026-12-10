@@ -1,5 +1,5 @@
 // chunk.management.v1 is the public API of the management plane. Environments,
-// edges, the CLI and dashboards call it over Connect; chunk's single-tenant
+// gateways, the CLI and dashboards call it over Connect; chunk's single-tenant
 // service and Chunk Cloud both implement it.
 //
 // Conventions for every service in this package:
@@ -16,7 +16,7 @@
 //   which is empty on the last page. A `page_size` of 0 means the server's
 //   default, and the server may cap it.
 // - Every call carries a bearer token. The token decides who the caller is
-//   (an environment, an edge, or a person or CI job) and what it may touch.
+//   (an environment, a gateway, or a person or CI job) and what it may touch.
 // - Errors use Connect/gRPC status codes.
 // - Strings never hold NUL (U+0000): a call carrying one, anywhere in its
 //   message, fails with INVALID_ARGUMENT. Escape it in free text such as log
@@ -254,7 +254,7 @@ export const DeploymentStateSchema: GenEnum<DeploymentState> /*@__PURE__*/ = enu
 );
 
 /**
- * How an edge answers server-list pings while the environment sleeps.
+ * How a gateway answers server-list pings while the environment sleeps.
  * Environments that never sleep always answer pings live.
  *
  * @generated from enum chunk.management.v1.SleepingPingMode

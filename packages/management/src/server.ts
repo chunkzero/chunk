@@ -25,14 +25,14 @@ import { dashboardHandler } from "./dashboard.ts";
 import { deploymentService } from "./deployments/service.ts";
 import type { Deps } from "./deps.ts";
 import { domainService } from "./domains/service.ts";
-import { edgeService } from "./edge/service.ts";
 import { environmentService } from "./environments/service.ts";
+import { gatewayService } from "./gateway/service.ts";
 import { AssetService } from "./gen/chunk/management/v1/assets_pb.ts";
 import { AuthService } from "./gen/chunk/management/v1/auth_pb.ts";
 import { DeploymentService } from "./gen/chunk/management/v1/deployments_pb.ts";
 import { DomainService } from "./gen/chunk/management/v1/domains_pb.ts";
-import { EdgeService } from "./gen/chunk/management/v1/edge_pb.ts";
 import { EnvironmentService } from "./gen/chunk/management/v1/environment_pb.ts";
+import { GatewayService } from "./gen/chunk/management/v1/gateway_pb.ts";
 import { LogService } from "./gen/chunk/management/v1/logs_pb.ts";
 import { ProjectService } from "./gen/chunk/management/v1/projects_pb.ts";
 import { SecretService } from "./gen/chunk/management/v1/secrets_pb.ts";
@@ -87,7 +87,7 @@ export function createHandler(
     .service(SecretService, secretService(deps))
     .service(DomainService, domainService(deps))
     .service(EnvironmentService, environmentService(deps))
-    .service(EdgeService, edgeService(deps))
+    .service(GatewayService, gatewayService(deps))
     .service(LogService, logService(deps));
   const builtIn = new Set(router.handlers.map((handler) => handler.service.typeName));
   options.extend?.(router);

@@ -76,7 +76,7 @@ async fn status_is_live_and_failed_admission_never_routes() {
         core: format!("http://{}", listener.local_addr().unwrap()),
         gateway: crate::GatewayCredential { id: "proxy".into(), credential: "gateway".into() },
         deployment: "example".into(),
-        machines: crate::MachineAddresses::Private,
+        machines: crate::routes::Machines::fixed(crate::MachineAddresses::Private),
     })
     .unwrap();
     let server = tokio::spawn(

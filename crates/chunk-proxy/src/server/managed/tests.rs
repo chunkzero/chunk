@@ -125,7 +125,7 @@ async fn inherited_claims_are_withdrawn_through_a_failure_and_as_they_appear_but
         core: format!("http://{}", listener.local_addr().unwrap()),
         gateway: GatewayCredential { id: "proxy".into(), credential: "gateway".into() },
         deployment: "test".into(),
-        machines: MachineAddresses::Private,
+        machines: crate::routes::Machines::fixed(MachineAddresses::Private),
     })
     .unwrap();
     let server = tokio::spawn(

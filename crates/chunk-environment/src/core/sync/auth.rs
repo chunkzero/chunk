@@ -148,6 +148,13 @@ mod tests {
         assert_eq!(Issuer::new("env/one", None, "control").verify(&credential), None);
         assert_eq!(Issuer::new("env/two", Some("environment-token"), "control").verify(&credential), None);
         assert_eq!(issuer.verify(issuer.operator()), None);
+        // The same vector checks management's derivation in `packages/management/test/gateway.test.ts`.
+        let shared =
+            Issuer::new("env_one", Some("environment-token"), "control").machine(MachineKind::Gateway, "gateway-1");
+        assert_eq!(
+            shared,
+            "machine/v1/env_one/gateway/gateway-1/915d227dcf0cdd0dbd990b408d11e8ef563a922adc1d98640f54c8b9aacf4208"
+        );
         // Management keys by the token's digest, so it derives credentials without holding the token.
         assert_eq!(
             issuer.operator(),

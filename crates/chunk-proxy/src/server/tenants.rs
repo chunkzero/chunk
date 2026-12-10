@@ -1,5 +1,6 @@
 //! The environments this gateway serves, each a tenant: its connections, its limits, and its link to core. A tenant is
-//! created by its first connection and closes once it has held no connection and no claim for [`IDLE`].
+//! created by its first connection and closes once it has held no connection and no claim for [`IDLE`], or once its
+//! route names another core.
 
 mod deployment;
 mod link;
@@ -113,8 +114,41 @@ impl Tenants {
         Ok(Entered { tenant, _busy: busy })
     }
 
+    /// Closes idle tenants and tenants whose routes moved, for as long as it runs.
+    pub async fn maintain(&self) -> ! {
+        tokio::select! {
+            never = self.sweep() => never,
+            never = self.follow() => never,
+        }
+    }
+
+    /// Closes each tenant whose environment's route now names another core or credential, or no longer exists, telling
+    /// its core the gateway is leaving. The next connection links a new tenant. The rest take the machines their
+    /// routes list.
+    async fn follow(&self) -> ! {
+        let mut routes = self.source.routes();
+        loop {
+            if routes.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+            let table = routes.borrow_and_update().clone();
+            let mut moved = Vec::new();
+            self.lock().tenants.retain(|environment, tenant| {
+                let keep = table.environment(environment).is_some_and(|route| tenant.follows(route));
+                if !keep {
+                    moved.push(tenant.clone());
+                }
+                keep
+            });
+            for tenant in moved {
+                tracing::info!(environment = %tenant.environment, "closing a tenant whose route moved");
+                tokio::spawn(tenant.close(true));
+            }
+        }
+    }
+
     /// Closes each tenant idle for [`IDLE`], telling its core the gateway is leaving.
-    pub async fn sweep(&self) -> ! {
+    async fn sweep(&self) -> ! {
         loop {
             sleep(SWEEP_EVERY.min(self.idle / 2)).await;
             let now = Instant::now();

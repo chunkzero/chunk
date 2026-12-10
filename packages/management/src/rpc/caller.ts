@@ -9,8 +9,8 @@ import {
 } from "@connectrpc/connect";
 
 import { AuthService } from "../gen/chunk/management/v1/auth_pb.ts";
-import { EdgeService } from "../gen/chunk/management/v1/edge_pb.ts";
 import { EnvironmentService } from "../gen/chunk/management/v1/environment_pb.ts";
+import { GatewayService } from "../gen/chunk/management/v1/gateway_pb.ts";
 import { notFound } from "./validate.ts";
 
 export interface Principal {
@@ -38,13 +38,13 @@ export interface Caller {
 }
 
 /**
- * What a bearer token authenticates: a person or CI job, one environment's processes, an edge, or a subject of an
+ * What a bearer token authenticates: a person or CI job, one environment's processes, a gateway, or a subject of an
  * install's own authenticator, which may call only the extension service whose type name is `service`.
  */
 export type Identity =
   | { kind: "person"; caller: Caller }
   | { kind: "environment"; environmentId: string; tokenId: string }
-  | { kind: "edge"; tokenId: string }
+  | { kind: "gateway"; tokenId: string }
   | { kind: "extension"; service: string; subject: string };
 
 /** Resolves a bearer token to an identity; undefined rejects the request. */
@@ -59,7 +59,7 @@ const subjectKey = createContextKey<string | undefined>(undefined, { description
 /** Services that only one kind of token may call; every other service is for people. */
 const serviceKinds = new Map<string, Identity["kind"]>([
   [EnvironmentService.typeName, "environment"],
-  [EdgeService.typeName, "edge"],
+  [GatewayService.typeName, "gateway"],
 ]);
 
 /** A method's `<service type name>/<method name>`. */

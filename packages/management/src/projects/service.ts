@@ -23,7 +23,7 @@ import { hostnameOf, loadEnvironment, loadProject, reachableProjects, toEnvironm
 const maxDrainSeconds = 7 * 24 * 60 * 60;
 
 export function projectService(deps: Deps): Partial<ServiceImpl<typeof ProjectService>> {
-  const { db, keys, edge } = deps;
+  const { db, keys, gateways } = deps;
   return {
     async createProject(request, context) {
       const caller = callerOf(context);
@@ -85,20 +85,22 @@ export function projectService(deps: Deps): Partial<ServiceImpl<typeof ProjectSe
               name,
               state: EnvironmentState.PENDING,
               sleeping_ping: SleepingPingMode.CACHE,
-              hostname: hostnameOf(id, edge),
+              hostname: hostnameOf(id, gateways),
             })
             .returning(),
         );
         await notify(tx, { kind: "environment", environmentId: id });
         return {
-          response: create(CreateEnvironmentResponseSchema, { environment: row && toEnvironment(row, edge) }),
+          response: create(CreateEnvironmentResponseSchema, { environment: row && toEnvironment(row, gateways) }),
           projectId: project.id,
         };
       });
     },
 
     async getEnvironment(request, context) {
-      return { environment: toEnvironment(await loadEnvironment(db, callerOf(context), request.environmentId), edge) };
+      return {
+        environment: toEnvironment(await loadEnvironment(db, callerOf(context), request.environmentId), gateways),
+      };
     },
 
     async listEnvironments(request, context) {
@@ -114,7 +116,7 @@ export function projectService(deps: Deps): Partial<ServiceImpl<typeof ProjectSe
         .orderBy(environments.seq)
         .limit(p.size + 1);
       const { items, nextPageToken } = pageOf(rows, p, (row) => row.seq.toString());
-      return { environments: items.map((row) => toEnvironment(row, edge)), nextPageToken };
+      return { environments: items.map((row) => toEnvironment(row, gateways)), nextPageToken };
     },
 
     async updateEnvironment(request, context) {
@@ -144,7 +146,7 @@ export function projectService(deps: Deps): Partial<ServiceImpl<typeof ProjectSe
       if (!row) throw invalid("environment was deleted");
       if (drain) await advanceRevision(db, row.id);
       else await notify(db, { kind: "environment", environmentId: row.id });
-      return { environment: toEnvironment(row, edge) };
+      return { environment: toEnvironment(row, gateways) };
     },
 
     async deleteEnvironment(request, context) {

@@ -188,7 +188,7 @@ impl Fixture {
             core: endpoint,
             gateway,
             deployment: "deployment".into(),
-            machines: crate::MachineAddresses::Private,
+            machines: crate::routes::Machines::fixed(crate::MachineAddresses::Private),
         };
         let platform = Platform::new(target).unwrap();
         let manifest = Arc::new(serde_json::from_value::<DomainManifest>(serde_json::json!({"version":1,"apps":{"lobby":""},"scopes":{"":{"parent":null}},"hooks":{},"commands":service.commands})).unwrap());

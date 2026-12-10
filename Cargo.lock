@@ -557,6 +557,7 @@ dependencies = [
  "chunk-environment",
  "chunk-management",
  "chunk-proto",
+ "chunk-proxy",
  "chunk-service",
  "clap",
  "cliclack",
@@ -625,25 +626,6 @@ dependencies = [
  "tracing",
  "uuid",
  "zip",
-]
-
-[[package]]
-name = "chunk-edge"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chunk-management",
- "chunk-protocol",
- "chunk-service",
- "http-body-util",
- "hyper",
- "hyper-util",
- "prost",
- "serde_json",
- "tokio",
- "tokio-stream",
- "tokio-util",
- "tracing",
 ]
 
 [[package]]
@@ -778,10 +760,14 @@ dependencies = [
  "chunk-backend",
  "chunk-build",
  "chunk-contract",
+ "chunk-management",
  "chunk-proto",
  "chunk-protocol",
  "chunk-service",
  "chunk-store",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "ipnet",
  "libdeflater",
  "openssl",

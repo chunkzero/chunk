@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Two offline-mode Minecraft 26.2 players that play examples/local through a gateway or edge.
+"""Two offline-mode Minecraft 26.2 players that play examples/local through a gateway.
 
 Packet IDs come from the repository's protocol data. The client handles offline login, compression, configuration,
 keepalives, teleport and chunk acknowledgements, unsigned commands and chat components; it ignores the world.

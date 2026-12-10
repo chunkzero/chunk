@@ -110,7 +110,7 @@ async fn challenges_login_and_rejects_malformed_clients_and_closes_idle_sockets_
     let frame = read_frame(&mut outdated).await;
     let disconnect = decode_packet::<LoginDisconnect>(&frame).unwrap();
     let json: serde_json::Value = serde_json::from_str(disconnect.reason.as_str()).unwrap();
-    assert_eq!(json["text"], "Unsupported Minecraft version. This edge supports 26.2.");
+    assert_eq!(json["text"], "Unsupported Minecraft version. This server supports 26.2.");
     closed(&mut outdated).await;
     let mut idle = TcpStream::connect(address).await.unwrap();
     // Status response ensures this socket has an active task waiting for ping.

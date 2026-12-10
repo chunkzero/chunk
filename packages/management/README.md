@@ -4,8 +4,8 @@ The self-hosted control plane. Management stores projects, environments and rele
 reconciles each environment's machines through a provider. It serves the `chunk.management.v1` API
 ([`proto/chunk/management/v1`](../../proto/chunk/management/v1)) and the [dashboard](../dashboard) on Bun, backed by
 Postgres, and applies the migrations in `migrations/` on start. It ships a Docker/Podman provider;
-[`deploy/compose`](../../deploy/compose/README.md) runs it with Postgres and the
-[edge](../../crates/chunk-edge/README.md) on one host.
+[`deploy/compose`](../../deploy/compose/README.md) runs it with Postgres and a
+[gateway](../../crates/chunk-proxy/README.md) on one host.
 
 ## Running
 
@@ -18,36 +18,34 @@ bun src/main.ts
 
 `just management-image` builds the `chunk-management:<workspace version>` image, dashboard included.
 
-| Variable                               | Default                       | Meaning                                                                                                     |
-| -------------------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                         | required                      | The Postgres connection URL.                                                                                |
-| `CHUNK_SECRET_KEY`                     | required                      | 32 random bytes, base64. Encrypts stored secrets and signs upload URLs; keep it for the database's life.    |
-| `CHUNK_OPERATOR_TOKEN`                 | unset                         | An API token for the operator, at least 32 characters, recorded on start.                                   |
-| `CHUNK_PUBLIC_URL`                     | `http://localhost:$PORT`      | How clients reach this service; used in upload and login URLs.                                              |
-| `HOST` / `PORT`                        | `0.0.0.0` / `8080`            | The listen address.                                                                                         |
-| `CHUNK_DATA_DIR`                       | `data`                        | Release archives and asset blobs are stored under `releases/` here, unless a release bucket is set.         |
-| `CHUNK_DASHBOARD_DIR`                  | unset                         | The dashboard's build (`pnpm build:dashboard` writes `packages/dashboard/dist`), served at `/`.             |
-| `CHUNK_MAX_RELEASE_EXPANDED_BYTES`     | `8589934592`                  | How far a release archive may expand while it is verified.                                                  |
-| `CHUNK_MAX_RELEASE_ENTRIES`            | `100000`                      | How many entries a release archive may hold.                                                                |
-| `CHUNK_EDGE_DOMAIN`                    | unset                         | New environments get the hostname `env-<24 hex digits>.<domain>`; point `*.<domain>` at the edge.           |
-| `CHUNK_EDGE_PORT`                      | `25565`                       | The edge's player port, used in custom domains' SRV records and environments' join addresses.               |
-| `CHUNK_EDGE_TOKEN`                     | unset                         | The token edges call `EdgeService` with, at least 32 characters, recorded on start.                         |
-| `CHUNK_ENVIRONMENT_IMAGE`              | unset                         | The image core and gateway machines run. Unset, no machines run and nothing can be deployed.                |
-| `CHUNK_JVM_IMAGE`                      | unset                         | The JVM runner image, containing `{java}`, which is replaced by the release's Java version.                 |
-| `DOCKER_HOST`                          | `unix:///var/run/docker.sock` | The Docker or Podman API socket machines run on; only `unix://` works.                                      |
-| `CHUNK_MACHINE_NETWORK`                | `chunk`                       | The container network machines join; created when missing.                                                  |
-| `CHUNK_MACHINE_MANAGEMENT_URL`         | `$CHUNK_PUBLIC_URL`           | How machines reach this service, including release downloads.                                               |
-| `CHUNK_CORE_MEMORY_MIB`                | `256`                         | Memory for each core machine, which core sizes its budgets to; it gets one CPU per 2 GiB, at least one.     |
-| `CHUNK_CORE_PORT`                      | `7070`                        | The port core listens on for the environment's other machines.                                              |
-| `CHUNK_MACHINE_TRUSTED_EDGES`          | unset                         | Edge IPs or CIDRs, comma-separated, that core and gateway machines accept PROXY headers from.               |
-| `CHUNK_MACHINE_OFFLINE_LOGINS`         | unset                         | `1` lets anyone join under any name, unauthenticated. Insecure; for tests only.                             |
-| `CHUNK_MACHINE_SUSPEND_AFTER_SECONDS`  | unset                         | Seconds idle before an environment sleeps; it wakes when a player logs in through the edge. Never if unset. |
-| `CHUNK_RECONCILE_CONCURRENCY`          | `8`                           | How many environments the reconciler works on at once.                                                      |
-| `CHUNK_PROVIDER_START_TIMEOUT_SECONDS` | `120`                         | How long the reconciler waits for a machine's create or start.                                              |
-| `CHUNK_PROVIDER_TIMEOUT_SECONDS`       | `60`                          | How long it waits for every other provider call.                                                            |
-| `CHUNK_CAPACITY_RETRY_SECONDS`         | `300`                         | How long a JVM or gateway request keeps retrying a provider with no room, or timing out, before it fails.   |
-| `CHUNK_RELEASE_STORE_*`                | unset                         | A bucket for release archives; see [Release storage](#release-storage).                                     |
-| `CHUNK_LOG_STORE_*`                    | unset                         | Log storage; see [Log storage](#log-storage).                                                               |
+| Variable                               | Default                       | Meaning                                                                                                  |
+| -------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                         | required                      | The Postgres connection URL.                                                                             |
+| `CHUNK_SECRET_KEY`                     | required                      | 32 random bytes, base64. Encrypts stored secrets and signs upload URLs; keep it for the database's life. |
+| `CHUNK_OPERATOR_TOKEN`                 | unset                         | An API token for the operator, at least 32 characters, recorded on start.                                |
+| `CHUNK_PUBLIC_URL`                     | `http://localhost:$PORT`      | How clients reach this service; used in upload and login URLs.                                           |
+| `HOST` / `PORT`                        | `0.0.0.0` / `8080`            | The listen address.                                                                                      |
+| `CHUNK_DATA_DIR`                       | `data`                        | Release archives and asset blobs are stored under `releases/` here, unless a release bucket is set.      |
+| `CHUNK_DASHBOARD_DIR`                  | unset                         | The dashboard's build (`pnpm build:dashboard` writes `packages/dashboard/dist`), served at `/`.          |
+| `CHUNK_MAX_RELEASE_EXPANDED_BYTES`     | `8589934592`                  | How far a release archive may expand while it is verified.                                               |
+| `CHUNK_MAX_RELEASE_ENTRIES`            | `100000`                      | How many entries a release archive may hold.                                                             |
+| `CHUNK_GATEWAY_DOMAIN`                 | unset                         | New environments get the hostname `env-<24 hex digits>.<domain>`; point `*.<domain>` at the gateways.    |
+| `CHUNK_GATEWAY_PORT`                   | `25565`                       | The gateways' player port, used in custom domains' SRV records and environments' join addresses.         |
+| `CHUNK_GATEWAY_TOKEN`                  | unset                         | The token gateways call `GatewayService` with, at least 32 characters, recorded on start.                |
+| `CHUNK_ENVIRONMENT_IMAGE`              | unset                         | The image core machines and function runners run. Unset, no machines run and nothing can be deployed.    |
+| `CHUNK_JVM_IMAGE`                      | unset                         | The JVM runner image, containing `{java}`, which is replaced by the release's Java version.              |
+| `DOCKER_HOST`                          | `unix:///var/run/docker.sock` | The Docker or Podman API socket machines run on; only `unix://` works.                                   |
+| `CHUNK_MACHINE_NETWORK`                | `chunk`                       | The container network machines join; created when missing.                                               |
+| `CHUNK_MACHINE_MANAGEMENT_URL`         | `$CHUNK_PUBLIC_URL`           | How machines reach this service, including release downloads.                                            |
+| `CHUNK_CORE_MEMORY_MIB`                | `256`                         | Memory for each core machine, which core sizes its budgets to; it gets one CPU per 2 GiB, at least one.  |
+| `CHUNK_CORE_PORT`                      | `7070`                        | The port core listens on for gateways and the environment's JVM machines.                                |
+| `CHUNK_MACHINE_SUSPEND_AFTER_SECONDS`  | unset                         | Seconds idle before an environment sleeps; it wakes when a player logs in. Never if unset.               |
+| `CHUNK_RECONCILE_CONCURRENCY`          | `8`                           | How many environments the reconciler works on at once.                                                   |
+| `CHUNK_PROVIDER_START_TIMEOUT_SECONDS` | `120`                         | How long the reconciler waits for a machine's create or start.                                           |
+| `CHUNK_PROVIDER_TIMEOUT_SECONDS`       | `60`                          | How long it waits for every other provider call.                                                         |
+| `CHUNK_CAPACITY_RETRY_SECONDS`         | `300`                         | How long a JVM request keeps retrying a provider with no room, or timing out, before it fails.           |
+| `CHUNK_RELEASE_STORE_*`                | unset                         | A bucket for release archives; see [Release storage](#release-storage).                                  |
+| `CHUNK_LOG_STORE_*`                    | unset                         | Log storage; see [Log storage](#log-storage).                                                            |
 
 The machine and reconciler variables apply only when `CHUNK_ENVIRONMENT_IMAGE` is set.
 
@@ -62,7 +60,7 @@ clients don't work. `GET /healthz` answers `ok`.
 | `ProjectService`, `DeploymentService`, `AssetService`, `SecretService`, `DomainService`, `LogService` | The operator's tokens                                                |
 | `AuthService`                                                                                         | The operator's tokens; `StartLogin` and `PollLogin` need none        |
 | `EnvironmentService`                                                                                  | Each environment's core, with the token management gives its machine |
-| `EdgeService`                                                                                         | Edges, with `CHUNK_EDGE_TOKEN`                                       |
+| `GatewayService`                                                                                      | Gateways, with `CHUNK_GATEWAY_TOKEN`                                 |
 
 The operator signs in to the dashboard with a token. More tokens, optionally limited to one project or given an expiry,
 come from `AuthService.CreateToken`, or from a device-style login: `StartLogin` returns a URL whose `/login` page the
@@ -140,18 +138,15 @@ The connection settings fall back to the log store's, so one bucket can hold bot
 ## Machines
 
 The reconciler gives each environment with a deployment a core machine running `CHUNK_ENVIRONMENT_IMAGE`
-([`chunk-environment`](../../crates/chunk-environment/README.md)) with `CHUNK_SERVICES=core,gateway`. Core asks for JVM
-machines with `EnvironmentService.EnsureCapacity`, which run `CHUNK_JVM_IMAGE`
-([`chunk-jvm`](../../crates/chunk-jvm/README.md)); `EnsureCapacity` also accepts extra gateway machines, which run the
-environment image with `CHUNK_SERVICES=gateway`.
+([`chunk-environment`](../../crates/chunk-environment/README.md)). Core asks for JVM machines with
+`EnvironmentService.EnsureCapacity`, which run `CHUNK_JVM_IMAGE` ([`chunk-jvm`](../../crates/chunk-jvm/README.md)).
+Players reach every environment through the install's gateways, which management doesn't run.
 
 Core gets `CHUNK_MANAGEMENT_URL`, `CHUNK_ENVIRONMENT_ID`, its `CHUNK_ENVIRONMENT_TOKEN` and
-`CHUNK_CORE_BIND=[::]:$CHUNK_CORE_PORT`. The other machines never call management: they get `CHUNK_CORE_ENDPOINT`
-(core's first IP address and `CHUNK_CORE_PORT`), `CHUNK_ENVIRONMENT_ID`, the credential core minted for them
-(`CHUNK_GATEWAY_CREDENTIAL` or `CHUNK_JVM_CREDENTIAL`), and the request's `CHUNK_RELEASE_ID`, `CHUNK_APP_ID` and
-`CHUNK_MACHINE_PROFILE`, which the JVM runner checks core's launch against. `CHUNK_MACHINE_TRUSTED_EDGES`,
-`CHUNK_MACHINE_OFFLINE_LOGINS` and `CHUNK_MACHINE_SUSPEND_AFTER_SECONDS` reach core and gateway machines as
-`CHUNK_TRUSTED_EDGES`, `CHUNK_OFFLINE_LOGINS` and (core only) `CHUNK_SUSPEND_AFTER_SECONDS`. Credentials are stored
+`CHUNK_CORE_BIND=[::]:$CHUNK_CORE_PORT`, and `CHUNK_MACHINE_SUSPEND_AFTER_SECONDS` as `CHUNK_SUSPEND_AFTER_SECONDS`. JVM
+machines never call management: they get `CHUNK_CORE_ENDPOINT` (core's first IP address and `CHUNK_CORE_PORT`),
+`CHUNK_ENVIRONMENT_ID`, the `CHUNK_JVM_CREDENTIAL` core minted for them, and the request's `CHUNK_RELEASE_ID`,
+`CHUNK_APP_ID` and `CHUNK_MACHINE_PROFILE`, which the JVM runner checks core's launch against. Credentials are stored
 sealed and never returned. Traffic between machines is plaintext, so they must share a private, encrypted network.
 
 Cores run their backend functions on a [function runner](../../crates/chunk-runner/README.md): the environment image's
@@ -167,13 +162,12 @@ name. It has 4 GiB of memory and no CPU limit, and the reconciler's sweep leaves
 Every container and named volume the provider creates carries `chunk.install`, `chunk.environment`, `chunk.request` and
 `chunk.workload` labels (the function runner only `chunk.install` and `chunk.workload`) (anonymous volumes an image
 declares, such as the JVM runner's cache, go with their container), and the provider refuses to touch anything under a
-name it uses that lacks this install's labels. Core restarts with the engine. A gateway machine that exits is replaced
-under the same request and credential. A JVM machine boots at most once: if it exits or disappears, its request fails
-and core asks for new capacity. A released request never gets a running machine.
+name it uses that lacks this install's labels. Core restarts with the engine. A JVM machine boots at most once: if it
+exits or disappears, its request fails and core asks for new capacity. A released request never gets a running machine.
 
 When core reports that it may be suspended, the reconciler suspends the environment's machines (the Docker provider
-pauses them, keeping their memory). An accepted `EdgeService.Wake` or a due wake alarm resumes them. A JVM request whose
-machine stopped instead of pausing fails, and core asks for new capacity once it wakes.
+pauses them, keeping their memory). An accepted `GatewayService.Wake` or a due wake alarm resumes them. A JVM request
+whose machine stopped instead of pausing fails, and core asks for new capacity once it wakes.
 
 Several management processes may share a database; the one holding the reconciler's advisory lock leads, and a new
 leader fences the old one's writes. The leader works on up to `CHUNK_RECONCILE_CONCURRENCY` environments at once, one

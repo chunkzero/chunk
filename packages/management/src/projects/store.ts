@@ -1,7 +1,7 @@
 import { create } from "@bufbuild/protobuf";
 import { eq, getTableColumns, inArray, type SQL } from "drizzle-orm";
 
-import type { Edge } from "../config.ts";
+import type { Gateways } from "../config.ts";
 import type { Db } from "../db.ts";
 import {
   type Environment,
@@ -25,7 +25,7 @@ export function toProject(row: ProjectRow): Project {
   });
 }
 
-export function toEnvironment(row: EnvironmentRow, edge: Edge | undefined): Environment {
+export function toEnvironment(row: EnvironmentRow, gateways: Gateways | undefined): Environment {
   return create(EnvironmentSchema, {
     id: row.id,
     projectId: row.project_id,
@@ -39,18 +39,18 @@ export function toEnvironment(row: EnvironmentRow, edge: Edge | undefined): Envi
     forkedFromEnvironmentId: row.forked_from_environment_id,
     forkedFromSnapshotId: row.forked_from_snapshot_id,
     createTime: timestamp(row.create_time),
-    joinAddress: joinAddress(row.hostname, edge),
+    joinAddress: joinAddress(row.hostname, gateways),
   });
 }
 
-/** The hostname the install assigns a new environment: none without an edge. */
-export function hostnameOf(environmentId: string, edge: Edge | undefined): string {
-  return edge ? `${environmentId.replace("_", "-")}.${edge.domain}` : "";
+/** The hostname the install assigns a new environment: none without a gateway domain. */
+export function hostnameOf(environmentId: string, gateways: Gateways | undefined): string {
+  return gateways ? `${environmentId.replace("_", "-")}.${gateways.domain}` : "";
 }
 
-function joinAddress(hostname: string, edge: Edge | undefined): string {
+function joinAddress(hostname: string, gateways: Gateways | undefined): string {
   if (!hostname) return "";
-  return edge && edge.port !== 25_565 ? `${hostname}:${edge.port}` : hostname;
+  return gateways && gateways.port !== 25_565 ? `${hostname}:${gateways.port}` : hostname;
 }
 
 export async function findProject(db: Db, id: string): Promise<ProjectRow | undefined> {

@@ -2,13 +2,13 @@ use std::{net::IpAddr, str::FromStr, sync::Arc};
 
 use ipnet::{IpNet, Ipv4Net};
 
-/// The addresses of edges whose connections open with a PROXY protocol v2 header naming the player's address.
-/// Connections from other addresses are never parsed for one.
+/// The addresses of load balancers whose connections open with a PROXY protocol v2 header naming the player's
+/// address. Connections from other addresses are never parsed for one.
 #[derive(Debug, Clone, Default)]
-pub struct TrustedEdges(Arc<[IpNet]>);
+pub struct TrustedProxies(Arc<[IpNet]>);
 
-impl TrustedEdges {
-    /// Whether connections from `address` come from an edge.
+impl TrustedProxies {
+    /// Whether connections from `address` come from a trusted load balancer.
     #[must_use]
     pub fn contains(&self, address: IpAddr) -> bool {
         let address = address.to_canonical();
@@ -17,7 +17,7 @@ impl TrustedEdges {
 }
 
 /// Parses a comma-separated list of IP addresses and CIDR networks, such as `10.0.0.5, 100.64.0.0/10`.
-impl FromStr for TrustedEdges {
+impl FromStr for TrustedProxies {
     type Err = ipnet::AddrParseError;
 
     fn from_str(list: &str) -> Result<Self, Self::Err> {
@@ -48,7 +48,7 @@ mod tests {
 
     #[test]
     fn matches_ipv4_mapped_entries_to_either_form_of_peer() {
-        let trusted: TrustedEdges = "::ffff:10.0.0.5, ::ffff:100.64.0.0/106".parse().unwrap();
+        let trusted: TrustedProxies = "::ffff:10.0.0.5, ::ffff:100.64.0.0/106".parse().unwrap();
         for peer in ["10.0.0.5", "::ffff:10.0.0.5", "100.127.1.2", "::ffff:100.127.1.2"] {
             assert!(trusted.contains(peer.parse().unwrap()), "{peer}");
         }

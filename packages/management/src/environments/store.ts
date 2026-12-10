@@ -25,8 +25,8 @@ export async function advanceRevision(db: Db, environmentId: string): Promise<vo
 /**
  * Makes a core instance the environment's owner under a new, higher lease. Refuses instances another core's attach
  * superseded and epochs lower than the environment's. The previous owner, if another instance, is superseded for
- * good: its capacity requests are released as `ReleaseCapacity` would, its stored usage ends at the takeover, and its
- * gateways and reported login count are dropped. A new lease starts with no accepted status report.
+ * good: its capacity requests are released as `ReleaseCapacity` would, its stored usage ends at the takeover, and
+ * whether it serves and its reported login count are dropped. A new lease starts with no accepted status report.
  *
  * The takeover is read once the environment's row is locked, and never precedes the current owner's, so ownership
  * windows never invert or overlap however the claims' transactions interleave. `firstClaim` runs in the claim's
@@ -94,7 +94,7 @@ export async function claimLease(
         ready_to_suspend: false,
         resident_deployments_known: false,
         report_logins: sql`case when ${sameOwner} then report_logins else 0 end`,
-        gateway_addresses: sql`case when ${sameOwner} then gateway_addresses else '{}' end`,
+        serving: sql`case when ${sameOwner} then serving else false end`,
       })
       .where(thisEnvironment)
       .returning({ lease: environments.lease });

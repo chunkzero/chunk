@@ -44,8 +44,6 @@ describe.skipIf(!databaseUrl)("function runners", () => {
       managementUrl: h.url,
       coreMemoryMib: 1024,
       corePort: 7070,
-      trustedEdges: undefined,
-      offlineLogins: false,
       ...reconcilerLimits,
     };
     const { projectId, environmentId } = await createEnvironment(h);

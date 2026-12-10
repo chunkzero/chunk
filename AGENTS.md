@@ -111,16 +111,15 @@ See `README.md` for how the pieces fit together.
   Not a hosting backend; that is a provider.
 - **Gateway**: the player listener (`chunk-proxy`). It authenticates players,
   owns encryption and compression, and moves players between sessions and
-  JVMs on one connection. It runs next to core or on its own machine.
-- **Edge**: `chunk-edge`, in front of a management install. It routes each
-  connection by its handshake hostname to an environment's gateway, answers
-  server-list pings, and wakes sleeping environments.
+  JVMs on one connection. Under management, a fleet of `chunk-gateway`
+  processes serves every environment: each routes connections by handshake
+  hostname, answers server-list pings for sleeping environments and wakes
+  them. `chunk dev` runs one for its environment.
 - **Management**: the self-hosted control plane (`packages/management`). It
   serves `chunk.management.v1` (projects, environments, releases,
   deployments) and reconciles each environment's machines through a provider.
 - **Machine**: what management runs for an environment: its core machine and
-  JVM machines. Management also supports extra gateway machines, which core
-  doesn't request yet.
+  JVM machines.
 - **Provider**: management's hosting backend. It creates, starts, suspends,
   stops and destroys machines. The Docker/Podman provider ships here; an
   install can plug in its own.

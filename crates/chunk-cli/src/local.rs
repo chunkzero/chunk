@@ -7,7 +7,7 @@ use std::{
 };
 
 use chunk_build::project::ProjectMetadata;
-use chunk_environment::MAX_CONNECTION_TIMEOUT_SECONDS;
+use chunk_proxy::MAX_CONNECTION_TIMEOUT_SECONDS;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 

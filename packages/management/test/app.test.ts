@@ -23,7 +23,7 @@ import { loadConfig } from "../src/config.ts";
 import { randomToken } from "../src/crypto.ts";
 import { fetchRows } from "../src/db.ts";
 import { AuthService } from "../src/gen/chunk/management/v1/auth_pb.ts";
-import { EdgeService } from "../src/gen/chunk/management/v1/edge_pb.ts";
+import { GatewayService } from "../src/gen/chunk/management/v1/gateway_pb.ts";
 import { ProjectService } from "../src/gen/chunk/management/v1/projects_pb.ts";
 import { type Identity, subjectOf } from "../src/rpc/caller.ts";
 import { fakeProvider } from "./fake-provider.ts";
@@ -109,14 +109,15 @@ describe.skipIf(!databaseUrl)("start", () => {
   }
 
   test("stop ends open streams instead of waiting for them", async () => {
-    const edgeToken = `chunk_${randomToken()}`;
-    const app = await start(config({ CHUNK_EDGE_TOKEN: edgeToken }));
+    const gatewayToken = `chunk_${randomToken()}`;
+    const app = await start(config({ CHUNK_GATEWAY_TOKEN: gatewayToken }));
     const transport = createConnectTransport({
       baseUrl: app.url.origin,
       useBinaryFormat: true,
-      interceptors: [bearer(edgeToken)],
+      interceptors: [bearer(gatewayToken)],
     });
-    const routes = createClient(EdgeService, transport).watchRoutes({})[Symbol.asyncIterator]();
+    const stream = createClient(GatewayService, transport).watchRoutes({ gatewayId: "gateway-1" });
+    const routes = stream[Symbol.asyncIterator]();
     expect((await routes.next()).value.reset).toBe(true);
 
     const stopped = app.stop().then(() => "stopped");
@@ -168,7 +169,7 @@ describe.skipIf(!databaseUrl)("start", () => {
       ["agent", { kind: "extension", service: WhoAmIService.typeName, subject: "agent-1" }],
       ["pinger", { kind: "extension", service: PingService.typeName, subject: "agent-4" }],
       ["other", { kind: "extension", service: "test.v1.OtherService", subject: "agent-2" }],
-      ["edge", { kind: "extension", service: EdgeService.typeName, subject: "agent-3" }],
+      ["gateway", { kind: "extension", service: GatewayService.typeName, subject: "agent-3" }],
       ["enrolled", { kind: "extension", service: EnrollService.typeName, subject: "agent-5" }],
     ]);
     const operatorToken = `chunk_${randomToken()}`;
@@ -207,7 +208,7 @@ describe.skipIf(!databaseUrl)("start", () => {
               { interceptors: [passThrough] },
             )
             .service(
-              EdgeService,
+              GatewayService,
               {
                 wake() {
                   handled++;
@@ -272,11 +273,11 @@ describe.skipIf(!databaseUrl)("start", () => {
     }
     for (const [token, code] of [
       [undefined, Code.Unauthenticated],
-      ["edge", Code.PermissionDenied],
+      ["gateway", Code.PermissionDenied],
     ] as const) {
-      const edge = client(EdgeService, token);
-      expect(await codeOf(edge.watchRoutes({})[Symbol.asyncIterator]().next())).toBe(code);
-      expect(await codeOf(edge.wake({ environmentId: "env_missing" }))).toBe(code);
+      const gateway = client(GatewayService, token);
+      expect(await codeOf(gateway.watchRoutes({ gatewayId: "gateway-1" })[Symbol.asyncIterator]().next())).toBe(code);
+      expect(await codeOf(gateway.wake({ environmentId: "env_missing" }))).toBe(code);
     }
     expect(await codeOf(client(ProjectService, "agent").listProjects({}))).toBe(Code.PermissionDenied);
     // Refusals answer in the client's protocol. Bun serves no HTTP/2, so plain gRPC cannot be observed here.
@@ -304,8 +305,8 @@ describe.skipIf(!databaseUrl)("start", () => {
   });
 
   test("refuses to open a built-in method to callers without a token", async () => {
-    const started = start(config(), { publicMethods: [EdgeService.method.wake] });
-    await expect(started).rejects.toThrow("chunk.management.v1.EdgeService/Wake is not an extension method");
+    const started = start(config(), { publicMethods: [GatewayService.method.wake] });
+    await expect(started).rejects.toThrow("chunk.management.v1.GatewayService/Wake is not an extension method");
     expect(await closed()).toBe(true);
   });
 });
