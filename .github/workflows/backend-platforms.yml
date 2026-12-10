@@ -1,0 +1,59 @@
+name: Backend platforms
+
+# Downloads the pinned scriptc toolchain and compiles a backend on each host it ships for besides linux-x64,
+# which the CI workflow covers.
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - .github/workflows/backend-platforms.yml
+      - crates/chunk-build/**
+      - crates/chunk-wasm/**
+      - Cargo.lock
+      - rust-toolchain.toml
+      - scripts/install-typescript.mjs
+      - pnpm-lock.yaml
+  pull_request:
+    # Drafts skip CI; run the checks locally while iterating. Marking a PR ready runs them here.
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scriptc:
+    if: ${{ !github.event.pull_request.draft }}
+    # GitHub-hosted runners: the public repository runs them free.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04-arm, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install --no-self-update --profile minimal
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install the pinned TypeScript compiler
+        run: |
+          pnpm install --frozen-lockfile --filter chunk-monorepo
+          node scripts/install-typescript.mjs
+      # Not cached, so every run proves the pinned downloads still resolve and verify.
+      - name: Download the scriptc toolchain
+        run: cargo test -p chunk-build --lib scriptc::tests::installs_the_toolchain_once -- --ignored --exact
+      - name: Compile a backend and run it
+        run: cargo test -p chunk-build --lib scriptc
