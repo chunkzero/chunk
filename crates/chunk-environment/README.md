@@ -28,7 +28,7 @@ The environment process. It runs an environment's core (the [backend](../chunk-b
 | `CHUNK_FUNCTION_RUNNER`               | unset                                   | A function runner's endpoint for backend functions; unset runs them in process.                    |
 | `CHUNK_FUNCTION_RUNNER_CREDENTIAL`    | required with a function runner         | The credential the runner's key signed for this environment.                                       |
 | `CHUNK_CORE_ENDPOINT`                 | required for `gateway` alone            | Core's endpoint, `http://<private address>:<port>`.                                                |
-| `CHUNK_GATEWAY_CREDENTIAL`            | required for `gateway` alone            | The machine credential core minted for this gateway.                                               |
+| `CHUNK_GATEWAY_CREDENTIAL`            | required for `gateway` alone            | This gateway's machine credential, derived with the environment's key.                             |
 | `CHUNK_BIND`                          | `0.0.0.0:25565`                         | The gateway's player listener.                                                                     |
 | `CHUNK_MOTD`                          | `chunk`                                 | The gateway's server-list message.                                                                 |
 | `CHUNK_MAX_CONNECTIONS`               | `1024`                                  | The gateway's concurrent connection limit.                                                         |

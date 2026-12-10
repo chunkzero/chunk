@@ -180,11 +180,7 @@ async fn calls_are_admitted_while_streams_hold_their_whole_share_of_the_send_bud
 fn service(fixture: &Fixture) -> SyncService {
     let issuer = Issuer::new("test", None, &fixture.cli);
     SyncService {
-        credentials: Arc::new(auth::Credentials {
-            cli: fixture.cli.clone(),
-            issuer,
-            control: fixture.control.clone(),
-        }),
+        credentials: Arc::new(auth::Credentials { cli: fixture.cli.clone(), issuer, control: fixture.control.clone() }),
         control: fixture.control.clone(),
         liveness: fixture.liveness.clone(),
         app: app::App::new(fixture.backend.clone()),

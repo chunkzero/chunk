@@ -26,7 +26,8 @@ impl Control {
     /// Reports a stopped store.
     pub fn release_gateway(&self, gateway: &str) -> Result<usize> {
         let open = |state: &State| -> Vec<String> {
-            let open = state.claims.iter().filter(|(_, claim)| claim.held_by(gateway) && claim.phase < Phase::Withdrawing);
+            let open =
+                state.claims.iter().filter(|(_, claim)| claim.held_by(gateway) && claim.phase < Phase::Withdrawing);
             open.map(|(operation, _)| operation.clone()).collect()
         };
         if open(&*self.state()?).is_empty() {
@@ -48,16 +49,16 @@ impl Control {
 /// Refuses a seated player with [`crate::ALREADY_OWNED`], since no gateway holds them to disconnect.
 pub(crate) fn displace(state: &mut State, player: &str) -> Result<bool> {
     let Some(owner) = state.players.get(player) else { return Ok(false) };
-    let owned: Vec<_> = [&owner.current, &owner.pending].into_iter().flatten().cloned().collect();
-    if owned.iter().any(|operation| state.claims.get(operation).is_none_or(|claim| claim.seating.is_some())) {
+    let claims: Vec<_> = [&owner.current, &owner.pending].into_iter().flatten().cloned().collect();
+    if claims.iter().any(|operation| state.claims.get(operation).is_none_or(|claim| claim.seating.is_some())) {
         return Err(Error::Invalid(crate::ALREADY_OWNED));
     }
-    for operation in &owned {
+    for operation in &claims {
         if state.claims[operation].phase < Phase::Withdrawing {
             end(state, operation, Some(Withdrawal::Displaced))?;
         }
     }
-    Ok(!owned.is_empty())
+    Ok(!claims.is_empty())
 }
 
 /// Withdraws open claim `operation` for `withdrawal` and cancels the moves pending from it.

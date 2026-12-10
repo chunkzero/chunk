@@ -57,7 +57,8 @@ impl Arrived {
 
     /// Another gateway, and its `gateway/<id>` stream.
     async fn other(&self) -> (Gateway, Streaming<Update>) {
-        let (updates, other) = Gateway::follow_own(&self.fixture, gateway_credential(&self.fixture.cli, "other"), "other").await;
+        let (updates, other) =
+            Gateway::follow_own(&self.fixture, gateway_credential(&self.fixture.cli, "other"), "other").await;
         (other, updates)
     }
 

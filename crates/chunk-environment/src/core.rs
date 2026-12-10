@@ -142,7 +142,9 @@ impl Core {
             started = core.start_control(&config).await;
         }
         if started.is_ok() {
-            started = core.gateway_credential(&id).map(|credential| core.gateway = Some(GatewayCredential { credential, id }));
+            started = core
+                .gateway_credential(&id)
+                .map(|credential| core.gateway = Some(GatewayCredential { credential, id }));
         }
         if let Err(error) = started {
             if let Err(error) = core.stop(|| {}).await {

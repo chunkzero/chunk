@@ -99,11 +99,8 @@ async fn a_leaving_gateway_is_released_at_once() {
 async fn control_credential_holds_only_from_loopback_and_the_operator_credential_from_any_peer() {
     let fixture = Fixture::start().await;
     let issuer = Issuer::new("test", None, &fixture.cli);
-    let credentials = auth::Credentials {
-        cli: fixture.cli.clone(),
-        issuer: issuer.clone(),
-        control: fixture.control.clone(),
-    };
+    let credentials =
+        auth::Credentials { cli: fixture.cli.clone(), issuer: issuer.clone(), control: fixture.control.clone() };
     let class = |peer: &str, credential: &str| {
         let mut request = authorized((), credential);
         let remote_addr = Some(peer.parse().unwrap());
