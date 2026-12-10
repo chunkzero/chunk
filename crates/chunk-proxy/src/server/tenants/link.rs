@@ -84,7 +84,7 @@ impl Link {
 
 async fn run(tenant: Arc<Tenant>, platform: Platform, link: Arc<Link>) -> io::Result<()> {
     let withdrawn = || link.readiness.send_modify(|readiness| readiness.withdrawn = true);
-    let deployed = |deployment: String| {
+    let deployed = |deployment: &str| {
         link.current.deploy(deployment);
         link.readiness.send_modify(|readiness| readiness.deployed = true);
     };

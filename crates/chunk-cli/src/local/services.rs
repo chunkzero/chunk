@@ -1,7 +1,7 @@
 use super::{Reporter, Settings, Staged, report::Destination};
 use chunk_build::Release;
 use chunk_contract::ControlConnection;
-use chunk_environment::{Core, CoreConfig, Gateway, GatewayConfig, PlatformTarget};
+use chunk_environment::{Core, CoreConfig, Gateway, GatewayConfig};
 use chunk_proto::sync::v1::{MovePlayerArguments, MovePlayerResult, Node, OperatorPlayer, SessionDemand};
 use std::{collections::BTreeMap, convert::Infallible, io, sync::Arc, time::Duration};
 use tokio::sync::watch;
@@ -36,22 +36,10 @@ impl Shared {
         self.core.deploy(bundle).await
     }
 
-    /// Makes `version` control's current release, whose JVMs launch from its release directory. Earlier releases keep
-    /// their sessions.
+    /// Makes `version` control's current release, whose JVMs launch from its release directory, and which the proxy
+    /// routes later player connections to. Earlier releases keep their sessions.
     pub fn activate(&self, version: &Version) -> io::Result<()> {
         self.core.activate(version.control.clone(), chunk_control::DrainPolicy::default())
-    }
-
-    /// Sends later player connections to `version`'s backend.
-    pub fn route(&self, version: &Version) -> io::Result<()> {
-        let gateway = self.gateway.as_ref().ok_or_else(|| io::Error::other("proxy is not running"))?;
-        gateway.retarget(self.target(version)?)
-    }
-
-    fn target(&self, version: &Version) -> io::Result<PlatformTarget> {
-        let mut target = self.core.target()?;
-        target.deployment.clone_from(&version.deployment);
-        Ok(target)
     }
 
     /// Whether the backend or proxy stopped.
@@ -154,15 +142,15 @@ pub(super) async fn start(settings: &Settings, staged: Staged, reporter: &Report
         reporter.done("Control", &connection.endpoint);
     }
     reporter.running("Proxy", settings.bind);
-    let gateway = match shared.target(&version) {
-        Ok(target) => {
+    let gateway = match shared.core.route() {
+        Ok(route) => {
             let defaults = GatewayConfig::new(settings.bind);
             let config = GatewayConfig {
                 offline_logins: settings.offline_logins,
                 connection_timeout: settings.connection_timeout.unwrap_or(defaults.connection_timeout),
                 ..defaults
             };
-            Gateway::start(config, target).await
+            Gateway::start(config, route).await
         }
         Err(error) => Err(error),
     };

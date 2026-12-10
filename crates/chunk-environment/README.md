@@ -32,6 +32,11 @@ The environment process. It runs an environment's core (the [backend](../chunk-b
 | `CHUNK_BIND`                          | `0.0.0.0:25565`                         | The gateway's player listener.                                                                     |
 | `CHUNK_MOTD`                          | `chunk`                                 | The gateway's server-list message.                                                                 |
 | `CHUNK_MAX_CONNECTIONS`               | `1024`                                  | The gateway's concurrent connection limit.                                                         |
+| `CHUNK_ENVIRONMENT_CONNECTIONS`       | `1024`                                  | Connections, pings included, the gateway holds for one environment.                                |
+| `CHUNK_ENVIRONMENT_AUTHENTICATING`    | `64`                                    | Logins of one environment the gateway authenticates at once.                                       |
+| `CHUNK_ENVIRONMENT_LOGIN_RATE`        | `50`                                    | Logins per second the gateway starts for one environment.                                          |
+| `CHUNK_ENVIRONMENT_EGRESS_RATE`       | `134217728`                             | Bytes per second the gateway sends to one environment's players.                                   |
+| `CHUNK_PLAYER_EGRESS_RATE`            | `4194304`                               | Bytes per second the gateway sends to one player.                                                  |
 | `CHUNK_CONNECTION_TIMEOUT_SECONDS`    | `10`                                    | Seconds, 1 to 3600, a player's login exchange may take, authentication included.                   |
 | `CHUNK_TRUSTED_EDGES`                 | unset                                   | Edge IPs or CIDRs, comma-separated, whose connections must open with a PROXY protocol v2 header.   |
 | `CHUNK_OFFLINE_LOGINS`                | unset                                   | `1` admits players without Mojang authentication, under any name. Insecure; for tests only.        |

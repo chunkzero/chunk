@@ -11,7 +11,7 @@ const RESUBSCRIBE: Duration = Duration::from_secs(1);
 
 /// Follows the topic, subscribing again after interruptions, and passes each deployment it names to `deployed`.
 /// Returns once core ends the topic for good, rejects the gateway's credential, or sends what can't be read.
-pub(super) async fn follow(platform: &Platform, deployed: impl Fn(String)) -> io::Result<()> {
+pub(super) async fn follow(platform: &Platform, deployed: impl Fn(&str)) -> io::Result<()> {
     let mut current = String::new();
     loop {
         let request = SubscribeRequest { topic: "deployment".into(), ..SubscribeRequest::default() };
@@ -46,8 +46,8 @@ pub(super) async fn follow(platform: &Platform, deployed: impl Fn(String)) -> io
                 && deployment != current
             {
                 tracing::info!(%deployment, "routing logins");
-                current.clone_from(&deployment);
-                deployed(deployment);
+                deployed(&deployment);
+                current = deployment;
             }
         }
         tokio::time::sleep(RESUBSCRIBE).await;

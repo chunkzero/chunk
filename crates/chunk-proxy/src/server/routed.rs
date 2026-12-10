@@ -10,7 +10,7 @@ use super::{
     connection::Opened,
     limits::Metered,
     managed::{self, Joined},
-    tenants::{Tenant, Tenants},
+    tenants::{Refusal, Tenant, Tenants},
     transport::{WRITE_TIMEOUT, within},
 };
 
@@ -28,6 +28,11 @@ pub(super) async fn serve(stream: Stream, shared: &Shared, tenants: &Arc<Tenants
         Err(refusal) => return refuse(opened, refusal.reason()).await,
     };
     let tenant = &entered.tenant;
+    // Core hears of each connection the tenant counts, so its link starts with the first.
+    if let Err(error) = tenant.start(tenants) {
+        tracing::debug!(%error, environment = %tenant.environment, "environment unavailable");
+        return refuse(opened, Refusal::Unavailable.reason()).await;
+    }
     tenant.meter(opened.transport.stream_mut());
     tokio::select! {
         served = serve_tenant(opened, host, tenant, shared, tenants, deadline) => served,
@@ -54,7 +59,7 @@ async fn serve_tenant(
                 }
             }
         };
-        return connection::within(deadline, connection::status(opened.transport, status)).await;
+        return Box::pin(connection::within(deadline, connection::status(opened.transport, status))).await;
     }
     if !shared.drain.ready() {
         return refuse(opened, "This server is restarting. Reconnect in a moment.").await;

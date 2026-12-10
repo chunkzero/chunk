@@ -262,15 +262,9 @@ pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             .await
             .map_err(io::Error::other)??;
         let Some(mut internal) = opened else {
-            match reroute_once(rerouted, guard, current, budget).await {
-                Ok(next) => (guard, assignment) = next,
-                Err(error) => {
-                    let _ =
-                        configuration::disconnect(&mut authenticated.transport, 0x02, "Server temporarily unavailable")
-                            .await;
-                    return Err(error);
-                }
-            }
+            let next = reroute_once(rerouted, guard, current, budget).await;
+            (guard, assignment) =
+                or_disconnect(&mut authenticated.transport, 0x02, "Server temporarily unavailable", next).await?;
             lifecycle.cutover(&guard.claim);
             rerouted = true;
             continue;
@@ -291,11 +285,7 @@ pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             Some(&mut commands),
         )
         .await?;
-        if let Err(error) = arrival {
-            let _ =
-                configuration::disconnect(&mut authenticated.transport, 0x20, "Server temporarily unavailable").await;
-            return Err(error);
-        }
+        or_disconnect(&mut authenticated.transport, 0x20, "Server temporarily unavailable", arrival).await?;
         lifecycle.arrived(&guard.claim)?;
         commands.arrived();
         rerouted = false;
@@ -326,15 +316,26 @@ pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             return Err(error);
         }
         // The client's acknowledgment fences all remaining source PLAY input.
-        if let Err(error) = withdraw(&guard, false).await {
-            let _ = configuration::disconnect(&mut authenticated.transport, 0x02, "Session move unavailable").await;
-            return Err(error);
-        }
+        let withdrawn = withdraw(&guard, false).await;
+        or_disconnect(&mut authenticated.transport, 0x02, "Session move unavailable", withdrawn).await?;
         lifecycle.cutover(&next.0.claim);
         guard.armed = false;
         drop(internal);
         (guard, assignment) = next;
     }
+}
+
+/// `result`, once the client is disconnected with `reason` through configuration packet `packet` when it's an error.
+async fn or_disconnect<T, S: AsyncRead + AsyncWrite + Unpin>(
+    transport: &mut Transport<S>,
+    packet: i32,
+    reason: &str,
+    result: io::Result<T>,
+) -> io::Result<T> {
+    if result.is_err() {
+        let _ = configuration::disconnect(transport, packet, reason).await;
+    }
+    result
 }
 
 /// Whether core reports that `destination`'s session retired.

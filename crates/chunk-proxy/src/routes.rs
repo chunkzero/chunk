@@ -17,7 +17,7 @@ pub struct GatewayCredential {
 pub struct Route {
     /// The environment, whose tenant holds these connections.
     pub environment: String,
-    /// Core's endpoint, `http://<private address>:<port>`, while it runs and serves; `None` while the environment sleeps.
+    /// Core's endpoint, `http://<private address>:<port>`, while it serves; `None` while the environment sleeps.
     pub core: Option<String>,
     /// This gateway's identity in the environment's core.
     pub gateway: GatewayCredential,

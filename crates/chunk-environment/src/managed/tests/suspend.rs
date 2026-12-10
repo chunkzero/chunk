@@ -3,7 +3,7 @@
 use super::status::{advance_for, hold_time};
 use super::{launcher::respond, *};
 use crate::{
-    Core, Gateway, PlatformTarget,
+    Core, Gateway, Route,
     managed::{Lease, Managed, READ_WAIT, alarm::Alarm, read_within},
 };
 use chunk_management::v1::{SetWakeAlarmRequest, SetWakeAlarmResponse};
@@ -143,25 +143,40 @@ async fn core_is_ready_to_suspend_only_after_the_grace_period_and_a_login_or_a_w
     let stored = harness.management.alarm.lock().unwrap().stored;
     assert_eq!((stored.epoch, stored.due_time), (core.epoch().unwrap(), None));
 
+    // A wake's new revision invalidates the report at once, and the grace period starts over under it.
+    harness.management.publish(&mut harness.management.records.lock().unwrap());
+    let invalidated = until_ready(&mut running, reported, 2, false).await;
+    assert!(invalidated <= SLACK, "{invalidated:?}");
+    assert!(until_ready(&mut running, reported, 2, true).await + SLACK >= GRACE);
+
+    // A ping links the gateway to core, which ends it, and the grace period starts over once it's answered.
+    let pinged = ping(gateway.get().unwrap().address());
+    tokio::pin!(pinged);
+    loop {
+        tokio::select! {
+            error = running.as_mut() => panic!("{error}"),
+            () = &mut pinged => break,
+            () = advance_for(Duration::from_secs(1)) => {}
+        }
+    }
+    until_ready(&mut running, reported, 2, false).await;
+    until_ready(&mut running, reported, 2, true).await;
+
     // A login ends it within a second, and once the player leaves, the grace period starts over.
-    let login = tokio::net::TcpStream::connect(gateway.get().unwrap().address()).await.unwrap();
-    assert!(until_ready(&mut running, reported, 1, false).await <= SLACK);
+    let login = connect(gateway.get().unwrap().address()).await;
+    let ended = until_ready(&mut running, reported, 2, false).await;
+    assert!(ended <= SLACK, "{ended:?}");
     drop(login);
-    assert!(until_ready(&mut running, reported, 1, true).await + SLACK >= GRACE);
+    assert!(until_ready(&mut running, reported, 2, true).await + SLACK >= GRACE);
 
     // So does backend work, which holds it off however long it runs; the grace period starts over once it ends.
     let work = core.backend().unwrap().activity().begin();
-    assert!(until_ready(&mut running, reported, 1, false).await <= SLACK);
+    assert!(until_ready(&mut running, reported, 2, false).await <= SLACK);
     tokio::select! {
         error = running.as_mut() => panic!("{error}"),
         () = advance_for(GRACE + SLACK) => {}
     }
     drop(work);
-    assert!(until_ready(&mut running, reported, 1, true).await + SLACK >= GRACE);
-
-    // A wake's new revision invalidates the report at once, and the grace period starts over under it.
-    harness.management.publish(&mut harness.management.records.lock().unwrap());
-    assert!(until_ready(&mut running, reported, 2, false).await <= SLACK);
     assert!(until_ready(&mut running, reported, 2, true).await + SLACK >= GRACE);
 
     drop((running, time));
@@ -258,7 +273,7 @@ async fn a_gateway_core_can_t_hear_from_keeps_it_awake_until_a_new_stream_report
         error = &mut running => panic!("{error}"),
         _ = deployed => {}
     }
-    let client = CoreClient::connect(core.target().unwrap().core).await.unwrap();
+    let client = CoreClient::connect(core.route().unwrap().core.unwrap()).await.unwrap();
     let credential = core.gateway_credential("remote").unwrap();
     let mut remote = RemoteGateway { client, id: "remote".into(), credential };
     let (updates, stream) = remote.follow().await;
@@ -296,6 +311,29 @@ async fn a_gateway_core_can_t_hear_from_keeps_it_awake_until_a_new_stream_report
     drop((running, time));
     tokio::time::resume();
     core.stop(|| {}).await.unwrap();
+}
+
+/// A connection to the gateway at `address` that has sent its status handshake, which the gateway counts for
+/// `localhost`'s environment until it closes.
+async fn connect(address: SocketAddr) -> TcpStream {
+    use tokio::io::AsyncWriteExt;
+    let mut stream = TcpStream::connect(address).await.unwrap();
+    // Packet 0x00: protocol 776, host "localhost", the port, next state status.
+    let mut handshake = vec![0x00, 0x88, 0x06, 9];
+    handshake.extend_from_slice(b"localhost");
+    handshake.extend_from_slice(&address.port().to_be_bytes());
+    handshake.push(1);
+    handshake.insert(0, u8::try_from(handshake.len()).unwrap());
+    stream.write_all(&handshake).await.unwrap();
+    stream
+}
+
+/// Pings the gateway at `address` until it answers, which links it to core.
+async fn ping(address: SocketAddr) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut ping = connect(address).await;
+    ping.write_all(&[1, 0x00]).await.unwrap();
+    assert!(ping.read(&mut [0; 64]).await.unwrap() > 0);
 }
 
 /// Relays connections to `target` while `open` holds true. Once it's false, relayed connections are cut and new ones
@@ -349,11 +387,12 @@ async fn a_gateway_cut_off_from_core_keeps_it_awake_for_the_player_it_still_hold
         _ = deployed => {}
     }
     // The gateway reaches core through a relay the test can cut.
-    let target = core.target().unwrap();
+    let route = core.route().unwrap();
     let (open, opened) = watch::channel(true);
-    let relayed = relay(target.core.strip_prefix("http://").unwrap().parse().unwrap(), opened).await;
-    let target = PlatformTarget { core: format!("http://{relayed}"), deployment: "dep_a".into(), ..target };
-    let listener = Gateway::start(GatewayConfig::new("127.0.0.1:0".parse().unwrap()), target).await.unwrap();
+    let relayed = relay(route.core.as_ref().unwrap().strip_prefix("http://").unwrap().parse().unwrap(), opened).await;
+    let route = Route { core: Some(format!("http://{relayed}")), ..route };
+    let listener = Gateway::start(GatewayConfig::new("127.0.0.1:0".parse().unwrap()), route).await.unwrap();
+    ping(listener.address()).await;
 
     tokio::time::pause();
     let time = hold_time();
@@ -363,7 +402,7 @@ async fn a_gateway_cut_off_from_core_keeps_it_awake_for_the_player_it_still_hold
     // The gateway's stream breaks, and while it's cut off a player connects, which core can't hear of. However long
     // the grace period passes, core stays awake for the player the gateway may hold.
     open.send_replace(false);
-    let player = TcpStream::connect(listener.address()).await.unwrap();
+    let player = connect(listener.address()).await;
     assert!(until_ready(&mut running, reported, 1, false).await <= SLACK);
     let reports = reports_for(&mut running, reported, SHORT * 2).await;
     assert!(reports.iter().all(|report| !report.ready_to_suspend));
@@ -420,8 +459,8 @@ async fn a_held_address_lookup_keeps_core_awake_without_holding_up_its_reports()
         Poll::Ready(())
     })
     .await;
-    let target = PlatformTarget { deployment: "dep_a".into(), ..core.target().unwrap() };
-    let started = Gateway::start(GatewayConfig::new("0.0.0.0:0".parse().unwrap()), target).await.unwrap();
+    let started =
+        Gateway::start(GatewayConfig::new("0.0.0.0:0".parse().unwrap()), core.route().unwrap()).await.unwrap();
     assert!(gateway.set(started).is_ok());
 
     // Each observation gives up on the lookup: core isn't ready however long nothing happens, and reports keep going

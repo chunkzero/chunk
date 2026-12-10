@@ -299,11 +299,10 @@ async fn a_gateway_machine_follows_the_current_deployment_until_stopped() {
 
     let stop = CancellationToken::new();
     let (running, mut addresses) = gateway_machine(remote("test"), stop.clone());
-    // No release is current, so the gateway takes no logins yet.
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    assert!(addresses.is_empty());
-    core.control().unwrap().activate_release(release("test"), chunk_control::DrainPolicy::default()).unwrap();
+    // No release is current, so the gateway serves nothing of the environment's yet.
     let address = listening(&mut addresses).await;
+    assert_ne!(motd(address).await.as_deref(), Some("Serving test"));
+    core.control().unwrap().activate_release(release("test"), chunk_control::DrainPolicy::default()).unwrap();
     until_motd(address, Some("Serving test")).await;
     core.deploy(bundle("next", "Serving next")).await.unwrap();
     core.control().unwrap().activate_release(release("next"), chunk_control::DrainPolicy::default()).unwrap();
@@ -382,7 +381,7 @@ async fn a_restarted_core_keeps_its_gateway_id_and_credential() {
     for _ in 0..2 {
         let config = core_config(directory.path());
         let core = Core::start(config, || {}).await.unwrap();
-        gateways.push(core.target().unwrap().gateway);
+        gateways.push(core.route().unwrap().gateway);
         core.stop(|| {}).await.unwrap();
     }
     assert_eq!(gateways[0].id, gateways[1].id);

@@ -133,6 +133,11 @@ impl Tenant {
         Ok(self.link(tenants)?.map(|link| link.current.clone()))
     }
 
+    /// Starts the tenant's link when the environment's route lists core and it hasn't started.
+    pub fn start(self: &Arc<Self>, tenants: &Arc<Tenants>) -> io::Result<()> {
+        self.link(tenants).map(drop)
+    }
+
     /// The tenant's link, started now when the environment's route lists core; `None` while it doesn't.
     fn link(self: &Arc<Self>, tenants: &Arc<Tenants>) -> io::Result<Option<Arc<Link>>> {
         let mut link = lock(&self.link);

@@ -130,9 +130,9 @@ impl Retarget {
     }
 
     /// Routes later connections through `deployment`.
-    fn deploy(&self, deployment: String) {
+    fn deploy(&self, deployment: &str) {
         let mut platform = self.0.write().unwrap_or_else(PoisonError::into_inner);
-        *platform = platform.bind(&deployment);
+        *platform = platform.bind(deployment);
     }
 
     /// The platform later connections use.
@@ -280,7 +280,7 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, shared: Arc<Shared>) {
     let deadline = shared.config.connection_timeout;
     let Some(peer) = player_address(&mut stream, peer, &shared.config.trusted_edges, deadline).await else { return };
     let result = match &shared.tenants {
-        Some(tenants) => routed::serve(Metered::new(stream), &shared, tenants).await,
+        Some(tenants) => Box::pin(routed::serve(Metered::new(stream), &shared, tenants)).await,
         None => unrouted(stream, &shared).await,
     };
     if let Err(error) = result {

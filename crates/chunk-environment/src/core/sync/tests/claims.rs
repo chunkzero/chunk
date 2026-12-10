@@ -159,12 +159,9 @@ async fn a_claim_carries_the_resource_packs_of_its_sessions_app() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_proxy_claims_a_login_with_its_gateway_credential_and_sees_it_arrive() {
     let (fixture, jvm) = with_jvm().await;
-    let target = chunk_proxy::PlatformTarget {
-        core: fixture.endpoint.clone(),
-        gateway: chunk_proxy::GatewayCredential { id: "proxy".into(), credential: fixture.gateway.clone() },
-        deployment: "test".into(),
-    };
-    let login = chunk_proxy::testing::login(target, runtime::PLAYER, "player", runtime::gateway_demand("lobby"));
+    let gateway = chunk_proxy::GatewayCredential { id: "proxy".into(), credential: fixture.gateway.clone() };
+    let demand = runtime::gateway_demand("lobby");
+    let login = chunk_proxy::testing::login(&fixture.endpoint, gateway, runtime::PLAYER, "player", demand);
     let session = tokio::time::timeout(Duration::from_secs(30), login).await.unwrap().unwrap();
     assert!(!session.is_empty());
     fixture.stop().await;

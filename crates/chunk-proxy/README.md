@@ -12,9 +12,22 @@ machine, which configures it through `CHUNK_BIND`, `CHUNK_MOTD`, `CHUNK_MAX_CONN
 own flags. It reaches core over the `chunk.sync.v1` `Core` service with the credential core minted for it, and uses the
 Minecraft messages of `chunk.minecraft.v1` (profile, resource packs, commands) that service carries.
 
+## Environments
+
+One gateway serves many environments, each a tenant. `Config::routes` is a `RouteSource`: a table from handshake
+hostname to a `Route`, which names the environment, its core's endpoint (none while it sleeps), the gateway's credential
+there, the machine addresses it may dial and its limits. `StaticRoutes::new(RouteTable::any(route))` sends every
+hostname to one environment, as the environment process and `chunk dev` do.
+
+A tenant starts with its environment's first connection: it links to core, withdraws claims an earlier process under the
+same gateway ID left open, follows core's `deployment` topic, and reports its connections (`chunk:active`). Its link and
+connections run apart from other tenants', so a broken link ends only its own players. After 60 seconds with no
+connection and no claim, it closes and tells core the gateway is leaving. A login to a sleeping environment asks the
+route source to wake it and waits in configuration up to a minute.
+
 ## Logins
 
-With a `Config::platform` naming core, the gateway's identity and the deployment to route with:
+Through a tenant's link:
 
 1. A server-list ping runs the project's `server.ping` hooks through core, and core reports the answer so the
    [edge](../chunk-edge/README.md) can reuse it while the environment sleeps.
@@ -26,8 +39,7 @@ With a `Config::platform` naming core, the gateway's identity and the deployment
 4. The gateway opens a dedicated connection to the session's JVM with the capability control returned, and relays the
    player's packets from then on.
 
-`Proxy::retarget` returns a handle whose `replace` routes later logins with another deployment; established connections
-keep theirs. Core's current deployment changes this way.
+Later logins route with the deployment core's topic names; established connections keep theirs.
 
 ## Moves
 
@@ -41,6 +53,10 @@ packets or roll back.
 ## Limits and settings
 
 - `CHUNK_MAX_CONNECTIONS` (default 1024) caps live connections; further accepts are dropped.
+- Each environment has its own `Limits` (`Config::limits`, or the route's): connections (1024), logins authenticating at
+  once (64), logins per second (50), and bytes per second to all its players (128 MiB) and to one (4 MiB). Its manifest
+  and command tree are refused above 4 MiB. The gateway dials only private addresses, and only the route's machines when
+  it lists them.
 - Each login exchange, authentication included, has a ten-second deadline (`Config::connection_timeout`,
   `CHUNK_CONNECTION_TIMEOUT_SECONDS`). Each configuration phase has five minutes (`Config::configuration_timeout`), and
   clients must send their settings within ten seconds. While a player waits there, keepalives go out ten seconds after
@@ -50,10 +66,12 @@ packets or roll back.
   header's source becomes the player's address. Connections from other addresses are never parsed for one.
 - `CHUNK_OFFLINE_LOGINS=1` (`Config::offline_logins`) skips encryption and Mojang, as vanilla offline mode does. It is
   insecure; use it only for local tests.
-- SIGTERM or Ctrl-C closes the listener and active connections. `RUST_LOG=debug` logs individual connection failures.
+- `Drain::start` (a gateway machine's SIGTERM) refuses new logins, and about twenty players a second are withdrawn with
+  `handoff` and sent a Minecraft transfer to the hostname they joined. After five minutes, what remains is closed and
+  each tenant tells its core the gateway is leaving. `RUST_LOG=debug` logs individual connection failures.
 
-A library caller can leave `Config::platform` unset; the gateway then sends every player to a waiting world (an empty
-End sky over 5×5 empty chunks) and disconnects them sixty seconds after login. The tests use it.
+A library caller can leave `Config::routes` unset; the gateway then sends every player to a waiting world (an empty End
+sky over 5×5 empty chunks) and disconnects them sixty seconds after login. The tests use it.
 
 ## Testing
 
