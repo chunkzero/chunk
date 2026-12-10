@@ -6,18 +6,42 @@ Minecraft connection. It can move a player between sessions and JVMs without rec
 Java Edition 26.2 (protocol 776), selected by the default `mc-26-2` feature; without a version feature the proxy refuses
 to start.
 
-The gateway runs in the [environment process](../chunk-environment/README.md), next to core or alone on a gateway
-machine, which configures it through `CHUNK_BIND`, `CHUNK_MOTD`, `CHUNK_MAX_CONNECTIONS`,
-`CHUNK_CONNECTION_TIMEOUT_SECONDS`, `CHUNK_TRUSTED_EDGES` and `CHUNK_OFFLINE_LOGINS`, and in `chunk dev`, which uses its
-own flags. It reaches core over the `chunk.sync.v1` `Core` service with the credential core minted for it, and uses the
-Minecraft messages of `chunk.minecraft.v1` (profile, resource packs, commands) that service carries.
+Under management, the `chunk-gateway` binary runs it as one member of the install's gateway fleet, which serves every
+environment. `chunk dev` runs it in process for its one environment, with its own flags. It reaches each environment's
+core over the `chunk.sync.v1` `Core` service with that environment's gateway credential, and uses the Minecraft messages
+of `chunk.minecraft.v1` (profile, resource packs, commands) that service carries.
+
+## The `chunk-gateway` process
+
+`chunk-gateway` (image `chunk-gateway`, built with `just gateway-image`) follows management's
+`GatewayService.WatchRoutes` and keeps serving the last routes it had while management is unreachable. It answers pings
+for sleeping environments from the status management stored, unless the environment asks to be woken by pings, and
+otherwise wakes one through `GatewayService.Wake` only once a login has authenticated with Mojang. Every ten seconds it
+reports, through `ReportStatus`, the statuses it answered that changed, in their sleeping form: no players online and no
+sample.
+
+| Variable                                                                                                                                                         | Default         | Meaning                                                                                                                                                                    |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CHUNK_MANAGEMENT_URL`                                                                                                                                           | required        | Management's base URL.                                                                                                                                                     |
+| `CHUNK_GATEWAY_TOKEN`                                                                                                                                            | required        | The token management's `GatewayService` accepts (management's `CHUNK_GATEWAY_TOKEN`).                                                                                      |
+| `CHUNK_GATEWAY_ID`                                                                                                                                               | `HOSTNAME`      | This gateway's ID in every core: 1 to 128 printable ASCII characters without `/`. Keep it stable across restarts, so cores recognize the gateway that holds their players. |
+| `CHUNK_BIND`                                                                                                                                                     | `0.0.0.0:25565` | Where players connect.                                                                                                                                                     |
+| `CHUNK_HEALTH_BIND`                                                                                                                                              | unset           | Where `GET /ready` answers `200` once routes have loaded and until a drain starts, and `503` otherwise.                                                                    |
+| `CHUNK_MAX_CONNECTIONS`                                                                                                                                          | `1024`          | Live connections across every environment.                                                                                                                                 |
+| `CHUNK_CONNECTION_TIMEOUT_SECONDS`                                                                                                                               | `10`            | Each login exchange's deadline, 1 to 3600.                                                                                                                                 |
+| `CHUNK_TRUSTED_PROXIES`                                                                                                                                          | unset           | Comma-separated IPs or CIDRs of load balancers that open each connection with a PROXY protocol v2 header.                                                                  |
+| `CHUNK_ENVIRONMENT_CONNECTIONS`, `CHUNK_ENVIRONMENT_AUTHENTICATING`, `CHUNK_ENVIRONMENT_LOGIN_RATE`, `CHUNK_ENVIRONMENT_EGRESS_RATE`, `CHUNK_PLAYER_EGRESS_RATE` | see below       | Each environment's limits, unless its route sets them.                                                                                                                     |
+| `CHUNK_OFFLINE_LOGINS`                                                                                                                                           | unset           | `1` admits unauthenticated players under any name. Insecure; for tests only.                                                                                               |
+
+SIGTERM starts a drain; the process exits once it ends.
 
 ## Environments
 
 One gateway serves many environments, each a tenant. `Config::routes` is a `RouteSource`: a table from handshake
-hostname to a `Route`, which names the environment, its core's endpoint (none while it sleeps), the gateway's credential
-there, the machine addresses it may dial and its limits. `StaticRoutes::new(RouteTable::any(route))` sends every
-hostname to one environment, as the environment process and `chunk dev` do.
+hostname to a `Route`, which names the environment, its core's endpoint (none while it sleeps or doesn't serve), the
+gateway's credential there, the machine addresses it may dial, its limits, and how to answer pings while it sleeps.
+`StaticRoutes::new(RouteTable::any(route))` sends every hostname to one environment, as `chunk dev` does. A route whose
+core endpoint or credential changes closes the tenant, and the next connection links anew.
 
 A tenant starts with its environment's first connection: it links to core, withdraws claims an earlier process under the
 same gateway ID left open, follows core's `deployment` topic, and reports its connections (`chunk:active`). Its link and
@@ -29,8 +53,8 @@ route source to wake it and waits in configuration up to a minute.
 
 Through a tenant's link:
 
-1. A server-list ping runs the project's `server.ping` hooks through core, and core reports the answer so the
-   [edge](../chunk-edge/README.md) can reuse it while the environment sleeps.
+1. A server-list ping runs the project's `server.ping` hooks through core. The answer is kept for five seconds per
+   hostname, and `chunk-gateway` reports it to management so gateways can answer with it while the environment sleeps.
 2. A login is authenticated with Mojang over HTTPS (five-second timeout); the UUID and profile come from Mojang, never
    from the client, and a failed check never falls back to an offline identity.
 3. The player waits in the configuration phase while the `player.login` and `player.route` hooks pick a destination and
@@ -52,7 +76,8 @@ packets or roll back.
 
 ## Limits and settings
 
-- `CHUNK_MAX_CONNECTIONS` (default 1024) caps live connections; further accepts are dropped.
+- `CHUNK_MAX_CONNECTIONS` (default 1024) caps live connections; further accepts are dropped. One client address (an IPv6
+  one by its /64) may hold 32 connections that haven't authenticated yet.
 - Each environment has its own `Limits` (`Config::limits`, or the route's): connections (1024), logins authenticating at
   once (64), logins per second (50), and bytes per second to all its players (128 MiB) and to one (4 MiB). Its manifest
   and command tree are refused above 4 MiB. The gateway dials only private addresses, and only the route's machines when
@@ -62,11 +87,11 @@ packets or roll back.
   clients must send their settings within ten seconds. While a player waits there, keepalives go out ten seconds after
   the last answer, and each gets fifteen seconds. Writes have a five-second deadline.
 - Compression starts at 256 bytes; `Config::compression_threshold = None` turns it off.
-- `CHUNK_TRUSTED_EDGES` lists edge IPs or CIDRs whose connections must open with a PROXY protocol v2 header; the
-  header's source becomes the player's address. Connections from other addresses are never parsed for one.
+- `CHUNK_TRUSTED_PROXIES` lists load balancer IPs or CIDRs whose connections must open with a PROXY protocol v2 header;
+  the header's source becomes the player's address. Connections from other addresses are never parsed for one.
 - `CHUNK_OFFLINE_LOGINS=1` (`Config::offline_logins`) skips encryption and Mojang, as vanilla offline mode does. It is
   insecure; use it only for local tests.
-- `Drain::start` (a gateway machine's SIGTERM) refuses new logins, and about twenty players a second are withdrawn with
+- `Drain::start` (`chunk-gateway`'s SIGTERM) refuses new logins, and about twenty players a second are withdrawn with
   `handoff` and sent a Minecraft transfer to the hostname they joined. After five minutes, what remains is closed and
   each tenant tells its core the gateway is leaving. `RUST_LOG=debug` logs individual connection failures.
 

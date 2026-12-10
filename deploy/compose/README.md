@@ -1,8 +1,9 @@
 # Self-hosting with Compose
 
 `compose.yaml` runs chunk on one Docker or Podman host: Postgres, [management](../../packages/management/README.md) with
-its dashboard, and the [edge](../../crates/chunk-edge/README.md) that players connect to. Management starts each
-environment's machines itself, through the engine's socket, on the `chunk` network the bundle declares.
+its dashboard, and the [gateway](../../crates/chunk-proxy/README.md) that players connect to, which serves every
+environment. Management starts each environment's machines itself, through the engine's socket, on the `chunk` network
+the bundle declares.
 
 ## Security
 
@@ -11,9 +12,6 @@ environment's machines itself, through the engine's socket, on the `chunk` netwo
   accordingly.
 - **One host, one tenant.** Every environment's machines share one engine and one network with Postgres and management.
   Only deploy code you trust.
-- **Gateways trust PROXY headers from the edge alone**, at its static address `10.231.0.2`. If the network's
-  `10.231.0.0/16` collides with one the host reaches, change the subnet, the edge's address and
-  `CHUNK_MACHINE_TRUSTED_EDGES` in `compose.yaml` together.
 - **Players' real addresses need a rootful engine**, which forwards the published IPv4 port with NAT. Rootless Podman
   forwards through `rootlessport`, so every player arrives from the bridge's address, and per-player limits and logs see
   only that. The player port is published on IPv4 only, since Docker's userland proxy hides IPv6 players the same way.
@@ -27,7 +25,7 @@ Podman, enable its socket: `systemctl --user enable --now podman.socket`.
 From the repository root, build the images:
 
 ```sh
-just image && just jvm-image 25 && just edge-image && just management-image
+just image && just jvm-image 25 && just gateway-image && just management-image
 ```
 
 Then, in this directory, create `.env` and start the stack:
@@ -38,7 +36,7 @@ docker compose up -d                    # or: podman compose up -d
 ```
 
 Keep `.env` for the life of the install: `CHUNK_SECRET_KEY` encrypts stored secrets. [`.env.example`](.env.example) also
-lists the optional settings, such as the player port, the edge domain, where management is published, and the images.
+lists the optional settings, such as the player port, the gateway domain, where management is published, and the images.
 The `chunk` network has a fixed name, so one engine runs one install.
 
 Other management settings go in a `compose.override.yaml` next to `compose.yaml`, which Compose reads automatically. For
@@ -83,7 +81,7 @@ one. Set the secrets the project's `chunk.toml` requires with `chunk secrets put
 any without a value.
 
 Players join at that address: the environment's hostname, followed by `:port` when `CHUNK_PLAYER_PORT` is not 25565, for
-example `env-<id>.localhost` from this host with the defaults. The edge routes by hostname, so a bare IP address or
+example `env-<id>.localhost` from this host with the defaults. The gateway routes by hostname, so a bare IP address or
 `localhost` reaches no environment.
 
 To see what is running:
