@@ -175,7 +175,7 @@ async fn the_proxy_claims_a_login_with_its_gateway_credential_and_sees_it_arrive
 async fn claim_calls_naming_a_superseded_or_foreign_stream_are_stopped() {
     let mut fixture = Fixture::start().await;
     let gateway = fixture.gateway.clone();
-    let other = fixture.gateways.mint("other");
+    let other = gateway_credential(&fixture.cli, "other");
     let (older, superseded) = fixture.follow(&gateway, "proxy").await;
     let (newer, current) = fixture.follow(&gateway, "proxy").await;
 
@@ -225,7 +225,7 @@ async fn a_claim_replays_its_outcome_and_rejects_a_changed_request_or_another_ga
     let reserved = fixture.platform(&gateway, stream, "move", "chunk:claim", &login("connection")).await;
     assert_eq!(code(&reserved), Code::OperationMismatch);
 
-    let other = fixture.gateways.mint("other");
+    let other = gateway_credential(&fixture.cli, "other");
     let (foreign, stream) = fixture.follow(&other, "other").await;
     let withdrawn = fixture.platform(&other, &stream.stream, "login", "chunk:withdraw", &()).await;
     assert_eq!(code(&withdrawn), Code::Denied);

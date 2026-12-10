@@ -79,7 +79,7 @@ async fn prepare(service: &SyncService, request: &CallRequest) -> Result<Prepare
 }
 
 /// Records what a gateway, naming its current stream, reports about its connections. Any keeps core from counting as
-/// idle.
+/// idle. A gateway that's leaving is released at once, withdrawing any claims it still holds.
 fn active(service: &SyncService, principal: &Principal, request: &CallRequest) -> Result<(), Error> {
     let Class::Gateway { id } = &principal.class else {
         return Err(errors::denied("only a gateway reports that it's active"));
@@ -92,7 +92,12 @@ fn active(service: &SyncService, principal: &Principal, request: &CallRequest) -
     if arguments.connections > 0 {
         service.app.backend().activity().touch();
     }
-    service.credentials.gateways.liveness.heard(id, arguments.connections);
+    if arguments.leaving {
+        service.liveness.leave(id);
+        service.control.release_gateway(id).map_err(|failure| errors::control(&failure))?;
+    } else {
+        service.liveness.heard(id, arguments.connections);
+    }
     Ok(())
 }
 

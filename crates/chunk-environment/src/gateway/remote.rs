@@ -17,15 +17,14 @@ const RESUBSCRIBE: Duration = Duration::from_secs(1);
 pub struct RemoteCore {
     /// Core's network endpoint, `http://<address>:<port>`, at a loopback or private address.
     pub endpoint: String,
-    /// The machine credential core minted for this gateway.
+    /// This gateway's machine credential, derived with the environment's key.
     pub credential: String,
     /// This machine's environment, which the credential must name.
     pub environment: String,
 }
 
 impl RemoteCore {
-    /// The gateway ID the credential names, once it names this environment. Core authorizes the credential by its own
-    /// records, whatever ID it names.
+    /// The gateway ID the credential names, once it names this environment. Core authorizes the credential by its MAC.
     pub(crate) fn gateway(&self) -> io::Result<GatewayCredential> {
         let invalid = || io::Error::other("CHUNK_GATEWAY_CREDENTIAL is not a gateway machine credential");
         let (scope, _) = self.credential.rsplit_once('/').ok_or_else(invalid)?;
@@ -51,7 +50,7 @@ impl RemoteCore {
     }
 }
 
-/// Runs the gateway for `core` until `stop`, until core revokes its credential, or until the gateway stops on its own.
+/// Runs the gateway for `core` until `stop`, until core ends its deployment topic, or until the gateway stops on its own.
 /// The listener starts once core's `deployment` topic first names a deployment, so no login is taken before then, and
 /// each later one retargets it. `on_listening` receives the listener's address once it starts.
 /// # Errors
@@ -90,7 +89,7 @@ pub(crate) async fn run(
 }
 
 /// Follows core's `deployment` topic, subscribing again after interruptions, and routes the gateway to each deployment
-/// it names. Returns once core revokes the credential.
+/// it names. Returns once core ends the topic for good.
 async fn follow(
     mut client: CoreClient<Channel>,
     mut target: PlatformTarget,
@@ -125,7 +124,7 @@ async fn follow(
             if let Some(error) = &update.error {
                 match error.code() {
                     Code::Stopped => {
-                        tracing::warn!("core revoked the gateway credential; stopping");
+                        tracing::warn!("core ended the deployment topic; stopping");
                         return Ok(());
                     }
                     Code::Unavailable => {

@@ -63,6 +63,8 @@ pub(super) async fn serve(management: &Management, body: &[u8]) -> hyper::Respon
 }
 
 const GRACE: Duration = Duration::from_secs(30);
+/// How long core keeps counting a gateway whose stream ended.
+const LEASE: Duration = Duration::from_secs(30);
 /// How far from a due time a report may be observed, at one-second observations.
 const SLACK: Duration = Duration::from_secs(2);
 
@@ -81,7 +83,7 @@ async fn until_ready(
                 return start.elapsed();
             }
         }
-        assert!(start.elapsed() < GRACE * 2, "no report under revision {revision} was ready: {ready}");
+        assert!(start.elapsed() < GRACE * 3, "no report under revision {revision} was ready: {ready}");
         tokio::select! {
             error = running.as_mut() => panic!("{error}"),
             () = advance_for(Duration::from_secs(1)) => {}
@@ -198,7 +200,7 @@ impl RemoteGateway {
     async fn active(&mut self, stream: &str, connections: u32) -> Option<Code> {
         let message = CallRequest {
             method: "chunk:active".into(),
-            arguments: ActiveArguments { connections }.encode_to_vec(),
+            arguments: ActiveArguments { connections, leaving: false }.encode_to_vec(),
             stream: stream.into(),
             ..CallRequest::default()
         };
@@ -232,7 +234,7 @@ impl RemoteGateway {
 }
 
 #[tokio::test]
-async fn a_gateway_core_can_t_hear_from_keeps_it_awake_until_a_new_stream_reports_or_its_machine_is_revoked() {
+async fn a_gateway_core_can_t_hear_from_keeps_it_awake_until_a_new_stream_reports_or_its_lease_runs_out() {
     let mut harness = Harness::new().await;
     harness.deploy("dep_a", harness.valid());
     let core = Core::start(harness.core(), || {}).await.unwrap();
@@ -275,9 +277,9 @@ async fn a_gateway_core_can_t_hear_from_keeps_it_awake_until_a_new_stream_report
     assert!(revoked <= 5 && !ready[revoked..].contains(&true), "{ready:?}");
     assert_eq!(remote.active("unknown", 1).await, Some(Code::Stopped));
 
-    // Its stream ends too, and the gateway may still hold the player, so it keeps counting.
+    // Its stream ends too, and the gateway may still hold the player, so it keeps counting within its lease.
     drop(updates);
-    let ready = remote.report_for(&mut running, reported, &stream, 0, GRACE * 2).await;
+    let ready = remote.report_for(&mut running, reported, &stream, 0, GRACE + SLACK).await;
     assert!(!ready.contains(&true), "{ready:?}");
 
     // A new stream's report decides: none, and the grace period runs out.
@@ -285,12 +287,11 @@ async fn a_gateway_core_can_t_hear_from_keeps_it_awake_until_a_new_stream_report
     let ready = remote.report_for(&mut running, reported, &stream, 0, GRACE + SLACK * 2).await;
     assert_eq!(ready.last(), Some(&true), "{ready:?}");
 
-    // A player keeps it awake again until the gateway's machine is revoked, after which it no longer counts.
+    // A player keeps it awake again until the gateway's stream ends and its lease runs out.
     let ready = remote.report_for(&mut running, reported, &stream, 1, SLACK * 2).await;
     assert_eq!(ready.last(), Some(&false), "{ready:?}");
-    core.revoke_gateway("remote").unwrap();
     drop(updates);
-    assert!(until_ready(&mut running, reported, 1, true).await + SLACK >= GRACE);
+    assert!(until_ready(&mut running, reported, 1, true).await + SLACK >= LEASE + GRACE);
 
     drop((running, time));
     tokio::time::resume();

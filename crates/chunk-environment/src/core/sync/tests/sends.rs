@@ -181,12 +181,12 @@ fn service(fixture: &Fixture) -> SyncService {
     let issuer = Issuer::new("test", None, &fixture.cli);
     SyncService {
         credentials: Arc::new(auth::Credentials {
-            gateways: fixture.gateways.clone(),
             cli: fixture.cli.clone(),
             issuer,
             control: fixture.control.clone(),
         }),
         control: fixture.control.clone(),
+        liveness: fixture.liveness.clone(),
         app: app::App::new(fixture.backend.clone()),
         streams: streams::StreamKey::new(),
         fences: streams::Fences::default(),

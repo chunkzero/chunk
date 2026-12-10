@@ -46,6 +46,10 @@ const PACK_TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT_RESERVE: Duration = Duration::from_secs(20);
 /// How often a gateway tells core how many connections it holds.
 const ACTIVE_EVERY: Duration = Duration::from_secs(1);
+/// The longest wait between claims of a login that displaces the player's older one.
+const DISPLACING_BACKOFF: Duration = Duration::from_secs(1);
+/// What a player whose newer login took them over is told.
+const DISPLACED: &str = "You logged in from another location.";
 
 struct ClaimGuard {
     platform: Platform,
@@ -132,29 +136,36 @@ impl Assignment {
     }
 }
 
-/// Claims `guard`'s login or queued move. `None` means the deployment that admitted it is no longer current, so it must
-/// be admitted again; it reserved nothing.
-/// Asks core to place `guard`'s claim.
+/// Asks core to place `guard`'s login or queued move. A login whose player an older login still holds is claimed again,
+/// with backoff, until core released the older one; the caller bounds the wait.
 async fn claim(guard: &ClaimGuard) -> io::Result<Claimed> {
     let arguments = ClaimArguments {
         login: guard.claim.source.is_none().then(|| login(&guard.claim)),
         deployment: guard.claim.deployment.clone(),
     };
     let operation = &guard.claim.operation_id;
-    let (result, _): (ClaimResult, _) = guard.platform.call("claim", operation, &arguments, WAIT_TIMEOUT).await?;
-    match result.outcome {
-        Some(Outcome::Assignment(assigned)) => {
-            Assignment::new(assigned, &guard.claim).map(|assignment| Claimed::Placed(assignment.into()))
-        }
-        Some(Outcome::Refusal(refusal)) => match ClaimRefusal::try_from(refusal) {
-            Ok(ClaimRefusal::RouteAgain) => Ok(Claimed::RouteAgain),
-            Ok(ClaimRefusal::DestinationRetired) => Ok(Claimed::Retired),
-            Ok(ClaimRefusal::AlreadyConnected) => {
-                Err(io::Error::new(io::ErrorKind::PermissionDenied, "You are already connected."))
+    let mut backoff = Duration::from_millis(100);
+    loop {
+        let (result, _): (ClaimResult, _) = guard.platform.call("claim", operation, &arguments, WAIT_TIMEOUT).await?;
+        return match result.outcome {
+            Some(Outcome::Assignment(assigned)) => {
+                Assignment::new(assigned, &guard.claim).map(|assignment| Claimed::Placed(assignment.into()))
             }
-            _ => Err(invalid_data("unknown claim refusal")),
-        },
-        None => Err(invalid_data("missing claim outcome")),
+            Some(Outcome::Refusal(refusal)) => match ClaimRefusal::try_from(refusal) {
+                Ok(ClaimRefusal::RouteAgain) => Ok(Claimed::RouteAgain),
+                Ok(ClaimRefusal::DestinationRetired) => Ok(Claimed::Retired),
+                Ok(ClaimRefusal::Displacing) => {
+                    sleep(backoff).await;
+                    backoff = (backoff * 2).min(DISPLACING_BACKOFF);
+                    continue;
+                }
+                Ok(ClaimRefusal::AlreadyConnected) => {
+                    Err(io::Error::new(io::ErrorKind::PermissionDenied, "You are already connected."))
+                }
+                _ => Err(invalid_data("unknown claim refusal")),
+            },
+            None => Err(invalid_data("missing claim outcome")),
+        };
     }
 }
 
@@ -322,8 +333,17 @@ where
     I: AsyncRead + AsyncWrite + Unpin,
 {
     loop {
-        let ready = Box::pin(next_move(source, identity, protocol, current));
-        let mut next = relay::until(public, internal, settings, ready, true, commands.as_deref_mut()).await??;
+        let ready = Box::pin(async {
+            tokio::select! {
+                next = next_move(source, identity, protocol, current) => next.map(Some),
+                displaced = displaced(source, identity) => displaced.map(|()| None),
+            }
+        });
+        let next = relay::until(public, internal, settings, ready, true, commands.as_deref_mut()).await??;
+        let Some(mut next) = next else {
+            let _ = configuration::disconnect(public, 0x20, DISPLACED).await;
+            return Err(io::Error::other("a newer login of the player took them over"));
+        };
         if check_move(platform, &next.0.claim).await.is_ok() {
             return Ok(next);
         }
@@ -575,6 +595,11 @@ async fn withdraw_inherited(platform: &Platform, ready: oneshot::Sender<()>) -> 
             sleep(Duration::from_secs(1)).await;
         }
     }
+}
+
+/// Waits until the claim view shows a newer login of the player taking them over from `identity`'s claim.
+async fn displaced(guard: &ClaimGuard, identity: &ClaimIdentity) -> io::Result<()> {
+    guard.platform.claims(|view| view.claim(identity).is_some_and(|claim| claim.displaced).then_some(())).await
 }
 
 /// Waits until the claim view shows the claim arrived.

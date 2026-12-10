@@ -4,11 +4,7 @@ use chunk_control::MachineKind;
 pub(super) use chunk_service::{hex, hmac};
 use chunk_service::{same_secret, sign};
 use sha2::{Digest, Sha256};
-use std::{
-    collections::BTreeMap,
-    net::SocketAddr,
-    sync::{Arc, PoisonError, RwLock},
-};
+use std::{net::SocketAddr, sync::Arc};
 use tonic::{Request, Status};
 
 /// `Unadopted` is a JVM launched before core restarted, which may only call `chunk:register` until it re-attaches.
@@ -29,8 +25,6 @@ pub(super) struct Principal {
 }
 
 pub(super) struct Credentials {
-    /// The in-process gateway's credential.
-    pub gateways: Arc<Gateways>,
     /// Control's credential, which the CLI presents from a loopback peer.
     pub cli: String,
     pub issuer: Issuer,
@@ -59,15 +53,12 @@ impl Credentials {
     }
 
     /// The class `credential` currently grants from `peer`. Control's credential holds only from a loopback peer, a
-    /// machine's until it's revoked, and a JVM process's until it stops. A machine credential's row is checked before
-    /// its MAC.
+    /// gateway's whenever its MAC does, a JVM machine's until it's revoked, and a JVM process's until it stops. A JVM
+    /// machine credential's row is checked before its MAC.
     fn class(&self, credential: &str, peer: Option<SocketAddr>) -> Option<Class> {
-        let gateway = self.gateways.gateway(credential);
         let loopback = peer.is_some_and(|peer| peer.ip().to_canonical().is_loopback());
         let cli = (same_secret(credential, &self.cli) && loopback) | same_secret(credential, self.issuer.operator());
-        if let Some(id) = gateway {
-            Some(Class::Gateway { id })
-        } else if cli {
+        if cli {
             Some(Class::Cli)
         } else if let Some(host) = self.control.authenticate(credential) {
             Some(Class::Jvm { host })
@@ -75,9 +66,10 @@ impl Credentials {
             Some(Class::Unadopted { host })
         } else {
             let (_, kind, id) = Issuer::names(credential)?;
-            if !self.control.machine(id, kind) || self.issuer.verify(credential).is_none() {
+            if kind == MachineKind::Jvm && !self.control.machine(id, kind) {
                 return None;
             }
+            self.issuer.verify(credential)?;
             Some(match kind {
                 MachineKind::Gateway => Class::Gateway { id: id.to_owned() },
                 MachineKind::Jvm => Class::Jvm { host: id.to_owned() },
@@ -92,37 +84,10 @@ impl Credentials {
     }
 }
 
-/// The credential core minted for each gateway serving in its process, and what every gateway's live stream last said
-/// about its connections.
-#[derive(Default)]
-pub(crate) struct Gateways {
-    /// Each credential's digest, by gateway ID.
-    credentials: RwLock<BTreeMap<String, String>>,
-    pub liveness: super::liveness::Liveness,
-}
-
-impl Gateways {
-    /// Mints `id`'s credential, which replaces any earlier one and is the gateway's authority for its topic and
-    /// callers.
-    pub fn mint(&self, id: &str) -> String {
-        let credential = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
-        let mut gateways = self.credentials.write().unwrap_or_else(PoisonError::into_inner);
-        gateways.insert(id.to_owned(), hex(&Sha256::digest(&credential)));
-        credential
-    }
-
-    /// The gateway `credential` was minted for, comparing it against every gateway's in constant time.
-    fn gateway(&self, credential: &str) -> Option<String> {
-        let presented = hex(&Sha256::digest(credential));
-        let gateways = self.credentials.read().unwrap_or_else(PoisonError::into_inner);
-        let matches = gateways.iter().filter(|(_, expected)| same_secret(&presented, expected));
-        matches.fold(None, |_, (id, _)| Some(id.clone()))
-    }
-}
-
 /// Derives an environment's machine and operator credentials. Each is `<scope>/<MAC>`: its scope,
 /// `machine/v1/<environment>/<kind>/<id>` or `operator/v1/<environment>`, then the lowercase hex HMAC-SHA256 of the
-/// scope. So a retry mints the same credential, and whether a machine's holds is decided by control's rows.
+/// scope. So a retry mints the same credential, and management derives a gateway's from the same key without core.
+/// Whether a JVM machine's holds is decided by control's rows.
 #[derive(Clone)]
 pub(crate) struct Issuer {
     environment: String,

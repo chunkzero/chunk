@@ -144,7 +144,7 @@ impl Platform {
     pub async fn active(&self, connections: u32) -> io::Result<()> {
         let message = CallRequest {
             method: "chunk:active".into(),
-            arguments: ActiveArguments { connections }.encode_to_vec(),
+            arguments: ActiveArguments { connections, leaving: false }.encode_to_vec(),
             ..CallRequest::default()
         };
         self.sync.fenced(message, RPC_TIMEOUT).await.map(drop)

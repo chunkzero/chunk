@@ -212,11 +212,16 @@ struct Fixture {
     cli: String,
     /// The credential of gateway `proxy`, which holds the fake JVM's claims.
     gateway: String,
-    gateways: Arc<Gateways>,
+    liveness: Arc<Liveness>,
     /// The release archives core keeps.
     archives: Arc<super::super::Archives>,
     /// The AOT caches core keeps, under `aot` in `directory`.
     aot: Arc<super::super::AotCaches>,
+}
+
+/// Gateway `id`'s credential in environment `test`, whose control credential is `cli`.
+fn gateway_credential(cli: &str, id: &str) -> String {
+    Issuer::new("test", None, cli).machine(chunk_control::MachineKind::Gateway, id)
 }
 
 impl Fixture {
@@ -230,6 +235,15 @@ impl Fixture {
 
     /// Starts core over the store in `directory`, which a stopped core may have left.
     async fn open(directory: tempfile::TempDir, host: Arc<dyn chunk_control::Host>) -> Self {
+        Self::with_liveness(directory, host, Arc::default()).await
+    }
+
+    /// Starts core as [`Self::open`] does, following gateways with `liveness`.
+    async fn with_liveness(
+        directory: tempfile::TempDir,
+        host: Arc<dyn chunk_control::Host>,
+        liveness: Arc<Liveness>,
+    ) -> Self {
         let store = chunk_store::SqliteStore::open(directory.path().join("environment.sqlite"), "test").unwrap();
         // Admits 24 live actions of the default heap, whatever the machine's memory.
         let budget = 24 * chunk_backend::ACTION_HEAP_BYTES;
@@ -239,8 +253,6 @@ impl Fixture {
         let (ready, started) = oneshot::channel();
         let stop = CancellationToken::new();
         let streams = CancellationToken::new();
-        let gateways = Arc::new(Gateways::default());
-        let gateway = gateways.mint("proxy");
         let archives = Arc::new(super::super::Archives::default());
         let aot = Arc::new(super::super::AotCaches::new(directory.path().join("aot")));
         let config = chunk_control::server::Config {
@@ -256,7 +268,7 @@ impl Fixture {
                 let streams = streams.clone();
                 let inner = services(
                     backend.clone(),
-                    gateways.clone(),
+                    liveness.clone(),
                     archives.clone(),
                     aot.clone(),
                     chunk_build::assets::Store::new(directory.path().join("assets")),
@@ -280,6 +292,7 @@ impl Fixture {
         let endpoint = started.connection.endpoint;
         let network = format!("http://{}", started.network.unwrap());
         let client = CoreClient::connect(endpoint.clone()).await.unwrap();
+        let gateway = gateway_credential(&started.connection.token, "proxy");
         Self {
             directory,
             backend,
@@ -292,7 +305,7 @@ impl Fixture {
             client,
             cli: started.connection.token,
             gateway,
-            gateways,
+            liveness,
             archives,
             aot,
         }
@@ -620,7 +633,7 @@ async fn a_gateway_acts_only_for_players_it_holds_claims_for() {
     let (mut fixture, jvm) = runtime::with_jvm().await;
     fixture.control.claim(runtime::login()).await.unwrap();
     let holder = fixture.gateway.clone();
-    let other = fixture.gateways.mint("other");
+    let other = gateway_credential(&fixture.cli, "other");
     let player = || Some(Caller { session: String::new(), player: runtime::PLAYER.into() });
 
     let held = fixture.call_as(&holder, "", "get", "null", player()).await;

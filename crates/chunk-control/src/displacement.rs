@@ -2,6 +2,8 @@
 //! gateway it can no longer hear from. Either withdraws the claims and cancels the moves pending from them, and the
 //! JVMs' reports, or reconciliation, release them.
 
+use std::collections::BTreeSet;
+
 use crate::{
     Control, Error, Result,
     delivery::withdraw,
@@ -9,17 +11,25 @@ use crate::{
 };
 
 impl Control {
-    /// Withdraws every open claim `gateway` holds, as once core can no longer hear from it, and returns how many it
-    /// withdrew.
+    /// The gateways holding claims that aren't withdrawing yet.
+    /// # Errors
+    /// Reports a stopped store.
+    pub fn held_gateways(&self) -> Result<BTreeSet<String>> {
+        let state = self.state()?;
+        let open = state.claims.values().filter(|claim| claim.seating.is_none() && claim.phase < Phase::Withdrawing);
+        Ok(open.map(|claim| claim.proxy.clone()).collect())
+    }
+
+    /// Withdraws every claim `gateway` holds that isn't withdrawing yet, as once core can no longer hear from it, and
+    /// returns how many it withdrew.
     /// # Errors
     /// Reports a stopped store.
     pub fn release_gateway(&self, gateway: &str) -> Result<usize> {
-        let state = self.state()?;
         let open = |state: &State| -> Vec<String> {
-            let held = state.claims.iter().filter(|(_, claim)| claim.held_by(gateway) && claim.phase < Phase::Withdrawing);
-            held.map(|(operation, _)| operation.clone()).collect()
+            let open = state.claims.iter().filter(|(_, claim)| claim.held_by(gateway) && claim.phase < Phase::Withdrawing);
+            open.map(|(operation, _)| operation.clone()).collect()
         };
-        if open(&state).is_empty() {
+        if open(&*self.state()?).is_empty() {
             return Ok(0);
         }
         self.update(|state| {
