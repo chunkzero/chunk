@@ -6,7 +6,7 @@ use serde_json::json;
 use tokio::sync::mpsc as signals;
 
 use super::{ControlledStore, Notice, call, id, open, pending, value};
-use crate::{Backend, Error};
+use crate::{ActionEffects, Backend, Budgets, Error, Limit};
 
 /// Answered by the environment thread only after everything queued before it.
 async fn barrier(backend: &Backend) {
@@ -39,7 +39,7 @@ async fn queued_commits_share_a_durable_write_without_early_acks_or_speculative_
     let mut blocker = Box::pin(backend.acknowledge_wake(0, None));
     pending(blocker.as_mut()).await;
     assert_eq!(notice.recv().await.unwrap(), Notice::Scheduling);
-    let names = ["first", "second", "third", "rejected", "fifth"];
+    let names = ["first", "second", "third", "full", "fifth"];
     let mut mutations: Vec<_> =
         names.map(|name| Box::pin(backend.mutate(name.into(), call("bump", json!({"id": "p"}))))).into();
     for mutation in &mut mutations {
@@ -76,8 +76,9 @@ async fn queued_commits_share_a_durable_write_without_early_acks_or_speculative_
     }
     // Whichever commits the held write took, the rest shared the next one.
     assert!(largest_write.load(std::sync::atomic::Ordering::SeqCst) >= 2);
-    // A rejected commit fails it and every commit staged on its writes.
-    assert!(matches!(results[3], Err(Error::Retry)) && matches!(results[4], Err(Error::Retry)));
+    // A commit the store has no room for fails with that, and every commit staged on its writes retries.
+    assert!(matches!(&results[3], Err(Error::Storage(error)) if matches!(**error, chunk_store::Error::Capacity)));
+    assert!(matches!(results[4], Err(Error::Retry)));
 
     // Subscribers only see durable states.
     let mut update = published.await.unwrap();
@@ -148,7 +149,7 @@ async fn system_commits_go_ahead_of_queued_app_commits() {
     backend.staged(names.len()).await;
     let key = chunk_store::DocumentKey::new("chunk_claims", "claim").unwrap();
     let write = chunk_store::Write { key, value: Some(json!({"player": "alex"})) };
-    let committed = tokio::task::spawn_blocking(move || system.commit(move |_| Ok(vec![write])));
+    let committed = tokio::task::spawn_blocking(move || system.commit(0, move |_| Ok(vec![write])));
     while backend.system().queued() == 0 {
         tokio::time::sleep(std::time::Duration::from_millis(1)).await;
     }
@@ -206,7 +207,7 @@ async fn a_claim_committed_between_app_commits_carries_its_exact_revision() {
     let committed = tokio::task::spawn_blocking({
         let key = key.clone();
         move || {
-            system.commit(move |revision| {
+            system.commit(0, move |revision| {
                 Ok(vec![chunk_store::Write { key, value: Some(json!({"generation": revision.0})) }])
             })
         }
@@ -224,4 +225,39 @@ async fn a_claim_committed_between_app_commits_carries_its_exact_revision() {
     tokio::task::spawn_blocking(move || drop(backend)).await.unwrap();
     let claim = open(&directory).snapshot().unwrap().get(&key).unwrap().unwrap();
     assert_eq!((claim.revision, claim.value), (revision, json!({"generation": revision.0})));
+}
+
+#[tokio::test]
+async fn system_commits_are_refused_while_queued_ones_hold_the_lane_budget() {
+    let directory = tempfile::tempdir().unwrap();
+    let (notices, mut notice) = signals::unbounded_channel();
+    let (batch, batch_gate) = mpsc::channel();
+    let store =
+        ControlledStore { batched: true, batch: Some(batch_gate), ..ControlledStore::new(open(&directory), notices) };
+    let budgets = Budgets { system: 1024, ..Budgets::testing() };
+    let effects = ActionEffects::new("local".into()).unwrap();
+    let backend = Backend::with_budgets("local".into(), Box::new(store), effects, budgets).unwrap();
+    backend.register(id(), crate::tests::module(super::SOURCE), Limits::default()).await.unwrap();
+
+    // A held app commit keeps the commit thread from draining the lane.
+    let mut first = Box::pin(backend.mutate("a".into(), call("bump", json!({"id": "p"}))));
+    pending(first.as_mut()).await;
+    assert_eq!(notice.recv().await.unwrap(), Notice::Batch(vec!["prepare a".into()]));
+    assert_eq!(notice.recv().await.unwrap(), Notice::Batch(vec!["commit a".into()]));
+    let system = backend.system();
+    let queued = tokio::task::spawn_blocking({
+        let system = system.clone();
+        move || system.commit(1024, |_| Ok(Vec::new()))
+    });
+    while system.queued() == 0 {
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    assert!(matches!(system.commit(1, |_| Ok(Vec::new())), Err(Error::Overloaded(Limit::SystemMemory))));
+
+    // Once the commit thread drains the lane, it admits again.
+    batch.send(()).unwrap();
+    first.await.unwrap();
+    queued.await.unwrap().unwrap();
+    tokio::task::spawn_blocking(move || system.commit(1024, |_| Ok(Vec::new()))).await.unwrap().unwrap();
+    tokio::task::spawn_blocking(move || drop(backend)).await.unwrap();
 }

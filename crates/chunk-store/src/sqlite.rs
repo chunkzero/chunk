@@ -45,6 +45,8 @@ pub struct SqliteStore {
     log: Option<log::Log>,
     retention: retention::Retention,
     job_limits: jobs::JobLimits,
+    /// The pages the database may take, which commits check they leave room within.
+    max_pages: Option<u64>,
     pruned_at: Option<Instant>,
     readers: Arc<read::Pool>,
     _writer_lock: bootstrap::WriterLock,
@@ -196,6 +198,7 @@ impl SqliteStore {
             log,
             retention: retention::Retention::default(),
             job_limits: jobs::JobLimits::default(),
+            max_pages: None,
             pruned_at: None,
             _writer_lock: writer_lock,
         };
@@ -251,6 +254,31 @@ impl SqliteStore {
     /// Replaces the default job budget. Existing jobs beyond a lower budget stay.
     pub fn set_job_limits(&mut self, limits: jobs::JobLimits) {
         self.job_limits = limits;
+    }
+
+    /// Bounds SQLite's page caches to about `bytes` across the writer and its pooled readers.
+    /// # Errors
+    /// Reports SQLite failures.
+    pub fn set_cache_bytes(&mut self, bytes: usize) -> Result<()> {
+        let kib = i64::try_from(bytes / 1024 / (read::IDLE + 1)).unwrap_or(i64::MAX).max(64);
+        self.connection.pragma_update(None, "cache_size", -kib)?;
+        self.readers.set_cache_kib(kib);
+        Ok(())
+    }
+
+    /// Keeps the database file within `bytes`, SQLite's `max_page_count`. A commit that might grow it past that is
+    /// rejected with [`Error::Capacity`] and changes nothing, and so is a new retry context; those and app commits leave
+    /// a sixteenth of it to system commits.
+    /// Any other write the limit stops fails with [`Error::Capacity`] too, and so does every commit sharing its
+    /// durable write.
+    /// # Errors
+    /// Reports SQLite failures.
+    pub fn set_max_bytes(&mut self, bytes: u64) -> Result<()> {
+        let page: u64 = self.connection.pragma_query_value(None, "page_size", |row| row.get(0))?;
+        let pages = (bytes / page.max(1)).clamp(1, i64::MAX.cast_unsigned());
+        self.connection.pragma_update(None, "max_page_count", pages.cast_signed())?;
+        self.max_pages = Some(pages);
+        Ok(())
     }
 }
 
@@ -461,7 +489,7 @@ impl Storage for SqliteStore {
     }
 
     fn commit_with_jobs(&mut self, commit: Commit, intents: Vec<JobIntent>) -> Result<Outcome> {
-        match self.batch(vec![Request::Commit { commit, intents }]).pop() {
+        match self.batch(vec![Request::Commit { commit, intents, system: false }]).pop() {
             Some(Ok(Reply::Committed(outcome))) => Ok(outcome),
             Some(Err(error)) => Err(error),
             _ => Err(Error::Corrupt("batch reply")),
@@ -471,9 +499,12 @@ impl Storage for SqliteStore {
     /// Shares one transaction and fsync. Each request runs in a savepoint, so a
     /// rejection undoes only that request; any other failure undoes the batch.
     fn batch(&mut self, requests: Vec<Request>) -> Vec<Result<Reply>> {
+        let count = requests.len();
         let now = retention::now();
         let prune = self.pruned_at.is_none_or(|at| at.elapsed() >= PRUNE_INTERVAL);
-        let (schema, retention, limits) = (&self.schema, &self.retention, &self.job_limits);
+        let (schema, retention, limits, max_pages) = (&self.schema, &self.retention, &self.job_limits, self.max_pages);
+        // App writes leave a sixteenth of the database to system commits.
+        let app_pages = max_pages.map(|pages| pages - pages / 16);
         let mut backlog = false;
         let committed = log::write(&self.connection, self.log.as_mut(), &[], |transaction| {
             if prune {
@@ -484,13 +515,16 @@ impl Storage for SqliteStore {
                 transaction.execute_batch("SAVEPOINT chunk_commit")?;
                 let result = match request {
                     Request::Prepare { operation, context } => {
-                        operations::prepare(transaction, &operation, context).map(Reply::Prepared)
+                        operations::prepare(transaction, &operation, context, app_pages).map(Reply::Prepared)
                     }
-                    Request::Commit { commit, intents } => {
+                    Request::Commit { commit, intents, system } => {
+                        let max_pages = if system { max_pages } else { app_pages };
                         // Expired finished jobs must not hold capacity a new job needs.
                         let scheduling = intents.iter().any(|intent| matches!(intent, JobIntent::Schedule(_)));
                         (if scheduling { retention::prune_jobs(transaction, retention, now) } else { Ok(false) })
-                            .and_then(|_| write::commit(transaction, schema, commit, &intents, limits, now))
+                            .and_then(|_| {
+                                write::commit(transaction, schema, commit, &intents, (limits, max_pages), now)
+                            })
                             .map(Reply::Committed)
                     }
                 };
@@ -513,12 +547,18 @@ impl Storage for SqliteStore {
                 }
                 results
             }
+            // SQLite rolls the whole write back once the database is full, so no request in it committed.
+            Err(Error::Capacity) => (0..count).map(|_| Err(Error::Capacity)).collect(),
             Err(error) => vec![Err(error)],
         }
     }
 
     fn epoch(&self) -> Epoch {
         self.epoch
+    }
+
+    fn replication(&self) -> Option<crate::ReplicationProgress> {
+        self.log.as_ref().map(log::Log::progress)
     }
 }
 

@@ -14,7 +14,7 @@ use super::Actor;
 use crate::{
     ActionHandle, ActionId, ActionIdentity, ActionStatus, CommandIdentity, CommandRequest, Error, Result,
     actions::{Host, Scope},
-    limits::{Limit, QUEUE_WAIT, RETAINED_BYTES},
+    limits::{Budgets, Limit, QUEUE_WAIT, REMOTE_ACTION_BYTES},
     service::{Call, Event, Request, Update},
 };
 
@@ -65,8 +65,9 @@ pub(super) struct Actions {
     /// Retained finished records, oldest first, with when each expires.
     finished: VecDeque<(Instant, ActionId)>,
     /// Bytes prepared identities and records retain. Finished records are evicted, oldest first, to keep it within
-    /// [`RETAINED_BYTES`]; prepared identities and live records alone may not exceed it.
+    /// `retention`; prepared identities and live records alone may not exceed it.
     retained: usize,
+    retention: usize,
     events: mpsc::Sender<Event>,
     slots: Arc<Semaphore>,
     external_slots: Arc<Semaphore>,
@@ -76,8 +77,19 @@ pub(super) struct Actions {
 }
 
 impl Actions {
-    pub fn new(events: mpsc::Sender<Event>, incarnation: String, effects: crate::ActionEffects, budget: usize) -> Self {
-        let limit = budget / Limits::default().heap_bytes;
+    /// Admits as many live actions as [`Budgets::actions`] holds, at least one, each reserving its engine's heap in
+    /// process or [`REMOTE_ACTION_BYTES`] on a runner.
+    pub fn new(
+        events: mpsc::Sender<Event>,
+        incarnation: String,
+        effects: crate::ActionEffects,
+        budgets: &Budgets,
+    ) -> Self {
+        let reservation = match effects.executor {
+            crate::Executor::InProcess => Limits::default().heap_bytes,
+            crate::Executor::Remote { .. } => REMOTE_ACTION_BYTES,
+        };
+        let limit = (budgets.actions / reservation).max(1);
         Self {
             incarnation,
             limit,
@@ -87,6 +99,7 @@ impl Actions {
             records: BTreeMap::new(),
             finished: VecDeque::new(),
             retained: 0,
+            retention: budgets.retained,
             events,
             // Per admitted action, four transaction or platform calls and one HTTP effect may be in flight.
             slots: Arc::new(Semaphore::new(4 * limit)),
@@ -200,7 +213,7 @@ impl Actions {
     /// Evicts the oldest finished records until `bytes` more fit the budget, which fails once prepared identities and
     /// live records alone leave no room.
     fn make_room(&mut self, bytes: usize) -> Result<()> {
-        while self.retained + bytes > RETAINED_BYTES {
+        while self.retained + bytes > self.retention {
             if !self.evict_oldest() {
                 return Err(Limit::Retention.exceeded());
             }

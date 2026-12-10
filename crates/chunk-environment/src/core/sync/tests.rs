@@ -246,9 +246,12 @@ impl Fixture {
     ) -> Self {
         let store = chunk_store::SqliteStore::open(directory.path().join("environment.sqlite"), "test").unwrap();
         // Admits 24 live actions of the default heap, whatever the machine's memory.
-        let budget = 24 * chunk_backend::ACTION_HEAP_BYTES;
+        let budgets = chunk_backend::Budgets {
+            actions: 24 * chunk_backend::ACTION_HEAP_BYTES,
+            ..chunk_backend::Budgets::new(2 << 30)
+        };
         let effects = chunk_backend::ActionEffects::new("test".into()).unwrap();
-        let backend = Backend::with_action_bytes("test".into(), Box::new(store), effects, budget).unwrap();
+        let backend = Backend::with_budgets("test".into(), Box::new(store), effects, budgets).unwrap();
         backend.deploy(deployment()).await.unwrap();
         let (ready, started) = oneshot::channel();
         let stop = CancellationToken::new();

@@ -29,14 +29,16 @@ async fn a_revision_and_its_missing_blobs_load_unless_it_lacks_a_declared_world(
     let cancel = CancellationToken::new();
     let done = Arc::<LoadDone>::default();
 
-    let loaded = assets::load(&client, &store, Some(&artifact), &declared("koth"), &done, &cancel).await.unwrap();
+    let loaded =
+        assets::load(&client, &store, (Some(&artifact), &declared("koth")), None, &done, &cancel).await.unwrap();
     assert!(store.contains(&blob(missing).sha256).unwrap());
     assert_eq!(store.read_revision(&revision.id()).unwrap(), revision);
     assert_eq!(loaded, Some(revision));
-    let error = assets::load(&client, &store, Some(&artifact), &declared("arena"), &done, &cancel).await.unwrap_err();
+    let error =
+        assets::load(&client, &store, (Some(&artifact), &declared("arena")), None, &done, &cancel).await.unwrap_err();
     assert!(error.to_string().contains("no world arena for app lobby"), "{error}");
     let renamed = AssetArtifact { revision_id: "0".repeat(64), ..artifact };
-    assert!(assets::load(&client, &store, Some(&renamed), &declared("koth"), &done, &cancel).await.is_err());
+    assert!(assets::load(&client, &store, (Some(&renamed), &declared("koth")), None, &done, &cancel).await.is_err());
 }
 
 #[tokio::test]

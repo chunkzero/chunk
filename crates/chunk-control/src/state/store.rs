@@ -62,7 +62,8 @@ impl Store {
             }
         }
         if !writes.is_empty() {
-            self.system.commit(move |_| Ok(writes))?;
+            let bytes = writes.iter().map(|write| write.key.table.len() + write.key.id.len()).sum();
+            self.system.commit(bytes, move |_| Ok(writes))?;
         }
         Ok(())
     }
@@ -106,7 +107,7 @@ impl Store {
     /// Commits `writes` ahead of queued app commits, stamped with the commit's generation, returning its revision.
     pub fn commit(&self, epoch: u64, writes: Writes) -> Result<u64> {
         self.open()?;
-        Ok(self.system.commit(move |revision| writes.stamp(epoch, revision))?.0)
+        Ok(self.system.commit(writes.bytes, move |revision| writes.stamp(epoch, revision))?.0)
     }
 
     /// The writes that turn `previous` into `next`.
@@ -165,7 +166,11 @@ fn diff<T: Clone + PartialEq + Serialize + Stamp + Send + 'static>(
 ) -> Result<()> {
     for item in previous.diff(next) {
         match item {
-            DiffItem::Remove(id, _) => writes.ready.push(Write { key: key(table, id)?, value: None }),
+            DiffItem::Remove(id, _) => {
+                let key = key(table, id)?;
+                writes.bytes += key.table.len() + key.id.len();
+                writes.ready.push(Write { key, value: None });
+            }
             DiffItem::Add(id, value) | DiffItem::Update { new: (id, value), .. } => {
                 writes.put(key(table, id)?, value.clone())?;
             }
@@ -183,6 +188,8 @@ type Pending = Box<dyn FnOnce(Generation) -> serde_json::Result<Value> + Send>;
 pub(super) struct Writes {
     ready: Vec<Write>,
     pending: Vec<(DocumentKey, Pending)>,
+    /// What the writes hold as JSON, with their keys.
+    bytes: usize,
 }
 
 impl Writes {
@@ -202,6 +209,7 @@ impl Writes {
     }
 
     fn put<T: Serialize + Stamp + Send + 'static>(&mut self, key: DocumentKey, mut row: T) -> Result<()> {
+        self.bytes += key.table.len() + key.id.len() + json_bytes(&row)?;
         if row.pending() {
             let stamp = move |generation| {
                 row.stamp(generation);
@@ -225,6 +233,23 @@ impl Writes {
         }
         Ok(writes)
     }
+}
+
+/// The bytes `row` takes as JSON.
+fn json_bytes(row: &impl Serialize) -> serde_json::Result<usize> {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    serde_json::to_writer(&mut count, row)?;
+    Ok(count.0)
 }
 
 /// Declares every system table. Later changes may only add optional fields, tables and indexes.

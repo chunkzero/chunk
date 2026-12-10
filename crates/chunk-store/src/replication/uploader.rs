@@ -1,6 +1,7 @@
 use std::{
     cell::Cell,
     fs,
+    io::Read,
     path::{Path, PathBuf},
     sync::{Arc, PoisonError},
     time::{Duration, Instant, SystemTime},
@@ -31,6 +32,9 @@ pub(super) struct Uploader {
     expired: Vec<String>,
     /// When ownership was last checked in object storage.
     checked: Cell<Instant>,
+    /// Bytes the upload rate allows now, negative while uploads owe it, and when they were last refilled.
+    tokens: i128,
+    refilled: Instant,
 }
 
 enum Work {
@@ -51,6 +55,8 @@ impl Uploader {
             Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
         connection.busy_timeout(Duration::from_secs(5))?;
         let (segments, bytes) = remote.since_snapshot(epoch);
+        let stored = shared.uploaded();
+        shared.lock().lag = log_bytes(&connection, stored, u64::MAX)?;
         Ok(Self {
             path,
             connection,
@@ -63,6 +69,8 @@ impl Uploader {
             prune_due: false,
             expired: Vec::new(),
             checked: Cell::new(Instant::now()),
+            tokens: 0,
+            refilled: Instant::now(),
         })
     }
 
@@ -89,13 +97,14 @@ impl Uploader {
             };
             // Progress counts only once no newer epoch claimed the environment by
             // the end of the upload, so a flush never reports superseded objects.
+            let previous = shared.uploaded();
             let result = self.fence().and_then(|()| self.upload(target)).and_then(|reached| {
                 self.fence()?;
-                Ok(reached)
+                Ok((reached, log_bytes(&self.connection, previous, reached)?))
             });
             let error = match result {
-                Ok(reached) => {
-                    self.advance(reached);
+                Ok((reached, bytes)) => {
+                    self.advance(reached, bytes);
                     if std::mem::take(&mut self.prune_due) {
                         self.queue_expired();
                     }
@@ -178,6 +187,7 @@ impl Uploader {
             let last = entries.last().map_or(uploaded, |(sequence, _)| *sequence);
             let segment = segment::encode(self.epoch, entries.iter().map(|(_, entry)| entry.as_slice()))?;
             let size = segment.len() as u64;
+            self.pace(segment.len());
             self.replication.storage.put(&segment::segment_key(self.epoch, uploaded + 1, last), segment)?;
             self.segments += 1;
             self.bytes += size;
@@ -231,7 +241,7 @@ impl Uploader {
         }
     }
 
-    fn upload_snapshot(&self, copy: &Path) -> Result<u64> {
+    fn upload_snapshot(&mut self, copy: &Path) -> Result<u64> {
         let name = copy.to_str().ok_or(Error::Invalid("database path is not UTF-8"))?;
         super::create_private(copy)?;
         self.connection.execute("VACUUM INTO ?1", [name])?;
@@ -244,12 +254,45 @@ impl Uploader {
         if epoch != self.epoch {
             return Err(Error::Corrupt("snapshot epoch changed"));
         }
-        self.replication.storage.put(&segment::snapshot_key(self.epoch, sequence), fs::read(copy)?)?;
+        let (storage, part_bytes) = (self.replication.storage.clone(), self.replication.part_bytes);
+        let key = segment::snapshot_key(self.epoch, sequence);
+        let mut file = fs::File::open(copy)?;
+        let mut parts = std::iter::from_fn(|| {
+            let mut part = Vec::with_capacity(part_bytes);
+            match (&mut file).take(part_bytes as u64).read_to_end(&mut part) {
+                Ok(0) => None,
+                Ok(read) => {
+                    self.pace(read);
+                    Some(Ok(part))
+                }
+                Err(error) => Some(Err(error)),
+            }
+        });
+        storage.put_parts(&key, &mut parts)?;
         Ok(sequence)
     }
 
-    fn advance(&self, sequence: u64) {
+    /// Takes `bytes` from the upload rate's bucket, waiting while it owes, unless a flush or stop is waiting.
+    fn pace(&mut self, bytes: usize) {
+        let Some(rate) = self.replication.upload_rate.map(i128::from) else { return };
+        let now = Instant::now();
+        let refill = i128::try_from(now.duration_since(self.refilled).as_nanos()).unwrap_or(i128::MAX) * rate / NANOS;
+        self.refilled = now;
+        self.tokens = self.tokens.saturating_add(refill).min(rate) - i128::try_from(bytes).unwrap_or(i128::MAX);
+        if self.tokens >= 0 {
+            return;
+        }
+        let wait = Duration::from_nanos(u64::try_from(-self.tokens * NANOS / rate).unwrap_or(u64::MAX));
+        let state = self.shared.lock();
+        let _ = self.shared.changed.wait_timeout_while(state, wait, |state| !state.stop && !state.flush);
+    }
+
+    /// Records the upload through `sequence`, which took `bytes` of log entries off the lag.
+    fn advance(&self, sequence: u64, bytes: u64) {
         let mut state = self.shared.lock();
+        if sequence > state.uploaded {
+            state.lag = state.lag.saturating_sub(bytes);
+        }
         state.uploaded = state.uploaded.max(sequence);
         state.pending_bytes = 0;
         if state.uploaded >= state.committed {
@@ -260,6 +303,18 @@ impl Uploader {
         }
         self.shared.changed.notify_all();
     }
+}
+
+const NANOS: i128 = 1_000_000_000;
+
+/// The bytes of the log entries after `after` through `through`.
+fn log_bytes(connection: &Connection, after: u64, through: u64) -> Result<u64> {
+    let through = i64::try_from(through).unwrap_or(i64::MAX);
+    Ok(connection.query_row(
+        "SELECT coalesce(sum(length(entry)), 0) FROM _chunk_log WHERE sequence > ?1 AND sequence <= ?2",
+        rusqlite::params![after, through],
+        |row| row.get(0),
+    )?)
 }
 
 struct Exit<'a>(&'a Shared);

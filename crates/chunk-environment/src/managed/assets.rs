@@ -3,7 +3,7 @@
 
 use super::{
     LoadDone,
-    release::{self, Staged},
+    release::{self, Quota, Staged},
 };
 use chunk_build::assets::Store;
 use chunk_contract::{ASSET_REVISION_VERSION, AssetContract, AssetRevision};
@@ -20,14 +20,14 @@ use tokio_util::sync::CancellationToken;
 const CONCURRENT_DOWNLOADS: usize = 4;
 
 /// Checks the revision `artifact` names against the release's declarations in `contract`, then downloads into `store`
-/// each blob of it that JVMs read and `store` lacks, verified, and the revision itself. Without an artifact, the
-/// deployment pins the empty revision. Returns `None` once `cancel` stops it before its downloads finish. Blocking
-/// inserts it started may outlive it, each holding a clone of `done`.
+/// each blob of it that JVMs read and `store` lacks, verified, and the revision itself, unless they don't fit `quota`.
+/// Without an artifact, the deployment pins the empty revision. Returns `None` once `cancel` stops it before its
+/// downloads finish. Blocking inserts it started may outlive it, each holding a clone of `done`.
 pub(super) async fn load(
     client: &Client,
     store: &Store,
-    artifact: Option<&v1::AssetArtifact>,
-    contract: &AssetContract,
+    (artifact, contract): (Option<&v1::AssetArtifact>, &AssetContract),
+    quota: Option<&Quota>,
     done: &Arc<LoadDone>,
     cancel: &CancellationToken,
 ) -> io::Result<Option<AssetRevision>> {
@@ -39,16 +39,17 @@ pub(super) async fn load(
     };
     let revision = decode(artifact)?;
     contract.check(&revision).map_err(io::Error::other)?;
-    download(client, store, artifact, revision, done, cancel).await
+    download(client, store, (artifact, revision), quota, done, cancel).await
 }
 
 /// Downloads into `store` whatever of the revision `artifact` names it lost since core activated it, such as to a crash
-/// before the store's writes were durable. Returns `None` once `cancel` stops it before its downloads finish. Blocking
-/// inserts it started may outlive it, each holding a clone of `done`.
+/// before the store's writes were durable, unless it doesn't fit `quota`. Returns `None` once `cancel` stops it before
+/// its downloads finish. Blocking inserts it started may outlive it, each holding a clone of `done`.
 pub(super) async fn restore(
     client: &Client,
     store: &Store,
     artifact: Option<&v1::AssetArtifact>,
+    quota: Option<&Quota>,
     done: &Arc<LoadDone>,
     cancel: &CancellationToken,
 ) -> io::Result<Option<AssetRevision>> {
@@ -57,7 +58,7 @@ pub(super) async fn restore(
         store.write_revision(&revision)?;
         return Ok(Some(revision));
     };
-    download(client, store, artifact, decode(artifact)?, done, cancel).await
+    download(client, store, (artifact, decode(artifact)?), quota, done, cancel).await
 }
 
 fn decode(artifact: &v1::AssetArtifact) -> io::Result<AssetRevision> {
@@ -71,8 +72,8 @@ fn decode(artifact: &v1::AssetArtifact) -> io::Result<AssetRevision> {
 async fn download(
     client: &Client,
     store: &Store,
-    artifact: &v1::AssetArtifact,
-    revision: AssetRevision,
+    (artifact, revision): (&v1::AssetArtifact, AssetRevision),
+    quota: Option<&Quota>,
     done: &Arc<LoadDone>,
     cancel: &CancellationToken,
 ) -> io::Result<Option<AssetRevision>> {
@@ -82,6 +83,10 @@ async fn download(
         if !store.contains(sha256)? {
             missing.push(Ok((sha256, size)));
         }
+    }
+    if let Some(quota) = quota {
+        let size = missing.iter().flatten().map(|(_, size)| size).sum();
+        quota.admit(size, "asset blobs").await?;
     }
     let fetched = futures_util::stream::iter(missing)
         .try_for_each_concurrent(CONCURRENT_DOWNLOADS, |(sha256, size)| {

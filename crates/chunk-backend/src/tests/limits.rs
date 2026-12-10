@@ -4,7 +4,7 @@ use crate::engine::Limits;
 use serde_json::json;
 
 use super::{call, id, open};
-use crate::{Backend, Error, Limit};
+use crate::{Backend, Budgets, Error, Limit};
 
 const SOURCE: &str = r"
 export function slow(ctx, args) { let total = 0; for (let i = 0; i < args.n; i++) total += i; return total; }
@@ -52,11 +52,11 @@ async fn oversized_mutation_operation_ids_are_rejected_before_enqueue() {
     })
     .await;
     assert!(incoming.try_recv().is_err(), "invalid operation must never enter the actor queue");
-    assert_eq!(memory.available_permits(), crate::limits::REQUEST_BYTES);
+    assert_eq!(memory.available_permits(), crate::Budgets::testing().requests);
 }
 
 pub(crate) fn assert_request_charge(memory: &tokio::sync::Semaphore, payload: usize) {
-    let charged = crate::limits::REQUEST_BYTES - memory.available_permits();
+    let charged = crate::Budgets::testing().requests - memory.available_permits();
     let required = crate::limits::REQUEST_OVERHEAD + payload;
     assert!(charged >= required, "retained request charged {charged} bytes, but needs at least {required} bytes");
 }
@@ -182,4 +182,98 @@ fn cgroup_limits_take_the_strictest_group_up_to_the_controller_mount() {
     assert_eq!(memory(v2, "0::/parent/leaf\n", &[(parent.0, "2 GiB")]), None);
     assert_eq!(memory(v1, groups, &[("/mnt/memory/pod/memory.stat", UNREADABLE)]), None);
     assert_eq!(memory(v1, groups, &[("/mnt/memory/pod/memory.stat", "cache 0\n")]), None);
+}
+
+#[test]
+fn budgets_from_a_small_limit_leave_room_and_give_every_component_a_usable_floor() {
+    const MIB: usize = 1024 * 1024;
+    let parts = |budgets: Budgets| {
+        let Budgets {
+            requests,
+            mutations,
+            subscriptions,
+            actions,
+            sends,
+            retained,
+            history,
+            recent,
+            jobs,
+            system,
+            cache,
+        } = budgets;
+        [requests, mutations, subscriptions, actions, sends, retained, history, recent, jobs, system, cache]
+    };
+    for memory in [256 * MIB, 1024 * MIB] {
+        let budgets = Budgets::new(memory);
+        assert!(parts(budgets).iter().sum::<usize>() <= memory * 7 / 10, "{memory}: {budgets:?}");
+        // Thirty-two live actions on a runner, and four thousand retained jobs.
+        assert!(budgets.actions >= 32 * crate::limits::REMOTE_ACTION_BYTES && budgets.job_limits().jobs >= 4096);
+    }
+    let floors = Budgets::new(16 * MIB);
+    assert!(parts(floors).iter().all(|&budget| budget >= MIB), "{floors:?}");
+    // One mutation of the largest writes always fits.
+    assert_eq!(floors.mutations, 20 * MIB);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mutations_are_refused_while_the_log_lags_behind_object_storage_until_uploads_catch_up() {
+    let directory = tempfile::tempdir().unwrap();
+    // Uploads wait five seconds for later commits, so a commit's entry stays pending until a flush.
+    let replication = chunk_store::Replication::new(std::sync::Arc::new(Bucket::default())).with_lag_limit(1);
+    let path = directory.path().join("data.db");
+    let (mut store, replicator) = chunk_store::SqliteStore::open_replicated(path, "local", replication).unwrap();
+    chunk_store::Storage::apply_schema(&mut store, &super::schema()).unwrap();
+    let replicator = std::sync::Arc::new(replicator);
+    let flush = || {
+        let replicator = replicator.clone();
+        async move { tokio::task::spawn_blocking(move || replicator.flush()).await.unwrap().unwrap() }
+    };
+    let backend = Backend::with_workers("local".into(), Box::new(store), 1, 1).unwrap();
+    backend.register(id(), crate::tests::module(super::SOURCE), Limits::default()).await.unwrap();
+    flush().await;
+
+    backend.mutate("a".into(), call("bump", json!({"id": "p"}))).await.unwrap();
+    let refused = backend.mutate("b".into(), call("bump", json!({"id": "p"}))).await;
+    assert!(matches!(refused, Err(Error::Overloaded(Limit::Durability))), "{refused:?}");
+    flush().await;
+    backend.mutate("b".into(), call("bump", json!({"id": "p"}))).await.unwrap();
+    tokio::task::spawn_blocking(move || drop(backend)).await.unwrap();
+}
+
+/// Object storage in memory.
+#[derive(Default)]
+struct Bucket(std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>);
+
+impl chunk_store::ObjectStorage for Bucket {
+    fn put(&self, key: &str, bytes: Vec<u8>) -> std::io::Result<()> {
+        self.0.lock().unwrap().insert(key.into(), bytes);
+        Ok(())
+    }
+
+    fn create(&self, key: &str, bytes: Vec<u8>) -> std::io::Result<bool> {
+        let mut objects = self.0.lock().unwrap();
+        if objects.contains_key(key) {
+            return Ok(false);
+        }
+        objects.insert(key.into(), bytes);
+        Ok(true)
+    }
+
+    fn get(&self, key: &str) -> std::io::Result<Vec<u8>> {
+        self.0.lock().unwrap().get(key).cloned().ok_or_else(|| std::io::ErrorKind::NotFound.into())
+    }
+
+    fn list(&self, prefix: &str) -> std::io::Result<Vec<chunk_store::Listed>> {
+        let prefix = format!("{prefix}/");
+        let objects = self.0.lock().unwrap();
+        let listed = objects.iter().filter(|(key, _)| key.starts_with(&prefix)).map(|(key, bytes)| {
+            chunk_store::Listed { key: key.clone(), size: bytes.len() as u64, modified: std::time::SystemTime::now() }
+        });
+        Ok(listed.collect())
+    }
+
+    fn delete(&self, key: &str) -> std::io::Result<()> {
+        self.0.lock().unwrap().remove(key);
+        Ok(())
+    }
 }

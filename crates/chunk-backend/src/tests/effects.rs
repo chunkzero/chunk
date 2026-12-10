@@ -12,7 +12,7 @@ use tokio::{
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use super::console_logs;
-use crate::{ActionEffects, ActionStatus, Backend, Call, limits::ACTION_BYTES};
+use crate::{ActionEffects, ActionStatus, Backend, Budgets, Call};
 
 struct Fixture {
     origin: String,
@@ -178,7 +178,13 @@ fn secrets(token: &str) -> crate::Secrets {
 fn configured(directory: &tempfile::TempDir, action_bytes: usize) -> Backend {
     let effects = ActionEffects::new("test".into()).unwrap().with_policy(fixture_policy);
     let store = SqliteStore::open(directory.path().join("effects.db"), "test").unwrap();
-    let backend = Backend::with_action_bytes("test".into(), Box::new(store), effects, action_bytes).unwrap();
+    let backend = Backend::with_budgets(
+        "test".into(),
+        Box::new(store),
+        effects,
+        Budgets { actions: action_bytes, ..Budgets::testing() },
+    )
+    .unwrap();
     backend.set_secrets(secrets("fixture-secret"));
     backend
 }
@@ -214,7 +220,7 @@ async fn fetch_refuses_private_addresses_after_resolution_and_on_redirects() {
     assert!(fixture.requests.try_recv().is_err());
     drop(strict);
 
-    let backend = configured(&directory, ACTION_BYTES);
+    let backend = configured(&directory, Budgets::testing().actions);
     backend.deploy(deployment("allowed")).await.unwrap();
     let followed = outcome(&backend, &format!("{}/api/redirect", fixture.origin)).await;
     assert_eq!((followed["state"].as_str(), followed["body"].as_str()), (Some("completed"), Some("done")));
@@ -239,7 +245,7 @@ async fn fetch_refuses_private_addresses_after_resolution_and_on_redirects() {
 async fn env_holds_vars_everywhere_and_secrets_in_actions_only() {
     let mut fixture = Fixture::start().await;
     let directory = tempfile::tempdir().unwrap();
-    let backend = configured(&directory, ACTION_BYTES);
+    let backend = configured(&directory, Budgets::testing().actions);
     backend.deploy(deployment("allowed")).await.unwrap();
     assert_eq!(
         &*backend.query(call("allowed", "pure", json!(null))).await.unwrap().json,
@@ -263,7 +269,7 @@ async fn env_holds_vars_everywhere_and_secrets_in_actions_only() {
 async fn logs_redact_secrets_inside_nested_json_and_nested_calls() {
     console_logs();
     let directory = tempfile::tempdir().unwrap();
-    let backend = configured(&directory, ACTION_BYTES);
+    let backend = configured(&directory, Budgets::testing().actions);
     backend.set_secrets(secrets("nested\nredaction-secret"));
     backend.deploy(deployment("allowed")).await.unwrap();
     assert_eq!(&*finish(&backend, call("allowed", "logs", json!(null))).await.unwrap(), r#""echoed""#);
@@ -277,7 +283,7 @@ async fn logs_redact_secrets_inside_nested_json_and_nested_calls() {
 async fn action_logs_name_their_deployment_after_another_is_deployed() {
     console_logs();
     let directory = tempfile::tempdir().unwrap();
-    let backend = configured(&directory, ACTION_BYTES);
+    let backend = configured(&directory, Budgets::testing().actions);
     backend.deploy(deployment("before")).await.unwrap();
     let id = backend.allocate_action_id().await.unwrap();
     let mut running = backend.start_action(id, call("before", "late", json!(null))).await.unwrap();
@@ -296,7 +302,7 @@ async fn restored_jobs_read_the_secrets_installed_at_startup() {
     let open = |secrets: crate::Secrets| {
         let effects = ActionEffects::new("test".into()).unwrap().with_secrets(secrets);
         let store = SqliteStore::open(directory.path().join("jobs.db"), "test").unwrap();
-        Backend::with_action_bytes("test".into(), Box::new(store), effects, ACTION_BYTES).unwrap()
+        Backend::with_budgets("test".into(), Box::new(store), effects, Budgets::testing()).unwrap()
     };
     let first = open(crate::Secrets::default());
     first.deploy(deployment("allowed")).await.unwrap();
@@ -322,7 +328,7 @@ async fn restored_jobs_read_the_secrets_installed_at_startup() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn running_actions_keep_their_secrets_while_new_ones_see_rotation() {
     let directory = tempfile::tempdir().unwrap();
-    let backend = configured(&directory, ACTION_BYTES);
+    let backend = configured(&directory, Budgets::testing().actions);
     backend.deploy(deployment("allowed")).await.unwrap();
     let id = backend.allocate_action_id().await.unwrap();
     let mut running = backend.start_action(id, call("allowed", "held", json!(null))).await.unwrap();
@@ -341,7 +347,7 @@ async fn running_actions_keep_their_secrets_while_new_ones_see_rotation() {
 async fn http_bounds_and_partial_failures_report_unknown_without_retries() {
     let mut fixture = Fixture::start().await;
     let directory = tempfile::tempdir().unwrap();
-    let backend = configured(&directory, ACTION_BYTES);
+    let backend = configured(&directory, Budgets::testing().actions);
     backend.deploy(deployment("allowed")).await.unwrap();
     for path in ["large", "streamLarge", "drop"] {
         let result = outcome(&backend, &format!("{}/api/{path}", fixture.origin)).await;
@@ -362,7 +368,7 @@ async fn http_bounds_and_partial_failures_report_unknown_without_retries() {
 async fn cancelling_after_server_observes_request_leaves_effect_uncertain_and_foreground_free() {
     let mut fixture = Fixture::start().await;
     let directory = tempfile::tempdir().unwrap();
-    let backend = configured(&directory, ACTION_BYTES);
+    let backend = configured(&directory, Budgets::testing().actions);
     backend.deploy(deployment("allowed")).await.unwrap();
     let slow = json!({"url":format!("{}/api/slow", fixture.origin)});
     let mut action = backend

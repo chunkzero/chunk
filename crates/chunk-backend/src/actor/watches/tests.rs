@@ -8,10 +8,10 @@ use chunk_store::{
 use serde_json::json;
 use tokio::sync::{Semaphore, oneshot};
 
-use super::{RECENT_BYTES, Watches};
+use super::Watches;
 use crate::{
     Error,
-    limits::Limit,
+    limits::{Budgets, Limit},
     reads::{Change, Dependencies, View},
     service::{Call, GroupSubscription, Request},
 };
@@ -77,7 +77,7 @@ fn change() -> Arc<[Change]> {
 
 #[tokio::test]
 async fn removing_a_queued_batch_tail_does_not_strand_the_next_rerun() {
-    let mut watches = Watches::new(Revision(0));
+    let mut watches = Watches::new(Revision(0), &Budgets::testing());
     let first = subscribe(&mut watches);
     let initial = watches.next_job(|| view(0)).unwrap();
     watches.complete(&initial, Ok("0".into()), reads());
@@ -161,13 +161,13 @@ async fn committed_reruns_get_a_turn_under_continuous_subscription_churn() {
 #[tokio::test]
 async fn evaluations_that_overlap_a_commit_to_their_new_reads_run_again() {
     // A commit too large to log in full is still caught through its table.
-    for bytes in [64, RECENT_BYTES] {
+    for bytes in [64, Budgets::testing().recent] {
         overlapping_commit(bytes).await;
     }
 }
 
 async fn overlapping_commit(bytes: usize) {
-    let mut watches = Watches::new(Revision(1));
+    let mut watches = Watches::new(Revision(1), &Budgets::testing());
     let receiver = subscribe(&mut watches);
     let job = watches.next_job(|| view(1)).unwrap();
     // The index has not seen this query's reads yet, so the commit alone cannot mark it.
@@ -212,7 +212,7 @@ async fn subscriptions_that_outgrow_the_budget_after_admission_are_closed() {
 
 #[tokio::test]
 async fn withheld_results_publish_once_their_revision_is_durable() {
-    let mut watches = Watches::new(Revision(0));
+    let mut watches = Watches::new(Revision(0), &Budgets::testing());
     let receiver = subscribe(&mut watches);
     let initial = watches.next_job(|| view(0)).unwrap();
     watches.complete(&initial, Ok("0".into()), reads());
@@ -268,10 +268,10 @@ fn subscription_reruns_get_a_turn_under_continuous_foreground_queries() {
         Box::new(crate::tests::open(&directory)),
         events,
         crate::ActionEffects::new("test".into()).unwrap(),
-        crate::limits::ACTION_BYTES,
+        crate::limits::Budgets::testing(),
         (1, 1),
         Arc::default(),
-        Arc::new(Semaphore::new(crate::limits::REQUEST_BYTES)),
+        Arc::new(Semaphore::new(crate::limits::Budgets::testing().requests)),
     )
     .unwrap();
     let (reply, registered) = request();
@@ -337,7 +337,7 @@ fn subscription_reruns_get_a_turn_under_continuous_foreground_queries() {
 
 #[tokio::test]
 async fn position_advances_follow_where_published_results_hold() {
-    let mut watches = Watches::new(Revision(0));
+    let mut watches = Watches::new(Revision(0), &Budgets::testing());
     let receiver = subscribe(&mut watches);
     let initial = watches.next_job(|| view(0)).unwrap();
     watches.complete(&initial, Ok("0".into()), reads());

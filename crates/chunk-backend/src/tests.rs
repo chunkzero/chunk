@@ -72,13 +72,17 @@ fn value(update: &Update) -> Value {
 
 pub(crate) fn open(directory: &tempfile::TempDir) -> SqliteStore {
     let mut store = SqliteStore::open(directory.path().join("data.db"), "test").unwrap();
-    let schema: DatabaseSchema = serde_json::from_value(json!({"profiles": {"fields": {
+    store.apply_schema(&schema()).unwrap();
+    store
+}
+
+/// The `profiles` table [`SOURCE`] reads and writes.
+pub(crate) fn schema() -> DatabaseSchema {
+    serde_json::from_value(json!({"profiles": {"fields": {
         "coins": {"schema": {"type": "integer"}, "optional": true},
         "selected": {"schema": {"type": "string"}, "optional": true}
     }, "indexes": {"by_coins": ["coins"]}}}))
-    .unwrap();
-    store.apply_schema(&schema).unwrap();
-    store
+    .unwrap()
 }
 
 pub(crate) async fn pending<F: Future>(mut future: Pin<&mut F>) {
@@ -111,8 +115,8 @@ struct ControlledStore {
     attempts: Option<std::sync::Arc<std::sync::Mutex<Vec<Value>>>>,
     /// Holds the first scheduling command, keeping the commit thread busy.
     scheduling: Option<mpsc::Receiver<()>>,
-    /// Sends shared writes to the inner store whole, reporting each one and
-    /// rejecting the commit of operation `rejected` with `Capacity`.
+    /// Sends shared writes to the inner store whole, reporting each one, rejecting the commit of operation `rejected`
+    /// as invalid and refusing that of operation `full` for capacity.
     batched: bool,
     /// Holds the first shared write that contains a commit.
     batch: Option<mpsc::Receiver<()>>,
@@ -179,9 +183,16 @@ impl ControlledStore {
         }
         let (mut results, mut run) = (Vec::new(), Vec::new());
         for request in requests {
-            if matches!(&request, Request::Commit { commit, .. } if commit.operation.id == "rejected") {
+            let refused = match &request {
+                Request::Commit { commit, .. } if commit.operation.id == "rejected" => {
+                    Some(chunk_store::Error::Invalid("injected rejection"))
+                }
+                Request::Commit { commit, .. } if commit.operation.id == "full" => Some(chunk_store::Error::Capacity),
+                _ => None,
+            };
+            if let Some(error) = refused {
                 results.extend(self.write(std::mem::take(&mut run)));
-                results.push(Err(chunk_store::Error::Capacity));
+                results.push(Err(error));
             } else {
                 run.push(request);
             }
@@ -209,7 +220,7 @@ impl Storage for ControlledStore {
                 Request::Prepare { operation, context } => {
                     self.prepare_operation(&operation, context).map(Reply::Prepared)
                 }
-                Request::Commit { commit, intents } => self.commit_with_jobs(commit, intents).map(Reply::Committed),
+                Request::Commit { commit, intents, .. } => self.commit_with_jobs(commit, intents).map(Reply::Committed),
             };
             let stop = result.as_ref().is_err_and(|error| !error.rejected());
             results.push(result);
@@ -320,7 +331,7 @@ impl Storage for ControlledStore {
             let _ = gate.recv();
         }
         if self.rejected && index == 0 {
-            return Err(chunk_store::Error::Capacity);
+            return Err(chunk_store::Error::Invalid("injected rejection"));
         }
         let outcome = self.inner.commit(commit)?;
         if self.ambiguous && index == 0 {
@@ -367,7 +378,10 @@ impl Harness {
             rejected,
             ..ControlledStore::new(store, notices)
         };
-        let backend = Backend::new("local".into(), Box::new(store)).unwrap();
+        // Request memory holds about 67 replies of 1 MB.
+        let budgets = crate::Budgets { requests: 64 << 20, ..crate::Budgets::testing() };
+        let effects = crate::ActionEffects::new("local".into()).unwrap();
+        let backend = Backend::with_budgets("local".into(), Box::new(store), effects, budgets).unwrap();
         backend.register(id(), crate::tests::module(SOURCE), Limits::default()).await.unwrap();
         Self { controls: Controls { prepares, commits, notices: receiver }, backend, directory, base }
     }
@@ -457,7 +471,7 @@ async fn query_replies_waiting_for_a_stalled_commit_hold_request_memory() {
     let mut stalled = Box::pin(harness.backend.mutate("stalled".into(), call("bump", json!({"id": "p"}))));
     pending(stalled.as_mut()).await;
     assert_eq!(harness.controls.notices.recv().await.unwrap(), Notice::Commit(0));
-    // Each 1 MB reply reads the staged write, so it waits for the commit; 64 MiB holds about 67.
+    // Each 1 MB reply reads the staged write, so it waits for the commit; the harness's 64 MiB holds about 67.
     let queries: Vec<_> = (0..100)
         .map(|_| {
             let backend = harness.backend.clone();
@@ -536,10 +550,10 @@ async fn system_post_commit_snapshot_failure_stops_lane_and_app_calls() {
     let key = DocumentKey::new("chunk_claims", "claim").unwrap();
     let document = json!({"player": "alex"});
     let write = chunk_store::Write { key: key.clone(), value: Some(document.clone()) };
-    let _ = system.commit(move |_| Ok(vec![write]));
+    let _ = system.commit(0, move |_| Ok(vec![write]));
 
     // A second lane request also waits until the first request's engine event has been sent.
-    let next = system.commit(|_| Ok(Vec::new()));
+    let next = system.commit(0, |_| Ok(Vec::new()));
     let stopped = system.stopped();
     let query = backend.query(call("get", json!({"id": "p"}))).await;
     drop(system);
@@ -586,9 +600,9 @@ async fn fatal_system_commit_failure_stops_lane_and_app_calls() {
         key: DocumentKey::new("chunk_claims", "claim").unwrap(),
         value: Some(json!({"player": "alex"})),
     };
-    assert!(system.commit(move |_| Ok(vec![write])).is_err());
+    assert!(system.commit(0, move |_| Ok(vec![write])).is_err());
     // The commit thread handles this after it notified the engine of the first failure.
-    assert!(matches!(system.commit(|_| Ok(Vec::new())), Err(Error::CommitFailed)));
+    assert!(matches!(system.commit(0, |_| Ok(Vec::new())), Err(Error::CommitFailed)));
     assert!(system.stopped());
     assert!(matches!(backend.query(call("get", json!({"id": "p"}))).await, Err(Error::CommitFailed)));
 }

@@ -55,6 +55,17 @@ pub trait ObjectStorage: Send + Sync {
     /// Reports transport or storage failures.
     fn put(&self, key: &str, bytes: Vec<u8>) -> io::Result<()>;
 
+    /// Stores `parts`, concatenated, at `key`. Storage that can upload each part as it comes holds only one at a time.
+    /// # Errors
+    /// Reports failures reading `parts`, transport or storage failures.
+    fn put_parts(&self, key: &str, parts: &mut dyn Iterator<Item = io::Result<Vec<u8>>>) -> io::Result<()> {
+        let mut bytes = Vec::new();
+        for part in parts {
+            bytes.extend(part?);
+        }
+        self.put(key, bytes)
+    }
+
     /// Stores `bytes` only if `key` is absent, atomically, reporting whether it did.
     /// # Errors
     /// Reports transport or storage failures.
@@ -63,6 +74,13 @@ pub trait ObjectStorage: Send + Sync {
     /// # Errors
     /// Reports missing objects, transport or storage failures.
     fn get(&self, key: &str) -> io::Result<Vec<u8>>;
+
+    /// Writes the object at `key` to `writer`. Storage that can stream it holds only a bounded part at a time.
+    /// # Errors
+    /// Reports missing objects, transport, storage or write failures.
+    fn get_into(&self, key: &str, writer: &mut dyn io::Write) -> io::Result<()> {
+        writer.write_all(&self.get(key)?)
+    }
 
     /// Lists every object below the `prefix` directory.
     /// # Errors
@@ -128,12 +146,19 @@ pub struct Replication {
     snapshot_bytes: u64,
     retention: Duration,
     fence_interval: Duration,
+    /// The size of each part a snapshot uploads in, which bounds the memory an upload holds.
+    part_bytes: usize,
+    /// Bytes per second uploads may average, beyond a one-second burst; unset uploads as fast as storage takes them.
+    upload_rate: Option<u64>,
+    /// Log bytes not yet uploaded past which the store reports it [lags](ReplicationProgress::lagging).
+    lag_limit: u64,
 }
 
 impl Replication {
     /// Uploads within about five seconds of a commit, snapshots after 720
     /// segments or 64 MiB of segments, checks ownership every 10 seconds and
-    /// keeps superseded objects for 7 days.
+    /// keeps superseded objects for 7 days. Snapshots upload in 8 MiB parts. Uploads are unpaced, and the store
+    /// lags once 256 MiB of its log waits for upload.
     #[must_use]
     pub fn new(storage: Arc<dyn ObjectStorage>) -> Self {
         Self {
@@ -144,7 +169,23 @@ impl Replication {
             snapshot_bytes: 64 * 1024 * 1024,
             retention: Duration::from_hours(7 * 24),
             fence_interval: Duration::from_secs(10),
+            part_bytes: 8 * 1024 * 1024,
+            upload_rate: None,
+            lag_limit: 256 * 1024 * 1024,
         }
+    }
+
+    /// Paces uploads to average `bytes_per_second`, beyond a one-second burst. Flushes aren't paced, so suspend and
+    /// shutdown finish promptly.
+    #[must_use]
+    pub fn with_upload_rate(self, bytes_per_second: u64) -> Self {
+        Self { upload_rate: Some(bytes_per_second.max(1)), ..self }
+    }
+
+    /// Reports the store [lagging](ReplicationProgress::lagging) while more than `bytes` of its log waits for upload.
+    #[must_use]
+    pub fn with_lag_limit(self, bytes: u64) -> Self {
+        Self { lag_limit: bytes, ..self }
     }
 
     /// Keeps snapshots and segments for `retention` after a newer snapshot
@@ -207,6 +248,7 @@ impl Replicator {
                 committed,
                 uploaded: stored,
                 pending_since: (committed > stored).then(Instant::now),
+                lag_limit: replication.lag_limit,
                 ..State::default()
             }),
             changed: Condvar::new(),
@@ -275,9 +317,16 @@ impl Replicator {
 
 /// How far the uploader got, without waiting for it.
 #[derive(Clone)]
-pub struct ReplicationProgress(Arc<Shared>);
+pub struct ReplicationProgress(pub(crate) Arc<Shared>);
 
 impl ReplicationProgress {
+    /// Whether more of the log waits for upload than the replication's lag limit allows.
+    #[must_use]
+    pub fn lagging(&self) -> bool {
+        let state = self.0.lock();
+        state.lag > state.lag_limit
+    }
+
     /// Whether every transaction committed so far is in object storage. A fenced store's never are.
     #[must_use]
     pub fn flushed(&self) -> bool {
@@ -311,6 +360,9 @@ struct State {
     uploaded: u64,
     pending_since: Option<Instant>,
     pending_bytes: usize,
+    /// Bytes of log entries committed and not yet uploaded.
+    lag: u64,
+    lag_limit: u64,
     flush: bool,
     failures: u64,
     error: String,
@@ -349,6 +401,7 @@ impl Shared {
         let mut state = self.lock();
         state.committed = sequence;
         state.pending_bytes += bytes;
+        state.lag += bytes as u64;
         state.pending_since.get_or_insert_with(Instant::now);
         self.changed.notify_all();
     }

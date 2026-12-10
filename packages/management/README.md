@@ -37,7 +37,7 @@ bun src/main.ts
 | `DOCKER_HOST`                          | `unix:///var/run/docker.sock` | The Docker or Podman API socket machines run on; only `unix://` works.                                      |
 | `CHUNK_MACHINE_NETWORK`                | `chunk`                       | The container network machines join; created when missing.                                                  |
 | `CHUNK_MACHINE_MANAGEMENT_URL`         | `$CHUNK_PUBLIC_URL`           | How machines reach this service, including release downloads.                                               |
-| `CHUNK_CORE_MEMORY_MIB`                | `1024`                        | Memory for each core machine; it gets one CPU per 2 GiB, at least one.                                      |
+| `CHUNK_CORE_MEMORY_MIB`                | `256`                         | Memory for each core machine, which core sizes its budgets to; it gets one CPU per 2 GiB, at least one.     |
 | `CHUNK_CORE_PORT`                      | `7070`                        | The port core listens on for the environment's other machines.                                              |
 | `CHUNK_MACHINE_TRUSTED_EDGES`          | unset                         | Edge IPs or CIDRs, comma-separated, that core and gateway machines accept PROXY headers from.               |
 | `CHUNK_MACHINE_OFFLINE_LOGINS`         | unset                         | `1` lets anyone join under any name, unauthenticated. Insecure; for tests only.                             |

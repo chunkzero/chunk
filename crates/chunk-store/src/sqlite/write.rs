@@ -29,6 +29,8 @@ struct PreparedWrite<'a> {
 pub(super) struct Prepared<'a> {
     writes: Vec<PreparedWrite<'a>>,
     pub result: String,
+    /// The bytes of the writes' keys and documents, and of the result.
+    pub bytes: usize,
 }
 
 impl<'a> Prepared<'a> {
@@ -81,7 +83,7 @@ impl<'a> Prepared<'a> {
         if result.len() > MAX_DOCUMENT_BYTES {
             return Err(Error::Capacity);
         }
-        Ok(Self { writes, result })
+        Ok(Self { writes, bytes: commit_bytes + result.len(), result })
     }
 
     /// Called inside the same transaction as the revision and operation outcome.
@@ -130,13 +132,14 @@ pub(super) fn commit(
     schema: &DatabaseSchema,
     commit: Commit,
     intents: &[JobIntent],
-    limits: &super::jobs::JobLimits,
+    (limits, max_pages): (&super::jobs::JobLimits, Option<u64>),
     now: i64,
 ) -> Result<Outcome> {
     if let Some(outcome) = outcome(connection, &commit.operation)? {
         return Ok(outcome);
     }
     let prepared = Prepared::new(&commit, schema)?;
+    room(connection, max_pages, prepared.bytes)?;
     let current = super::revision::current(connection)?;
     if current != commit.expected {
         return Err(Error::Conflict { expected: commit.expected, actual: current });
@@ -152,6 +155,19 @@ pub(super) fn commit(
     )?;
     connection.execute("DELETE FROM _chunk_retry_contexts WHERE operation_id = ?1", [&commit.operation.id])?;
     Ok(Outcome { revision: next, result: commit.result })
+}
+
+/// Refuses a write of `bytes` that might grow the database past `max_pages`: its rows, their index entries and its log
+/// entry may each take about that much.
+pub(super) fn room(connection: &Connection, max_pages: Option<u64>, bytes: usize) -> Result<()> {
+    let Some(max_pages) = max_pages else { return Ok(()) };
+    let pragma = |name| connection.pragma_query_value(None, name, |row| row.get::<_, u64>(0));
+    let (pages, free, page) = (pragma("page_count")?, pragma("freelist_count")?, pragma("page_size")?);
+    let needed = 3 * bytes as u64 / page.max(1) + 8;
+    if pages.saturating_sub(free) + needed > max_pages {
+        return Err(Error::Capacity);
+    }
+    Ok(())
 }
 
 pub(super) fn outcome(connection: &Connection, operation: &Operation) -> Result<Option<Outcome>> {

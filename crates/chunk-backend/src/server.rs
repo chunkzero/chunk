@@ -31,6 +31,10 @@ pub struct Config {
     pub fork: Option<chunk_store::ForkSource>,
     /// Where deployments' modules run.
     pub executor: crate::Executor,
+    /// The memory [`crate::Budgets`] share; unset, or when higher, the machine's or the process's cgroup's.
+    pub memory: Option<usize>,
+    /// The most the database file may grow to; unset, it grows with the disk.
+    pub database_bytes: Option<u64>,
 }
 
 /// Starts the backend, publishes readiness, and runs until `stop` or until another store fences this one, then stops
@@ -48,7 +52,7 @@ pub async fn run(config: Config, ready: oneshot::Sender<Ready>, stop: Cancellati
             chunk_service::private_file(&database)?;
         }
         let environment = &config.environment;
-        let (store, replicator) = match (config.replication, &config.fork) {
+        let (mut store, replicator) = match (config.replication, &config.fork) {
             (Some(replication), fork) => {
                 let (store, replicator) = match fork {
                     Some(fork) => chunk_store::SqliteStore::open_forked(database, environment, replication, fork),
@@ -60,10 +64,16 @@ pub async fn run(config: Config, ready: oneshot::Sender<Ready>, stop: Cancellati
             (None, Some(_)) => return Err(io::Error::other("a fork needs log replication")),
             (None, None) => (chunk_store::SqliteStore::open(database, environment).map_err(io::Error::other)?, None),
         };
+        let budgets = crate::Budgets::detect(config.memory);
+        store.set_job_limits(budgets.job_limits());
+        store.set_cache_bytes(budgets.cache).map_err(io::Error::other)?;
+        if let Some(bytes) = config.database_bytes {
+            store.set_max_bytes(bytes).map_err(io::Error::other)?;
+        }
         let effects = crate::ActionEffects::new(config.environment.clone()).map_err(io::Error::other)?;
         let effects = effects.with_vars(config.vars).with_secrets(config.secrets).with_executor(config.executor);
         let backend =
-            Backend::with_action_effects(config.environment, Box::new(store), effects).map_err(io::Error::other)?;
+            Backend::with_budgets(config.environment, Box::new(store), effects, budgets).map_err(io::Error::other)?;
         Ok((backend, bundle, replicator))
     })
     .await

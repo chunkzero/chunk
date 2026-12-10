@@ -127,6 +127,7 @@ pub(super) async fn start(settings: &Settings, staged: Staged, reporter: &Report
         replication: None,
         fork: None,
         executor: chunk_backend::Executor::InProcess,
+        limits: chunk_environment::CoreLimits::default(),
     };
     let core = Core::start(config, || {
         reporter.done("Backend", "embedded");

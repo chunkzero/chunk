@@ -131,7 +131,7 @@ function machinesOf(env: Env, publicUrl: string): Machines | undefined {
     image,
     jvmImage,
     managementUrl: env.CHUNK_MACHINE_MANAGEMENT_URL ?? publicUrl,
-    coreMemoryMib: positive(env, "CHUNK_CORE_MEMORY_MIB", 1024),
+    coreMemoryMib: positive(env, "CHUNK_CORE_MEMORY_MIB", 256),
     corePort: positive(env, "CHUNK_CORE_PORT", 7070),
     trustedEdges: env.CHUNK_MACHINE_TRUSTED_EDGES || undefined,
     offlineLogins: env.CHUNK_MACHINE_OFFLINE_LOGINS === "1",

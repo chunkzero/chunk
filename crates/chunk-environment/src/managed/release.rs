@@ -31,18 +31,65 @@ pub(super) struct Store {
     aot: PathBuf,
     claims: Claims,
     kept: Arc<Archives>,
+    quota: Option<Quota>,
 }
 
 impl Store {
-    pub(super) fn new(state: &Path, kept: Arc<Archives>) -> Self {
+    /// Keeps releases under `state`, refusing downloads past `quota` bytes of the state directory outside the backend.
+    pub(super) fn new(state: &Path, kept: Arc<Archives>, quota: Option<u64>) -> Self {
         Self {
             releases: state.join("releases"),
             archives: state.join("archives"),
             aot: state.join("aot"),
             claims: Claims::default(),
             kept,
+            quota: quota.map(|bytes| Quota { state: state.into(), bytes }),
         }
     }
+
+    pub(super) fn quota(&self) -> Option<&Quota> {
+        self.quota.as_ref()
+    }
+}
+
+/// What core's files may take of the state directory: everything in it but the backend's store, which the database's
+/// own limit bounds.
+pub(super) struct Quota {
+    state: PathBuf,
+    bytes: u64,
+}
+
+impl Quota {
+    /// Fails unless `incoming` more bytes of `what` fit beside the files the state directory holds.
+    pub(super) async fn admit(&self, incoming: u64, what: &str) -> io::Result<()> {
+        let state = self.state.clone();
+        let used = blocking(move || files_size(&state, Some(&state.join("backend")))).await?;
+        if used.saturating_add(incoming) > self.bytes {
+            return Err(io::Error::other(format!(
+                "the {what} take {incoming} bytes, but core's disk quota for files leaves {} of {}",
+                self.bytes.saturating_sub(used),
+                self.bytes
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// The bytes of the files under `path`, leaving out `skipped`.
+fn files_size(path: &Path, skipped: Option<&Path>) -> io::Result<u64> {
+    let mut total = 0;
+    for entry in entries(path)? {
+        if Some(entry.as_path()) == skipped {
+            continue;
+        }
+        let metadata = match fs::symlink_metadata(&entry) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        total += if metadata.is_dir() { files_size(&entry, None)? } else { metadata.len() };
+    }
+    Ok(total)
 }
 
 /// The digest a kept archive was verified against.
@@ -121,6 +168,10 @@ pub(super) async fn load(
     let (release, claim) = if let Some(release) = reused {
         (release, claim)
     } else {
+        if let Some(quota) = &store.quota {
+            // The archive is kept beside its unpacked install, whose JARs are already compressed.
+            quota.admit(artifact.size_bytes.saturating_mul(2), "release archive and its install").await?;
+        }
         let staged = Staged(store.archives.join(format!(".{}.tar.gz", uuid::Uuid::new_v4())));
         tokio::select! {
             downloaded = download(client, artifact, &staged.0) => downloaded?,

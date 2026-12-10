@@ -11,7 +11,6 @@ use serde_json::{Map, Value};
 use super::Actor;
 use crate::{
     Error, Limit, Result,
-    limits::MUTATION_BYTES,
     migrations::{Direction, transform},
 };
 
@@ -25,9 +24,9 @@ pub(super) struct Budget {
 }
 
 impl Budget {
-    /// A budget for a request that already holds `used` of the mutation memory budget.
-    pub fn new(used: usize) -> Self {
-        Self { deadline: Instant::now() + SYNC_DEADLINE, bytes: MUTATION_BYTES.saturating_sub(used) }
+    /// A budget for a request that already holds `used` of the mutation memory budget `total`.
+    pub fn new(total: usize, used: usize) -> Self {
+        Self { deadline: Instant::now() + SYNC_DEADLINE, bytes: total.saturating_sub(used) }
     }
 }
 

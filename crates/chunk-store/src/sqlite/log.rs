@@ -25,6 +25,10 @@ impl Log {
     pub fn new(shared: Arc<Shared>, pruned: u64) -> Self {
         Self { shared, pruned }
     }
+
+    pub fn progress(&self) -> crate::ReplicationProgress {
+        crate::ReplicationProgress(self.shared.clone())
+    }
 }
 
 /// Runs `change` in an immediate transaction. With a log, a transaction that
@@ -36,7 +40,18 @@ pub(super) fn write<T>(
     statements: &[String],
     change: impl FnOnce(&Transaction<'_>) -> Result<T>,
 ) -> Result<T> {
-    stage(connection, log, statements, change)?.commit()
+    stage(connection, log, statements, change).and_then(Staged::commit).map_err(capacity)
+}
+
+/// Whether `error` is SQLite's full database, which `max_page_count` or the disk caused.
+pub(super) fn full(error: &Error) -> bool {
+    matches!(error, Error::Sqlite(rusqlite::Error::SqliteFailure(failure, _))
+        if failure.code == rusqlite::ErrorCode::DiskFull)
+}
+
+/// [`Error::Capacity`] for a full database, which a failed write leaves rolled back.
+pub(super) fn capacity(error: Error) -> Error {
+    if full(&error) { Error::Capacity } else { error }
 }
 
 /// Like [`write`], but a failure that is not a rejection and left no
@@ -50,6 +65,7 @@ pub(super) fn write_or_roll_back<T>(
 ) -> Result<T> {
     stage(connection, log, statements, change)
         .map_err(|error| {
+            let error = capacity(error);
             if error.rejected() || matches!(error, Error::Fenced) || !connection.is_autocommit() {
                 error
             } else {
@@ -57,6 +73,7 @@ pub(super) fn write_or_roll_back<T>(
             }
         })?
         .commit()
+        .map_err(capacity)
 }
 
 /// A write transaction holding its changes and log entry, not yet committed.

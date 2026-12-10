@@ -230,7 +230,7 @@ impl<'a> Managed<'a> {
             secrets: Mutex::new(registration.secrets),
             forked: registration.forked,
             environment: registration.environment,
-            releases: release::Store::new(state, core.archives().clone()),
+            releases: release::Store::new(state, core.archives().clone(), core.file_quota()),
             assets: core.asset_store(),
             asset_loads: tokio::sync::RwLock::default(),
             asset_loads_finished: Arc::default(),
@@ -551,7 +551,8 @@ impl<'a> Managed<'a> {
             return false;
         }
         let loading = self.begin_asset_load().await;
-        match assets::restore(&self.client, &self.assets, desired.assets.as_ref(), &loading.done, cancel).await {
+        let quota = self.releases.quota();
+        match assets::restore(&self.client, &self.assets, desired.assets.as_ref(), quota, &loading.done, cancel).await {
             Ok(restored) => restored.is_some(),
             Err(error) => {
                 tracing::warn!(%error, deployment = %desired.deployment_id, "cannot restore the deployment's assets");
@@ -569,8 +570,14 @@ impl<'a> Managed<'a> {
             return Ok(false);
         };
         let loading = self.begin_asset_load().await;
-        let revision =
-            assets::load(&self.client, &self.assets, desired.assets.as_ref(), loaded.assets(), &loading.done, cancel);
+        let revision = assets::load(
+            &self.client,
+            &self.assets,
+            (desired.assets.as_ref(), loaded.assets()),
+            self.releases.quota(),
+            &loading.done,
+            cancel,
+        );
         let Some(revision) = revision.await? else {
             return Ok(false);
         };

@@ -228,7 +228,7 @@ pub trait Storage: Send {
                 Request::Prepare { operation, context } => {
                     self.prepare_operation(&operation, context).map(Reply::Prepared)
                 }
-                Request::Commit { commit, intents } => self.commit_with_jobs(commit, intents).map(Reply::Committed),
+                Request::Commit { commit, intents, .. } => self.commit_with_jobs(commit, intents).map(Reply::Committed),
             };
             let stop = result.as_ref().is_err_and(|error| !error.rejected());
             results.push(result);
@@ -241,12 +241,26 @@ pub trait Storage: Send {
 
     /// Advances on every restore, so `(epoch, revision)` identifies a commit across restores.
     fn epoch(&self) -> Epoch;
+
+    /// How far replication of the log got, when the store replicates it.
+    fn replication(&self) -> Option<ReplicationProgress> {
+        None
+    }
 }
 
 /// A durable write that may share a transaction and fsync with others.
 pub enum Request {
-    Prepare { operation: Operation, context: RetryContext },
-    Commit { commit: Commit, intents: Vec<JobIntent> },
+    Prepare {
+        operation: Operation,
+        context: RetryContext,
+    },
+    /// A `system` commit writes only system tables and may use the room [`SqliteStore::set_max_bytes`] keeps from app
+    /// writes.
+    Commit {
+        commit: Commit,
+        intents: Vec<JobIntent>,
+        system: bool,
+    },
 }
 
 #[derive(Debug)]

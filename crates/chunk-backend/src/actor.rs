@@ -157,6 +157,10 @@ pub(crate) struct Actor {
     /// System commits acknowledged so far.
     system: u64,
     failure: Option<Error>,
+    /// Admitted mutations plus staged writes, results and replaced values may hold this much.
+    mutation_budget: usize,
+    /// Mutations are refused while the log lags behind object storage.
+    replication: Option<chunk_store::ReplicationProgress>,
 }
 
 impl Actor {
@@ -164,12 +168,13 @@ impl Actor {
         store: Box<dyn Storage>,
         events: mpsc::Sender<Event>,
         effects: crate::ActionEffects,
-        action_bytes: usize,
+        budgets: crate::Budgets,
         (readers, writers): (usize, usize),
         queue: Arc<EngineQueue>,
         memory: Arc<tokio::sync::Semaphore>,
     ) -> Result<Self> {
-        let (committer, initial) = Committer::new(store, events.clone())?;
+        let replication = store.replication();
+        let (committer, initial) = Committer::new(store, events.clone(), budgets.system)?;
         let crate::commit::Initial { snapshot, deployments, jobs: scheduled, stored, retiring } = initial;
         let work = readiness::Work::new(stored);
         let mut engine = Engine::new()?;
@@ -203,9 +208,9 @@ impl Actor {
         Ok(Self {
             scheduled: jobs::Scheduled::new(scheduled),
             timer: tokio::runtime::Builder::new_current_thread().enable_time().build()?,
-            actions: actions::Actions::new(events, uuid::Uuid::new_v4().to_string(), effects, action_bytes),
+            actions: actions::Actions::new(events, uuid::Uuid::new_v4().to_string(), effects, &budgets),
             recovering: false,
-            watches: watches::Watches::new(snapshot.revision),
+            watches: watches::Watches::new(snapshot.revision, &budgets),
             engine,
             loader,
             readers,
@@ -226,7 +231,7 @@ impl Actor {
             committer,
             outstanding: 0,
             mutations: BTreeMap::new(),
-            occ: occ::Occ::default(),
+            occ: occ::Occ::new(budgets.history),
             pending: VecDeque::new(),
             pending_bytes: 0,
             deferred: VecDeque::new(),
@@ -234,6 +239,8 @@ impl Actor {
             memory,
             system: 0,
             failure: None,
+            mutation_budget: budgets.mutations,
+            replication,
         })
     }
 

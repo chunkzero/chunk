@@ -13,25 +13,84 @@ use crate::{Error, Result};
 pub(crate) const QUEUE_WAIT: Duration = Duration::from_millis(500);
 /// Admitted requests, including replies waiting for durability, charge their input plus this.
 pub(crate) const REQUEST_OVERHEAD: usize = 1024;
-pub(crate) const REQUEST_BYTES: usize = 64 * 1024 * 1024;
-/// Subscribed calls and their latest results.
-pub(crate) const SUBSCRIPTION_BYTES: usize = 256 * 1024 * 1024;
-/// Admitted mutations plus staged writes, results and replaced values.
-pub(crate) const MUTATION_BYTES: usize = 32 * 1024 * 1024;
-/// The heap limit of each function's instance, which each live action reserves from the live-action budget.
+/// The heap limit of each function's instance, which each live action reserves from the live-action budget when it
+/// runs in process.
 pub const ACTION_HEAP_BYTES: usize = chunk_contract::MODULE_HEAP_BYTES;
-/// The live-action budget is [`action_bytes`], never less than this.
-pub(crate) const ACTION_BYTES: usize = 256 * 1024 * 1024;
-/// Live actions may reserve 1/`ACTION_SHARE` of the machine's memory. Core may share the machine with Minecraft servers,
-/// and each instance also holds scriptc's shadow stack beyond its reservation.
-const ACTION_SHARE: usize = 8;
-/// Outgoing sync messages, from encoding until the transport frees them. The budget is [`send_bytes`], never less than
-/// this.
-pub(crate) const SEND_BYTES: usize = 128 * 1024 * 1024;
-/// Outgoing sync messages may hold 1/`SEND_SHARE` of the machine's memory.
-const SEND_SHARE: usize = 16;
-/// Retained action outcomes, live actions and prepared action identities; outcomes give way first.
-pub(crate) const RETAINED_BYTES: usize = 64 * 1024 * 1024;
+/// What each live action reserves when it runs on a function runner: its inputs, effects and results in flight.
+pub(crate) const REMOTE_ACTION_BYTES: usize = 1024 * 1024;
+/// The memory figure budgets come from when neither a configured limit nor the machine's memory is known.
+const UNKNOWN_MEMORY: usize = 2 * 1024 * 1024 * 1024;
+const MIB: usize = 1024 * 1024;
+/// One mutation may write 8 MiB and replace as much, plus its input and result.
+const MUTATION_FLOOR: usize = 20 * MIB;
+
+/// The memory budgets of one environment's backend, each a share of one memory figure with a low floor. Together the
+/// shares take 39/64 of the figure, so the process's own heap, buffers and allocator overhead fit in the rest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Budgets {
+    /// Admitted requests and replies waiting for durability: 1/16, at least 4 MiB.
+    pub requests: usize,
+    /// Admitted mutations plus staged writes, results and replaced values: 1/16, at least 20 MiB.
+    pub mutations: usize,
+    /// Subscribed calls and their latest results: 1/8, at least 8 MiB.
+    pub subscriptions: usize,
+    /// Live actions: 1/8. Each reserves its heap in process or [`REMOTE_ACTION_BYTES`] on a runner, and one always fits.
+    pub actions: usize,
+    /// Outgoing sync messages, from encoding until the transport frees them: 1/16, at least 4 MiB.
+    pub sends: usize,
+    /// Retained action outcomes, live actions and prepared action identities: 1/32, at least 2 MiB.
+    pub retained: usize,
+    /// Commits kept to validate running mutations, before they collapse to tables: 1/64, at least 1 MiB.
+    pub history: usize,
+    /// Commits a subscription batch logs in full: 1/64, at least 1 MiB.
+    pub recent: usize,
+    /// Scheduled job records the store keeps, which the backend holds in memory: 1/32, at least 2 MiB.
+    pub jobs: usize,
+    /// System writes queued for the commit thread: 1/64, at least 1 MiB.
+    pub system: usize,
+    /// SQLite's page caches across the store's connections: 1/16, at least 2 MiB.
+    pub cache: usize,
+}
+
+impl Budgets {
+    #[must_use]
+    pub fn new(memory: usize) -> Self {
+        let share = |sixty_fourths: usize, floor: usize| (memory / 64 * sixty_fourths).max(floor);
+        Self {
+            requests: share(4, 4 * MIB),
+            mutations: share(4, MUTATION_FLOOR),
+            subscriptions: share(8, 8 * MIB),
+            actions: share(8, 0),
+            sends: share(4, 4 * MIB),
+            retained: share(2, 2 * MIB),
+            history: share(1, MIB),
+            recent: share(1, MIB),
+            jobs: share(2, 2 * MIB),
+            system: share(1, MIB),
+            cache: share(4, 2 * MIB),
+        }
+    }
+
+    /// Budgets from the lowest of `configured`, the machine's memory and the process's cgroup limit, or 2 GiB when
+    /// none is known.
+    #[must_use]
+    pub fn detect(configured: Option<usize>) -> Self {
+        let machine = machine_memory(|path| std::fs::read_to_string(path));
+        Self::new(configured.into_iter().chain(machine).min().unwrap_or(UNKNOWN_MEMORY))
+    }
+
+    /// The budgets tests run with: those of a 2 GiB machine.
+    #[cfg(test)]
+    pub(crate) fn testing() -> Self {
+        Self::new(2 * 1024 * MIB)
+    }
+
+    /// The job records the store keeps: one per 2 KiB of [`Self::jobs`], at most 20,000.
+    #[must_use]
+    pub fn job_limits(&self) -> chunk_store::JobLimits {
+        chunk_store::JobLimits { jobs: (self.jobs / 2048).min(20_000), bytes: self.jobs }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Limit {
@@ -41,20 +100,24 @@ pub enum Limit {
     ReadQueue,
     #[error("mutations waited over 500 ms to prepare, execute or commit")]
     CommitQueue,
-    #[error("admitted requests reached 64 MiB")]
+    #[error("admitted requests reached their memory budget")]
     RequestMemory,
-    #[error("pending mutations reached 32 MiB")]
+    #[error("pending mutations reached their memory budget")]
     MutationMemory,
-    #[error("subscriptions reached 256 MiB")]
+    #[error("subscriptions reached their memory budget")]
     SubscriptionMemory,
     #[error("live actions reached their engine heap budget and queued actions filled the queue or waited over 500 ms")]
     ActionMemory,
     #[error("outgoing sync messages reached their memory budget")]
     SendMemory,
-    #[error("live actions and prepared action identities reached 64 MiB of retention")]
+    #[error("live actions and prepared action identities reached their retention budget")]
     Retention,
     #[error("scheduled jobs reached the store's job budget; retry once jobs finish or expire")]
     Jobs,
+    #[error("queued system writes reached their memory budget")]
+    SystemMemory,
+    #[error("the log is not reaching object storage fast enough; retry once uploads catch up")]
+    Durability,
     #[error("a mutation conflicted with concurrent commits on each of its executions")]
     Contention,
 }
@@ -63,20 +126,6 @@ impl Limit {
     pub(crate) fn exceeded(self) -> Error {
         Error::Overloaded(self)
     }
-}
-
-/// The live-action budget: [`ACTION_SHARE`] of the machine's memory, or of the process's cgroup limit when lower, and
-/// [`ACTION_BYTES`] when either can't be established.
-pub(crate) fn action_bytes() -> usize {
-    machine_memory(|path| std::fs::read_to_string(path))
-        .map_or(ACTION_BYTES, |bytes| (bytes / ACTION_SHARE).max(ACTION_BYTES))
-}
-
-/// The send budget: [`SEND_SHARE`] of the machine's memory, or of the process's cgroup limit when lower, and
-/// [`SEND_BYTES`] when either can't be established.
-pub(crate) fn send_bytes() -> usize {
-    machine_memory(|path| std::fs::read_to_string(path))
-        .map_or(SEND_BYTES, |bytes| (bytes / SEND_SHARE).max(SEND_BYTES))
 }
 
 /// The machine's memory bounded by the process's cgroup limit, given a reader for `/proc` and the cgroup files.

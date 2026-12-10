@@ -14,6 +14,9 @@ use object_store::{
 use super::{Listed, ObjectStorage};
 use crate::{Error, Result};
 
+/// How much of a streamed object [`S3::get_into`] collects before each write.
+const READ_BATCH_BYTES: usize = 1 << 20;
+
 /// Where an S3-compatible bucket keeps the log.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct S3Bucket {
@@ -185,6 +188,27 @@ impl ObjectStorage for S3 {
         self.run("put", key, async move { store.put(&path, PutPayload::from(bytes)).await.map(|_| ()) })
     }
 
+    /// Uploads more than one part as a multipart upload, aborting it on failure.
+    fn put_parts(&self, key: &str, parts: &mut dyn Iterator<Item = io::Result<Vec<u8>>>) -> io::Result<()> {
+        let first = parts.next().transpose()?.unwrap_or_default();
+        let Some(second) = parts.next().transpose()? else {
+            return self.put(key, first);
+        };
+        let (store, path) = (self.store.clone(), Path::from(key));
+        let mut upload = self.run("put", key, async move { store.put_multipart(&path).await })?;
+        let uploaded = [Ok(first), Ok(second)].into_iter().chain(parts).try_for_each(|part| {
+            let part = upload.put_part(PutPayload::from(part?));
+            self.run("put", key, part)
+        });
+        match uploaded {
+            Ok(()) => self.run("put", key, async move { upload.complete().await.map(|_| ()) }),
+            Err(error) => {
+                let _ = self.run("abort", key, async move { upload.abort().await });
+                Err(error)
+            }
+        }
+    }
+
     fn create(&self, key: &str, bytes: Vec<u8>) -> io::Result<bool> {
         let (store, path) = (self.store.clone(), Path::from(key));
         self.run("create", key, async move {
@@ -200,6 +224,27 @@ impl ObjectStorage for S3 {
     fn get(&self, key: &str) -> io::Result<Vec<u8>> {
         let (store, path) = (self.store.clone(), Path::from(key));
         self.run("get", key, async move { store.get(&path).await?.bytes().await }).map(Vec::from)
+    }
+
+    /// Streams the body, holding about [`READ_BATCH_BYTES`] at a time.
+    fn get_into(&self, key: &str, writer: &mut dyn io::Write) -> io::Result<()> {
+        let (store, path) = (self.store.clone(), Path::from(key));
+        let mut body = Some(self.run("get", key, async move { Ok(store.get(&path).await?.into_stream()) })?);
+        while let Some(mut stream) = body {
+            let (rest, batch) = self.run("get", key, async move {
+                let mut batch = Vec::new();
+                while batch.len() < READ_BATCH_BYTES {
+                    let Some(chunk) = stream.try_next().await? else {
+                        return Ok((None, batch));
+                    };
+                    batch.extend_from_slice(&chunk);
+                }
+                Ok((Some(stream), batch))
+            })?;
+            writer.write_all(&batch)?;
+            body = rest;
+        }
+        Ok(())
     }
 
     fn list(&self, prefix: &str) -> io::Result<Vec<Listed>> {

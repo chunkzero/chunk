@@ -17,8 +17,6 @@ use crate::{
 
 /// Executions a mutation may take before it fails as contended.
 pub(super) const MAX_EXECUTIONS: u32 = 8;
-/// Changes the history keeps in full; beyond this it collapses to the tables they changed.
-const HISTORY_BYTES: usize = 16 * 1024 * 1024;
 /// Bookkeeping charged per logged commit beyond its changes.
 const ENTRY_BYTES: usize = 256;
 
@@ -87,6 +85,8 @@ struct History {
     /// Each logged commit by the count it brought `staged` to, with the bytes it charges.
     log: VecDeque<(u64, Commit, usize)>,
     bytes: usize,
+    /// Changes the log keeps in full; beyond this it collapses to the tables they changed.
+    limit: usize,
     /// Snapshots that executions awaiting validation read, with how many read each.
     pins: BTreeMap<u64, usize>,
 }
@@ -107,14 +107,14 @@ impl History {
         self.trim();
     }
 
-    /// Logs the next staged commit. Past [`HISTORY_BYTES`] the log collapses to the tables changed since its first
+    /// Logs the next staged commit. Past its limit the log collapses to the tables changed since its first
     /// commit, keyed by its last, which conservatively covers every change.
     fn record(&mut self, changes: Arc<[Change]>, bytes: usize) {
         self.staged += 1;
         self.log.push_back((self.staged, Commit::Changes(changes), bytes + ENTRY_BYTES));
         self.bytes += bytes + ENTRY_BYTES;
         self.trim();
-        if self.bytes > HISTORY_BYTES {
+        if self.bytes > self.limit {
             let tables: BTreeSet<_> = self.log.drain(..).flat_map(|(_, commit, _)| commit.tables()).collect();
             self.bytes = tables.iter().map(|table| table.len() + ENTRY_BYTES).sum();
             self.log.push_back((self.staged, Commit::Tables(tables), self.bytes));
@@ -154,6 +154,11 @@ pub(super) struct Occ {
 }
 
 impl Occ {
+    /// Keeps up to `history` bytes of commits in full to validate executions against.
+    pub fn new(history: usize) -> Self {
+        Self { history: History { limit: history, ..History::default() }, ..Self::default() }
+    }
+
     pub fn ready(&mut self, operation: String) {
         self.ready.push_back(operation);
     }

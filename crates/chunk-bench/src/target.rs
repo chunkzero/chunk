@@ -212,6 +212,7 @@ pub async fn core(init: &Init) -> Result<chunk_environment::Core> {
         } else {
             chunk_backend::Executor::InProcess
         },
+        limits: chunk_environment::CoreLimits::default(),
     };
     if init.config.scenario.is_backend() {
         chunk_backend::observe(backend::observe);
