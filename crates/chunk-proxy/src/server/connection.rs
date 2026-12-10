@@ -58,12 +58,12 @@ pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     .await
 }
 
-/// Reads the handshake, which must ask for status or a login.
+/// Reads the handshake, which must ask for status, a login, or a login transferred from another server.
 pub(super) async fn open<S: AsyncRead + AsyncWrite + Unpin>(stream: S) -> io::Result<Opened<S>> {
     let mut transport = Transport::new(stream);
     let handshake =
         decode_packet::<Handshake>(&transport.read_frame(INITIAL_FRAME_LIMIT).await?).map_err(invalid_data)?;
-    if !matches!(handshake.next_state.0, 1 | 2) {
+    if !matches!(handshake.next_state.0, 1..=3) {
         return Err(invalid_data("unsupported handshake intention"));
     }
     Ok(Opened { transport, handshake })
