@@ -14,6 +14,8 @@ use tokio::time::MissedTickBehavior;
 const INTERVAL: Duration = Duration::from_secs(10);
 /// How long one report may take; a lost one isn't sent again.
 const TIMEOUT: Duration = Duration::from_secs(5);
+/// How often [`Managed::publish_stats`] rewrites its file.
+const STATS_INTERVAL: Duration = Duration::from_secs(5);
 
 impl Managed<'_> {
     /// Reports [`Self::samples`] every [`INTERVAL`].
@@ -27,6 +29,25 @@ impl Managed<'_> {
                 Ok(Ok(_)) => {}
                 Ok(Err(error)) => tracing::debug!(%error, "metrics not reported"),
                 Err(_) => tracing::debug!("metrics not reported in time"),
+            }
+        }
+    }
+
+    /// Publishes the log bytes waiting for upload to `stats.json` in the state directory every [`STATS_INTERVAL`], for
+    /// the cell agent that runs this core. Best effort.
+    pub(super) async fn publish_stats(&self) -> Infallible {
+        let mut tick = tokio::time::interval(STATS_INTERVAL);
+        tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            let stats = serde_json::json!({ "upload_lag_bytes": self.core.upload_lag().unwrap_or(0) });
+            let temporary = self.stats.with_extension("json.tmp");
+            let written = async {
+                tokio::fs::write(&temporary, stats.to_string()).await?;
+                tokio::fs::rename(&temporary, &self.stats).await
+            };
+            if let Err(error) = written.await {
+                tracing::debug!(%error, "stats not published");
             }
         }
     }

@@ -87,6 +87,8 @@ pub(crate) struct Managed<'a> {
     asset_loads_finished: Arc<AtomicU64>,
     /// Where the activation management has not yet accepted is recorded.
     activation: PathBuf,
+    /// Where core publishes figures its cell's agent reports.
+    stats: PathBuf,
     core: &'a Core,
     deployments: Mutex<Deployments>,
     /// The backend retirements in flight.
@@ -225,6 +227,7 @@ impl<'a> Managed<'a> {
             asset_loads: tokio::sync::RwLock::default(),
             asset_loads_finished: Arc::default(),
             activation: state.join("managed.json"),
+            stats: state.join("stats.json"),
             core,
             deployments: Mutex::default(),
             retirements: retire::Retirements::default(),
@@ -289,6 +292,7 @@ impl<'a> Managed<'a> {
             never = self.reclaim() => match never {},
             never = self.hand_off_alarms() => match never {},
             never = self.report_metrics() => match never {},
+            never = self.publish_stats() => match never {},
             never = self.count_usage() => match never {},
             never = self.telemetry.keep_shipping() => match never {},
             error = self.reporter.keep_reporting(|| self.current(), |lease| self.superseded(lease)) => self.fenced(error),

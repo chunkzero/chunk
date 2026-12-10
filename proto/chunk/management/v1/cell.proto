@@ -1,0 +1,176 @@
+syntax = "proto3";
+
+package chunk.management.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// Called by cells with the cell's token; the token decides which cell each
+// call concerns. A cell is one machine that runs the cores management assigns
+// it, one `chunk-environment` process each. Each core still attaches to
+// management itself through EnvironmentService.
+service CellService {
+  // Registers one run of the cell's agent and streams the cell's desired
+  // cores. The first message is sent at once and later ones follow every
+  // change. Each message is complete and replaces the previous one, so an
+  // agent that reconnects applies the latest message and carries on. The
+  // server may resend an unchanged revision as a keepalive.
+  //
+  // The agent runs every core listed with running set, stops every other
+  // listed core and keeps its state directory, and stops and deletes the state
+  // directory of every core not listed. Until the first message arrives, it
+  // starts, stops and deletes nothing.
+  rpc Attach(CellServiceAttachRequest) returns (stream CellServiceAttachResponse);
+  // Reports every core the cell holds. Sent periodically and on change; each
+  // report is complete. Best effort: a lost report need not be resent.
+  rpc ReportCores(ReportCoresRequest) returns (ReportCoresResponse);
+}
+
+message CellServiceAttachRequest {
+  // Unique to one run of the agent: a restarted agent uses a new one.
+  string instance_id = 1;
+  // The environment image version the agent runs, which its cores run too.
+  string version = 2;
+  // The address the cell's cores listen at for their JVMs and gateways.
+  string private_address = 3;
+  // How the agent limits its cores' memory and CPU.
+  CellEnforcement enforcement = 4;
+}
+
+message CellServiceAttachResponse {
+  // Increases with every change.
+  uint64 revision = 1;
+  // At most one per environment.
+  repeated CellCore cores = 2;
+}
+
+// One environment's core on the cell.
+message CellCore {
+  // Letters, digits, `_` and `-`, at most 128 of them: it names the core's
+  // state directory and cgroup.
+  string environment_id = 1;
+  // Core attaches to management with it.
+  string environment_token = 2;
+  // Run the core. A listed core that isn't running keeps its state directory,
+  // as a sleeping environment's local store.
+  bool running = 3;
+  // Unique among the cell's cores.
+  CoreSlot slot = 4;
+  CoreLimits limits = 5;
+  // The function runner core runs backend functions on, `http://host:port`,
+  // with core's credential there. Empty runs them in core's process.
+  string function_runner = 6;
+  string function_runner_credential = 7;
+  // The core's other environment variables, such as
+  // CHUNK_SUSPEND_AFTER_SECONDS. The agent sets the variables this message
+  // names itself, and CHUNK_STATE, CHUNK_CORE_BIND, CHUNK_CONTROL_BIND,
+  // CHUNK_PRIVATE_ADDRESS, CHUNK_MANAGEMENT_URL and TOKIO_WORKER_THREADS;
+  // entries here with those names are ignored.
+  map<string, string> env = 8;
+}
+
+message CoreSlot {
+  // Core listens for JVMs and gateways at the cell's private address and this
+  // port, and binds its control listener to loopback at the same port.
+  uint32 port = 1;
+  // The user and group the core runs as when the agent runs as root. Never 0.
+  uint32 uid = 2;
+}
+
+// A zero field leaves that resource unlimited.
+message CoreLimits {
+  // Core's memory: the cgroup's memory.max, and what core sizes its budgets
+  // from. memory.high is set about 10% lower.
+  uint64 memory_mib = 1;
+  // Core's state directory. Core keeps within it on its own; the agent stops
+  // a core whose directory grows past it and doesn't start it again until its
+  // limits change.
+  uint64 disk_mib = 2;
+  // How fast core uploads its log, beyond a one-second burst.
+  uint64 upload_kib_per_second = 3;
+  // The core's CPU share relative to the cell's other cores, the cgroup's
+  // cpu.weight (1 to 10000). Zero uses 100.
+  uint32 cpu_weight = 4;
+  // The most CPU the core may burst to, in thousandths of a CPU.
+  uint32 cpu_max_millicpus = 5;
+}
+
+enum CellEnforcement {
+  CELL_ENFORCEMENT_UNSPECIFIED = 0;
+  // Each core runs in its own cgroup with its memory, CPU and process limits.
+  CELL_ENFORCEMENT_CGROUP = 1;
+  // The agent could not create cgroups, as in an unprivileged container, so
+  // it polls each core's resident memory and kills a core past its memory
+  // limit. CPU is not limited.
+  CELL_ENFORCEMENT_POLLING = 2;
+}
+
+message ReportCoresRequest {
+  // The instance_id of the agent's Attach.
+  string instance_id = 1;
+  // The latest desired revision the agent applied.
+  uint64 desired_revision = 2;
+  repeated CoreReport cores = 3;
+  CellEnforcement enforcement = 4;
+  // Why the agent polls instead of using cgroups; empty with cgroups.
+  string enforcement_message = 5;
+}
+
+message CoreReport {
+  string environment_id = 1;
+  CoreState state = 2;
+  // How the core's latest process ended; unset until one has.
+  CoreExit last_exit = 3;
+  // Exits in a row that the agent didn't ask for, which set its backoff.
+  uint32 failures = 4;
+  // Resident memory of the running process.
+  uint64 resident_bytes = 5;
+  // CPU time of the running process.
+  uint64 cpu_micros = 6;
+  // The state directory's size on disk, as last measured.
+  uint64 disk_bytes = 7;
+  // Committed log bytes not yet uploaded, as core last published them.
+  uint64 upload_lag_bytes = 8;
+  // Why the core can't run, for CORE_STATE_FAILED.
+  string message = 9;
+}
+
+enum CoreState {
+  CORE_STATE_UNSPECIFIED = 0;
+  CORE_STATE_RUNNING = 1;
+  // Asked to stop, and not exited yet.
+  CORE_STATE_STOPPING = 2;
+  // Not running, as desired; its state directory stays.
+  CORE_STATE_STOPPED = 3;
+  // Exited unasked, and waiting out its backoff before it starts again.
+  CORE_STATE_BACKOFF = 4;
+  // Not started until its desired core changes: its directory passed its disk
+  // limit, or it can't start.
+  CORE_STATE_FAILED = 5;
+  // No longer listed; its process is stopping or its directory being deleted.
+  CORE_STATE_REMOVING = 6;
+}
+
+message CoreExit {
+  google.protobuf.Timestamp time = 1;
+  // The exit code, when the process exited rather than being killed.
+  optional int32 code = 2;
+  // The signal that killed it.
+  optional int32 signal = 3;
+  CoreExitReason reason = 4;
+}
+
+enum CoreExitReason {
+  CORE_EXIT_REASON_UNSPECIFIED = 0;
+  // The agent stopped it, as desired.
+  CORE_EXIT_REASON_STOPPED = 1;
+  // It exited or was killed unasked.
+  CORE_EXIT_REASON_CRASHED = 2;
+  // Killed past its memory limit, by the kernel or the agent.
+  CORE_EXIT_REASON_MEMORY = 3;
+  // Stopped because its directory passed its disk limit.
+  CORE_EXIT_REASON_DISK = 4;
+  // Killed when it didn't exit within the grace period after being asked.
+  CORE_EXIT_REASON_KILLED = 5;
+}
+
+message ReportCoresResponse {}

@@ -197,6 +197,7 @@ impl Core {
             if_present(fs::remove_file(&config.control_record))?;
             if_present(fs::remove_dir_all(config.state.join("control")))?;
         }
+        self.stop_unrecorded_machines().await?;
         let listener = TcpListener::bind(config.control_bind).await?;
         let network = match config.core_bind {
             Some(bind) => Some(chunk_control::server::network_listener(bind).await?),
@@ -239,6 +240,16 @@ impl Core {
         };
         let stopped = runner.stop_recorded(hosts).await;
         stopped.map_err(|error| io::Error::other(format!("not starting fresh: {error}")))
+    }
+
+    /// Stops each machine the launcher may have started whose launch control doesn't record, before control opens and
+    /// its recovery begins.
+    async fn stop_unrecorded_machines(&self) -> io::Result<()> {
+        let Some(runner) = &self.runner else { return Ok(()) };
+        let system = self.system()?;
+        let recorded = tokio::task::spawn_blocking(move || chunk_control::recorded_launches(system));
+        let recorded = recorded.await.map_err(io::Error::other)?.map_err(io::Error::other)?;
+        runner.stop_unrecorded(&recorded).await
     }
 
     /// Stops the JVMs of the previous control that may still hold their launch locks, since only a control on its
@@ -349,6 +360,11 @@ impl Core {
     /// replicates, and otherwise on local disk, where each commit is synced before it is acknowledged.
     pub(crate) fn flushed(&self) -> bool {
         self.replication.as_ref().is_none_or(chunk_store::ReplicationProgress::flushed)
+    }
+
+    /// Committed log bytes not yet uploaded; unset when the log doesn't replicate.
+    pub(crate) fn upload_lag(&self) -> Option<u64> {
+        self.replication.as_ref().map(chunk_store::ReplicationProgress::lag)
     }
 
     /// Whether a gateway may hold connections: one reports some, or core hasn't heard from it lately, including one

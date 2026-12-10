@@ -1,6 +1,6 @@
 use super::{LaunchSpec, Launcher};
 use rustix::process::{Pid, Signal, kill_process_group};
-use std::{io, process::Stdio};
+use std::{collections::BTreeSet, io, path::PathBuf, process::Stdio};
 use tokio_util::sync::CancellationToken;
 
 /// Starts each host's machine by running `launch`, and stops it by running `release`, such as scripts or `podman`
@@ -12,10 +12,30 @@ use tokio_util::sync::CancellationToken;
 /// Each command runs in its own process group. A `launch` core cancels, and a command core stops waiting for, is
 /// killed with its whole group, so a `launch` must not detach work that could still start the machine from that group,
 /// as `setsid` or a daemon would.
+///
+/// Each host is recorded as a file in `records` before its `launch` runs, and the file is removed once its `release`
+/// succeeds, so a launch that control's state lost, as in a restore, is still released.
 pub struct CommandLauncher {
     /// The program and its arguments.
     pub launch: Vec<String>,
     pub release: Vec<String>,
+    /// Holds the launcher's records. Keep it outside core's state directory, which a restore replaces.
+    pub records: PathBuf,
+}
+
+impl CommandLauncher {
+    async fn record(&self, id: &str) -> io::Result<()> {
+        tokio::fs::create_dir_all(&self.records).await?;
+        tokio::fs::File::create(self.records.join(record_name(id)?)).await?.sync_all().await?;
+        tokio::fs::File::open(&self.records).await?.sync_all().await
+    }
+}
+
+/// `id` as a file name.
+fn record_name(id: &str) -> io::Result<&str> {
+    let valid =
+        !id.is_empty() && !id.starts_with('.') && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
+    if valid { Ok(id) } else { Err(io::Error::other("invalid host ID")) }
 }
 
 #[tonic::async_trait]
@@ -29,11 +49,28 @@ impl Launcher for CommandLauncher {
     ) -> io::Result<()> {
         let mut env = spec.env(credential);
         env.push(("CHUNK_MEMORY_MIB", spec.memory_mib.to_string()));
+        self.record(id).await?;
         run(&self.launch, id, env, cancel).await
     }
 
     async fn release(&self, id: &str) -> io::Result<bool> {
-        run(&self.release, id, Vec::new(), &CancellationToken::new()).await.map(|()| true)
+        run(&self.release, id, Vec::new(), &CancellationToken::new()).await?;
+        match tokio::fs::remove_file(self.records.join(record_name(id)?)).await {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(true),
+        }
+    }
+
+    async fn launched(&self) -> io::Result<BTreeSet<String>> {
+        let mut entries = match tokio::fs::read_dir(&self.records).await {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
+            entries => entries?,
+        };
+        let mut launched = BTreeSet::new();
+        while let Some(entry) = entries.next_entry().await? {
+            launched.extend(entry.file_name().to_str().filter(|name| record_name(name).is_ok()).map(str::to_owned));
+        }
+        Ok(launched)
     }
 }
 
@@ -91,7 +128,9 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let output = directory.path().join("env");
         let script = r#"printf '%s %s %s %s' "$CHUNK_HOST_ID" "$CHUNK_JVM_CREDENTIAL" "$CHUNK_MEMORY_MIB" "$CHUNK_PLAYER_ADDRESS" > "$0""#;
-        let launcher = CommandLauncher { launch: sh(script, &output), release: sh("exit 3", &output) };
+        let records = directory.path().join("records");
+        let launcher =
+            CommandLauncher { launch: sh(script, &output), release: sh("exit 3", &output), records: records.clone() };
         let spec = LaunchSpec {
             core_endpoint: "http://10.0.0.2:4000".into(),
             environment: "test".into(),
@@ -104,8 +143,10 @@ mod tests {
         launcher.launch("host-1", "credential", &spec, &CancellationToken::new()).await.unwrap();
         assert_eq!(std::fs::read_to_string(&output).unwrap(), "host-1 credential 512 10.0.0.3");
         assert!(launcher.release("host-1").await.is_err());
-        let released = CommandLauncher { launch: Vec::new(), release: sh("true", &output) }.release("host-1").await;
-        assert!(released.unwrap());
+        assert_eq!(launcher.launched().await.unwrap(), BTreeSet::from(["host-1".to_owned()]));
+        let launcher = CommandLauncher { launch: Vec::new(), release: sh("true", &output), records };
+        assert!(launcher.release("host-1").await.unwrap());
+        assert!(launcher.launched().await.unwrap().is_empty());
     }
 
     /// A command that forks a child, which would create the marker `$0` later, then waits.
@@ -115,7 +156,11 @@ mod tests {
     async fn a_cancelled_launch_is_killed_with_its_children() {
         let directory = tempfile::tempdir().unwrap();
         let marker = directory.path().join("machine");
-        let launcher = CommandLauncher { launch: sh(FORKS, &marker), release: Vec::new() };
+        let launcher = CommandLauncher {
+            launch: sh(FORKS, &marker),
+            release: Vec::new(),
+            records: directory.path().join("records"),
+        };
         let spec = LaunchSpec {
             core_endpoint: "http://10.0.0.2:4000".into(),
             environment: "test".into(),
@@ -140,7 +185,11 @@ mod tests {
     async fn a_dropped_command_is_killed_with_its_children() {
         let directory = tempfile::tempdir().unwrap();
         let marker = directory.path().join("machine");
-        let launcher = CommandLauncher { launch: Vec::new(), release: sh(FORKS, &marker) };
+        let launcher = CommandLauncher {
+            launch: Vec::new(),
+            release: sh(FORKS, &marker),
+            records: directory.path().join("records"),
+        };
         tokio::select! {
             released = launcher.release("host-1") => panic!("the command exited: {released:?}"),
             () = started(&marker) => {}

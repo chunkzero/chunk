@@ -389,6 +389,34 @@ async fn a_fresh_start_stops_every_recorded_remote_machine_before_forgetting_it(
     core.stop(|| {}).await.unwrap();
 }
 
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_machine_whose_launch_control_lost_is_released_before_control_opens() {
+    let directory = tempfile::tempdir().unwrap();
+    let core = Core::start(core_config(directory.path()), || {}).await.unwrap();
+    launched(&core);
+    core.stop(|| {}).await.unwrap();
+    // The launcher started REMOTE and another machine whose launch a restore of control's state lost.
+    let records = directory.path().join("launches");
+    std::fs::create_dir_all(&records).unwrap();
+    for id in [REMOTE, "lost-1"] {
+        std::fs::write(records.join(id), "").unwrap();
+    }
+    let released = directory.path().join("released");
+    let release = format!(r#"echo "$CHUNK_HOST_ID" >> "{}""#, released.display());
+    let launcher = std::sync::Arc::new(crate::CommandLauncher {
+        launch: vec!["false".into()],
+        release: vec!["sh".into(), "-c".into(), release],
+        records,
+    });
+    let core = Core::start_with_launcher(core_config(directory.path()), RunnerConfig::new(launcher.clone())).await;
+    let core = core.unwrap();
+    assert_eq!(std::fs::read_to_string(&released).unwrap(), "lost-1\n");
+    assert_eq!(launcher.launched().await.unwrap(), std::collections::BTreeSet::from([REMOTE.to_owned()]));
+    assert!(core.control().unwrap().launch(REMOTE).is_some());
+    core.stop(|| {}).await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn core_stops_remote_machines_once_its_store_stopped() {
     let directory = tempfile::tempdir().unwrap();
