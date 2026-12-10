@@ -241,6 +241,11 @@ pub trait Storage: Send {
 
     /// Advances on every restore, so `(epoch, revision)` identifies a commit across restores.
     fn epoch(&self) -> Epoch;
+
+    /// How far replication of the log got, when the store replicates it.
+    fn replication(&self) -> Option<ReplicationProgress> {
+        None
+    }
 }
 
 /// A durable write that may share a transaction and fsync with others.

@@ -69,6 +69,7 @@ pub struct CoreConfig {
     pub fork: Option<chunk_store::ForkSource>,
     /// Where the backend runs deployments' modules.
     pub executor: chunk_backend::Executor,
+    pub limits: crate::CoreLimits,
 }
 
 /// The environment's backend and the control that writes through its store.
@@ -100,6 +101,7 @@ pub struct Core {
     /// Where the asset store is.
     assets: PathBuf,
     private_address: Option<IpAddr>,
+    limits: crate::CoreLimits,
 }
 
 impl Core {
@@ -139,6 +141,7 @@ impl Core {
             private_address: config.private_address,
             aot,
             assets: config.assets.clone(),
+            limits: config.limits,
             ..self
         };
         let id = gateway_id(&config.state)?;
@@ -170,9 +173,11 @@ impl Core {
             vars: config.environment_name.clone(),
             secrets: config.secrets.clone(),
             state: config.state.join("backend"),
-            replication: config.replication.clone(),
+            replication: config.replication.clone().map(|replication| config.limits.replication(replication)),
             fork: config.fork.clone(),
             executor: config.executor.clone(),
+            memory: config.limits.memory_bytes(),
+            database_bytes: config.limits.database_bytes(),
         };
         self.backend =
             Some(Running { task: tokio::spawn(chunk_backend::server::run(backend, ready, stop.clone())), stop });
@@ -389,6 +394,11 @@ impl Core {
 
     pub(crate) fn archives(&self) -> &Arc<Archives> {
         &self.archives
+    }
+
+    /// What releases, assets and control's files may take of the state directory.
+    pub(crate) fn file_quota(&self) -> Option<u64> {
+        self.limits.file_bytes()
     }
 
     /// The asset store JVMs read from.

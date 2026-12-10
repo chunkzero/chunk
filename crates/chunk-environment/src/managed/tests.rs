@@ -463,6 +463,7 @@ impl Harness {
             replication: None,
             fork: None,
             executor: chunk_backend::Executor::InProcess,
+            limits: crate::CoreLimits::default(),
         }
     }
 
@@ -774,7 +775,7 @@ async fn reclaiming_a_release_forgets_its_archive_and_a_restart_restores_the_ret
     assert_ne!(first.release_id, second.release_id);
     let client = chunk_management::Client::new(harness.url.clone()).with_token("secret");
     let lookup = Arc::new(Archives::default());
-    let store = release::Store::new(&harness.state(), lookup.clone());
+    let store = release::Store::new(&harness.state(), lookup.clone(), None);
     for artifact in [&first, &second] {
         release::load(&client, &store, artifact, &CancellationToken::new()).await.unwrap().unwrap();
     }
@@ -800,7 +801,7 @@ async fn reclaiming_a_release_forgets_its_archive_and_a_restart_restores_the_ret
     let restart = || async {
         let lookup = Arc::new(Archives::default());
         let retained = BTreeSet::from([first.release_id.clone(), second.release_id.clone()]);
-        release::restore(&release::Store::new(&harness.state(), lookup.clone()), retained).await.unwrap();
+        release::restore(&release::Store::new(&harness.state(), lookup.clone(), None), retained).await.unwrap();
         (lookup.get(&first.release_id), lookup.get(&second.release_id))
     };
     assert_eq!(restart().await, (None, Some(kept.clone())));
@@ -808,6 +809,22 @@ async fn reclaiming_a_release_forgets_its_archive_and_a_restart_restores_the_ret
     corrupt[0] ^= 1;
     fs::write(&kept.path, corrupt).unwrap();
     assert_eq!(restart().await, (None, None));
+}
+
+#[tokio::test]
+async fn a_release_past_the_disk_quota_is_refused_before_its_download() {
+    let harness = Harness::new().await;
+    let client = chunk_management::Client::new(harness.url.clone()).with_token("secret");
+    let artifact = harness.valid();
+    // The archive fits, but not beside its install.
+    let store = release::Store::new(&harness.state(), Arc::new(Archives::default()), Some(artifact.size_bytes));
+    let error = release::load(&client, &store, &artifact, &CancellationToken::new()).await.err().unwrap();
+    assert!(error.to_string().contains("disk quota"), "{error}");
+    assert!(fs::read_dir(harness.state().join("archives")).unwrap().next().is_none());
+
+    let store = release::Store::new(&harness.state(), Arc::new(Archives::default()), Some(64 * artifact.size_bytes));
+    release::load(&client, &store, &artifact, &CancellationToken::new()).await.unwrap().unwrap();
+    assert!(harness.archive(&artifact.release_id).exists());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

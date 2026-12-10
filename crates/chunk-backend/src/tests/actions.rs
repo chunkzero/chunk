@@ -5,7 +5,7 @@ use chunk_contract::{Contracts, Deployment, Function, FunctionKind, RuntimeProfi
 use chunk_store::SqliteStore;
 use serde_json::json;
 
-use crate::{ActionEffects, ActionHandle, ActionStatus, Backend, Call, Error, Limit, limits::ACTION_BYTES};
+use crate::{ActionEffects, ActionHandle, ActionStatus, Backend, Budgets, Call, Error, Limit};
 
 /// The source of a deployment whose mutations add `increment`.
 fn source(increment: i32) -> String {
@@ -78,20 +78,24 @@ fn call(version: &str, function: &str, player: &str, arguments: serde_json::Valu
 }
 
 fn backend(directory: &tempfile::TempDir) -> Backend {
-    Backend::new("test".into(), Box::new(SqliteStore::open(directory.path().join("actions.db"), "test").unwrap()))
-        .unwrap()
+    budgeted(directory, Budgets::testing().actions)
 }
 
 fn budgeted(directory: &tempfile::TempDir, action_bytes: usize) -> Backend {
     let store = SqliteStore::open(directory.path().join("actions.db"), "test").unwrap();
-    Backend::with_action_bytes("test".into(), Box::new(store), ActionEffects::new("test".into()).unwrap(), action_bytes)
-        .unwrap()
+    Backend::with_budgets(
+        "test".into(),
+        Box::new(store),
+        ActionEffects::new("test".into()).unwrap(),
+        Budgets { actions: action_bytes, ..Budgets::testing() },
+    )
+    .unwrap()
 }
 
 #[tokio::test]
 async fn a_burst_past_the_action_budget_waits_for_live_actions_to_finish() {
     let directory = tempfile::tempdir().unwrap();
-    let backend = budgeted(&directory, ACTION_BYTES);
+    let backend = budgeted(&directory, Budgets::testing().actions);
     backend.deploy(deployment("old", 1)).await.unwrap();
     let burst: Vec<_> = (0..12)
         .map(|player| {
@@ -351,7 +355,7 @@ async fn finished_action_outcomes_stay_retained_within_budget() {
         Ok(ActionStatus::Finished(Ok(value))) if &*value == "42"
     ));
 
-    // Outcomes past the 64 MiB budget evict the oldest first and never block new work, running actions or unused
+    // Outcomes past the 64 MiB testing budget evict the oldest first and never block new work, running actions or unused
     // preparations.
     let unused = backend.allocate_action_id().await.unwrap();
     let running = backend.allocate_action_id().await.unwrap();

@@ -13,7 +13,7 @@ use std::{
 
 use chunk_store::{DatabaseSchema, Epoch, Revision, Snapshot, Write, is_system_table};
 
-use crate::{Backend, Error, Result, commit::Job};
+use crate::{Backend, Error, Limit, Result, commit::Job};
 
 /// Operation IDs of system commits start with this; app operation IDs may not.
 pub(crate) const OPERATION_PREFIX: &str = "chunk/";
@@ -27,9 +27,10 @@ pub(crate) enum SystemJob {
 }
 
 /// System jobs waiting for the commit thread, which drains them before each durable write.
-#[derive(Default)]
 pub(crate) struct Lane {
     queue: Mutex<Queue>,
+    /// Bytes queued commits may declare, beyond the first one queued.
+    budget: usize,
     epoch: OnceLock<Epoch>,
     stopped: AtomicBool,
     /// Scopes held by a [`ScopeLock`].
@@ -39,11 +40,23 @@ pub(crate) struct Lane {
 #[derive(Default)]
 struct Queue {
     jobs: VecDeque<SystemJob>,
+    /// What the queued commits declared they hold.
+    bytes: usize,
     /// Wakes an idle commit thread; `None` until it starts and after it stops.
     wake: Option<mpsc::SyncSender<Job>>,
 }
 
 impl Lane {
+    pub fn new(budget: usize) -> Self {
+        Self {
+            queue: Mutex::default(),
+            budget,
+            epoch: OnceLock::new(),
+            stopped: AtomicBool::new(false),
+            scopes: Mutex::default(),
+        }
+    }
+
     pub fn start(&self, wake: mpsc::SyncSender<Job>, epoch: Epoch) {
         let _ = self.epoch.set(epoch);
         if let Ok(mut queue) = self.queue.lock() {
@@ -51,19 +64,30 @@ impl Lane {
         }
     }
 
-    fn submit(&self, job: SystemJob) -> Result<()> {
+    /// Queues `job`, which holds `bytes`, unless queued jobs already hold the lane's budget. An empty lane takes any job.
+    fn submit(&self, job: SystemJob, bytes: usize) -> Result<()> {
         let mut queue = self.queue.lock().map_err(|_| Error::Closed)?;
+        if !queue.jobs.is_empty() && queue.bytes.saturating_add(bytes) > self.budget {
+            return Err(Limit::SystemMemory.exceeded());
+        }
         let wake = queue.wake.as_ref().ok_or(Error::Closed)?;
         // A full queue already guarantees the commit thread drains the lane again.
         if let Err(mpsc::TrySendError::Disconnected(_)) = wake.try_send(Job::Wake) {
             return Err(Error::Closed);
         }
         queue.jobs.push_back(job);
+        queue.bytes += bytes;
         Ok(())
     }
 
     pub fn take(&self) -> Vec<SystemJob> {
-        self.queue.lock().map(|mut queue| queue.jobs.drain(..).collect()).unwrap_or_default()
+        self.queue
+            .lock()
+            .map(|mut queue| {
+                queue.bytes = 0;
+                queue.jobs.drain(..).collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Marks later system writes as unable to commit.
@@ -77,6 +101,7 @@ impl Lane {
         if let Ok(mut queue) = self.queue.lock() {
             queue.wake = None;
             queue.jobs.clear();
+            queue.bytes = 0;
         }
     }
 }
@@ -133,17 +158,23 @@ impl System {
             return Err(Error::Invalid("system schema declares an app table"));
         }
         let (reply, result) = mpsc::sync_channel(1);
-        self.lane.submit(SystemJob::Open { schema, reply })?;
+        self.lane.submit(SystemJob::Open { schema, reply }, 0)?;
         result.recv().map_err(|_| Error::Closed)?
     }
 
     /// Commits the writes `writes` returns as one commit in the next durable write, ahead of queued app commits,
-    /// and returns its revision. The commit thread calls `writes` with that revision, so it must be cheap and must
-    /// not block. Blocks until the commit is durable.
+    /// and returns its revision. `bytes` is what `writes` holds until then, charged against the lane's memory budget.
+    /// The commit thread calls `writes` with that revision, so it must be cheap and must not block. Blocks until the
+    /// commit is durable.
     /// # Errors
-    /// Rejects the commit when `writes` fails, panics or writes outside system tables. Reports rejected commits,
-    /// and a stopped or failed pipeline, after which the outcome may be unknown.
-    pub fn commit(&self, writes: impl FnOnce(Revision) -> Result<Vec<Write>> + Send + 'static) -> Result<Revision> {
+    /// Refuses the commit with [`Limit::SystemMemory`] while queued system commits hold the lane's budget. Rejects
+    /// it when `writes` fails, panics or writes outside system tables. Reports rejected commits, and a stopped or
+    /// failed pipeline, after which the outcome may be unknown.
+    pub fn commit(
+        &self,
+        bytes: usize,
+        writes: impl FnOnce(Revision) -> Result<Vec<Write>> + Send + 'static,
+    ) -> Result<Revision> {
         let writes: Writes = Box::new(move |revision| {
             let writes = catch_unwind(AssertUnwindSafe(move || writes(revision)))
                 .map_err(|_| Error::Invalid("system commit writes panicked"))??;
@@ -153,7 +184,7 @@ impl System {
             Ok(writes)
         });
         let (reply, result) = mpsc::sync_channel(1);
-        self.lane.submit(SystemJob::Commit { writes, reply })?;
+        self.lane.submit(SystemJob::Commit { writes, reply }, bytes)?;
         result.recv().map_err(|_| Error::Closed)?
     }
 }

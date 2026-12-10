@@ -14,7 +14,7 @@ pub(super) fn now() -> i64 {
 fn backend(directory: &tempfile::TempDir) -> Backend {
     let store = SqliteStore::open(directory.path().join("jobs.db"), "jobs").unwrap();
     let effects = crate::ActionEffects::new("jobs".into()).unwrap();
-    Backend::with_action_bytes("jobs".into(), Box::new(store), effects, crate::limits::ACTION_BYTES).unwrap()
+    Backend::with_budgets("jobs".into(), Box::new(store), effects, crate::Budgets::testing()).unwrap()
 }
 fn call(version: &str, function: &str, player: &str, arguments: serde_json::Value) -> Call {
     Call {

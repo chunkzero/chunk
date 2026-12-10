@@ -29,6 +29,8 @@ struct PreparedWrite<'a> {
 pub(super) struct Prepared<'a> {
     writes: Vec<PreparedWrite<'a>>,
     pub result: String,
+    /// The bytes of the writes' keys and documents, and of the result.
+    pub bytes: usize,
 }
 
 impl<'a> Prepared<'a> {
@@ -81,7 +83,7 @@ impl<'a> Prepared<'a> {
         if result.len() > MAX_DOCUMENT_BYTES {
             return Err(Error::Capacity);
         }
-        Ok(Self { writes, result })
+        Ok(Self { writes, bytes: commit_bytes + result.len(), result })
     }
 
     /// Called inside the same transaction as the revision and operation outcome.
@@ -130,13 +132,16 @@ pub(super) fn commit(
     schema: &DatabaseSchema,
     commit: Commit,
     intents: &[JobIntent],
-    limits: &super::jobs::JobLimits,
+    (limits, max_pages): (&super::jobs::JobLimits, Option<u64>),
     now: i64,
 ) -> Result<Outcome> {
     if let Some(outcome) = outcome(connection, &commit.operation)? {
         return Ok(outcome);
     }
     let prepared = Prepared::new(&commit, schema)?;
+    if let Some(max_pages) = max_pages {
+        room(connection, max_pages, &commit, prepared.bytes)?;
+    }
     let current = super::revision::current(connection)?;
     if current != commit.expected {
         return Err(Error::Conflict { expected: commit.expected, actual: current });
@@ -152,6 +157,20 @@ pub(super) fn commit(
     )?;
     connection.execute("DELETE FROM _chunk_retry_contexts WHERE operation_id = ?1", [&commit.operation.id])?;
     Ok(Outcome { revision: next, result: commit.result })
+}
+
+/// Refuses a commit of `bytes` that might grow the database past `max_pages`: its documents, their index entries and
+/// its log entry may each take about that much. App commits also leave a sixteenth of the pages to system commits.
+fn room(connection: &Connection, max_pages: u64, commit: &Commit, bytes: usize) -> Result<()> {
+    let pragma = |name| connection.pragma_query_value(None, name, |row| row.get::<_, u64>(0));
+    let (pages, free, page) = (pragma("page_count")?, pragma("freelist_count")?, pragma("page_size")?);
+    let system = commit.writes.iter().all(|write| crate::is_system_table(&write.key.table));
+    let reserve = if system { 0 } else { max_pages / 16 };
+    let needed = 3 * bytes as u64 / page.max(1) + 8;
+    if pages.saturating_sub(free) + needed + reserve > max_pages {
+        return Err(Error::Capacity);
+    }
+    Ok(())
 }
 
 pub(super) fn outcome(connection: &Connection, operation: &Operation) -> Result<Option<Outcome>> {

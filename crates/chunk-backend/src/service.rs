@@ -19,10 +19,10 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc as queue, oneshot, watch
 use crate::{
     ActionEffects, ActionHandle, ActionId, ActionStatus, Error, Result, SendBudget,
     actor::Actor,
-    limits::{EngineQueue, Limit, REQUEST_BYTES, REQUEST_OVERHEAD, action_bytes, send_bytes},
+    limits::{Budgets, EngineQueue, Limit, REQUEST_OVERHEAD},
 };
 
-/// Admission is bounded by `limits::REQUEST_BYTES`; this only bounds the channel's own memory.
+/// Admission is bounded by [`Budgets::requests`]; this only bounds the channel's own memory.
 const EVENTS: usize = 65_536;
 /// Engines beyond this, for queries and for mutations each, rarely pay for their memory: one per core, up to four.
 const MAX_WORKERS: usize = 4;
@@ -162,7 +162,7 @@ pub(crate) enum Command {
     },
     JobControl {
         command: chunk_store::JobCommand,
-        reply: Request<chunk_store::Jobs>,
+        reply: Request<Arc<chunk_store::Jobs>>,
     },
     PrepareAction {
         reply: Request<ActionId>,
@@ -272,7 +272,7 @@ impl Command {
 pub(crate) enum Event {
     Scheduled {
         command: chunk_store::JobCommand,
-        result: Result<chunk_store::Jobs>,
+        result: Result<Arc<chunk_store::Jobs>>,
     },
     ActionPlatform {
         id: ActionId,
@@ -302,7 +302,7 @@ pub(crate) enum Event {
     },
     Committed {
         operation: String,
-        result: Result<(Update, Snapshot, Option<chunk_store::Jobs>)>,
+        result: Result<(Update, Snapshot, Option<Arc<chunk_store::Jobs>>)>,
     },
     Installed {
         result: Result<(Snapshot, crate::commit::Stored)>,
@@ -341,6 +341,8 @@ struct Owner {
     secrets: crate::effects::SecretSlot,
     events: queue::Sender<Event>,
     memory: Arc<Semaphore>,
+    /// The request budget `memory` started with.
+    requests: usize,
     send: SendBudget,
     queue: Arc<EngineQueue>,
     lane: Arc<crate::system::Lane>,
@@ -405,16 +407,18 @@ impl Backend {
     #[cfg(test)]
     pub(crate) fn held_ingress() -> (Self, queue::Receiver<Event>, Arc<Semaphore>) {
         let (events, incoming) = queue::channel(EVENTS);
-        let memory = Arc::new(Semaphore::new(REQUEST_BYTES));
+        let budgets = Budgets::testing();
+        let memory = Arc::new(Semaphore::new(budgets.requests));
         let backend = Self(Arc::new(Owner {
             environment: "test".into(),
             moves: Arc::default(),
             secrets: crate::effects::SecretSlot::default(),
             events,
             memory: memory.clone(),
-            send: SendBudget::new(send_bytes()),
+            requests: budgets.requests,
+            send: SendBudget::new(budgets.sends),
             queue: Arc::default(),
-            lane: Arc::default(),
+            lane: Arc::new(crate::system::Lane::new(budgets.system)),
             activity: chunk_service::Activity::default(),
             stopped: Arc::default(),
             thread: std::sync::Mutex::new(None),
@@ -430,11 +434,12 @@ impl Backend {
         Self::with_action_effects(environment.clone(), store, ActionEffects::new(environment)?)
     }
 
-    /// Construct with `effects`, which bind the exact environment and select the variables deployments read.
+    /// Construct with `effects`, which bind the exact environment and select the variables deployments read, and
+    /// budgets sized from the machine's memory.
     /// # Errors
     /// Reports invalid scope, thread, snapshot or JS initialization failures.
     pub fn with_action_effects(environment: String, store: Box<dyn Storage>, effects: ActionEffects) -> Result<Self> {
-        Self::start(environment, store, effects, (default_workers(), default_workers()), action_bytes())
+        Self::with_budgets(environment, store, effects, Budgets::detect(None))
     }
 
     /// Starts with exactly `readers` query engines and `writers` mutation engines.
@@ -446,19 +451,19 @@ impl Backend {
         writers: usize,
     ) -> Result<Self> {
         let effects = ActionEffects::new(environment.clone())?;
-        Self::start(environment, store, effects, (readers, writers), crate::limits::ACTION_BYTES)
+        Self::start(environment, store, effects, (readers, writers), Budgets::testing())
     }
 
-    /// Starts with a live-action budget of exactly `action_bytes`, rather than one sized from the machine's memory.
+    /// Starts with `budgets`. The store's job and cache limits are its own, set before it is handed over.
     /// # Errors
     /// Reports what [`Self::with_action_effects`] does.
-    pub fn with_action_bytes(
+    pub fn with_budgets(
         environment: String,
         store: Box<dyn Storage>,
         effects: ActionEffects,
-        action_bytes: usize,
+        budgets: Budgets,
     ) -> Result<Self> {
-        Self::start(environment, store, effects, (default_workers(), default_workers()), action_bytes)
+        Self::start(environment, store, effects, (default_workers(), default_workers()), budgets)
     }
 
     /// The request memory budget admission charges.
@@ -472,7 +477,7 @@ impl Backend {
         store: Box<dyn Storage>,
         effects: ActionEffects,
         workers: (usize, usize),
-        action_bytes: usize,
+        budgets: Budgets,
     ) -> Result<Self> {
         effects.validate_environment(&environment)?;
         if environment.is_empty() || environment.len() > 128 {
@@ -483,14 +488,14 @@ impl Backend {
         let (events, incoming) = queue::channel(EVENTS);
         let engine_queue = Arc::new(EngineQueue::default());
         let dequeued = engine_queue.clone();
-        let memory = Arc::new(Semaphore::new(REQUEST_BYTES));
+        let memory = Arc::new(Semaphore::new(budgets.requests));
         let retained = memory.clone();
         let stopped = Arc::new(AtomicBool::new(false));
         let stop = stopped.clone();
         let outgoing = events.clone();
         let (ready, initialized) = mpsc::sync_channel(1);
         let thread = std::thread::Builder::new().name("chunk-environment".into()).spawn(move || {
-            match Actor::new(store, outgoing, effects, action_bytes, workers, dequeued, retained) {
+            match Actor::new(store, outgoing, effects, budgets, workers, dequeued, retained) {
                 Ok(actor) => {
                     if ready.send(Ok((actor.lane(), actor.activity(), actor.retiring()))).is_ok() {
                         actor.run(incoming, &stop);
@@ -515,7 +520,8 @@ impl Backend {
             secrets,
             events,
             memory,
-            send: SendBudget::new(send_bytes()),
+            requests: budgets.requests,
+            send: SendBudget::new(budgets.sends),
             queue: engine_queue,
             lane,
             activity,
@@ -625,10 +631,10 @@ impl Backend {
     /// Bytes of request memory held by charges and by requests until they reply.
     #[must_use]
     pub fn request_bytes(&self) -> usize {
-        REQUEST_BYTES - self.0.memory.available_permits()
+        self.0.requests - self.0.memory.available_permits()
     }
 
-    /// The budget outgoing sync messages are charged against, sized from the machine's memory.
+    /// The budget outgoing sync messages are charged against.
     #[must_use]
     pub fn send_budget(&self) -> &SendBudget {
         &self.0.send
@@ -879,7 +885,7 @@ impl Backend {
             reply,
         })
         .await
-        .map(|jobs| jobs.wake)
+        .map(|jobs| jobs.wake.clone())
     }
 
     /// Reads the current view, waiting for durability if it includes staged writes.

@@ -98,6 +98,7 @@ export function coreMachineSpec(
       CHUNK_MANAGEMENT_URL: options.managementUrl,
       CHUNK_ENVIRONMENT_TOKEN: token,
       CHUNK_CORE_BIND: `[::]:${options.corePort}`,
+      CHUNK_MEMORY_MIB: String(options.coreMemoryMib),
       ...(options.suspendAfterSeconds ? { CHUNK_SUSPEND_AFTER_SECONDS: String(options.suspendAfterSeconds) } : {}),
       CHUNK_FUNCTION_RUNNER: runner.endpoint,
       CHUNK_FUNCTION_RUNNER_CREDENTIAL: runner.credential,

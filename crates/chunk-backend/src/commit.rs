@@ -103,10 +103,11 @@ pub(crate) struct Committer {
 }
 
 impl Committer {
-    pub fn new(mut store: Box<dyn Storage>, events: Sender<Event>) -> Result<(Self, Initial)> {
+    /// Queued system commits may hold `system` bytes.
+    pub fn new(mut store: Box<dyn Storage>, events: Sender<Event>, system: usize) -> Result<(Self, Initial)> {
         let (jobs, incoming) = mpsc::sync_channel::<Job>(QUEUE);
         let (ready, initialized) = mpsc::sync_channel(1);
-        let lane = Arc::new(Lane::default());
+        let lane = Arc::new(Lane::new(system));
         let (wake, thread_lane) = (jobs.clone(), lane.clone());
         let thread = std::thread::Builder::new().name("chunk-commit".into()).spawn(move || {
             let lane = Closing(thread_lane);
@@ -260,7 +261,7 @@ fn run(store: &mut dyn Storage, sequence: &mut Sequence, job: Job, failed: &mut 
             let result = if *failed {
                 Err(Error::CommitFailed)
             } else {
-                store.job_command(command.clone()).map_err(Error::from)
+                store.job_command(command.clone()).map(Arc::new).map_err(Error::from)
             };
             *failed |= result.as_ref().is_err_and(|error| !error.is_rejected_commit());
             Event::Scheduled { command, result }
@@ -446,7 +447,8 @@ fn durable(
         results.iter().skip(replies.len()).zip(&queued).any(|(result, queued)| {
             committed(result).is_some() && matches!(queued, Queued::Commit { has_jobs: true, .. })
         });
-    let jobs = with_jobs.then(|| store.jobs().map_err(|_| Error::CommitFailed));
+    // One snapshot, shared by every acknowledgement of the batch and then the actor.
+    let jobs = with_jobs.then(|| store.jobs().map(Arc::new).map_err(|_| Error::CommitFailed));
     // Every submitted job waited for the whole durable write.
     for queued in &queued[..submitted] {
         timer.stop(if matches!(queued, Queued::Prepare { .. }) { Phase::Prepare } else { Phase::Commit });

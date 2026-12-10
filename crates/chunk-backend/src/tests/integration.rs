@@ -157,6 +157,9 @@ async fn stop_closes_subscriptions_joins_the_backend_and_releases_its_database()
             replication: None,
             fork: None,
             executor: crate::tests::remote::ambient(),
+            // A managed core's default limits.
+            memory: Some(256 << 20),
+            database_bytes: Some(341 << 20),
         };
         let task = tokio::spawn(crate::server::run(config, ready, stop.clone()));
         // The embedder keeps its readiness handle past shutdown.

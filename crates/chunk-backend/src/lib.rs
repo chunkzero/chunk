@@ -41,7 +41,7 @@ pub use commands::{
 };
 pub use effects::{ActionEffects, Secrets};
 pub use engine::{DeploymentId, ExecutionError, Executor, Json};
-pub use limits::{ACTION_HEAP_BYTES, Limit};
+pub use limits::{ACTION_HEAP_BYTES, Budgets, Limit};
 pub use moves::PlayerMoves;
 pub use send::{SendBudget, SendCharge};
 pub use service::{
@@ -119,6 +119,12 @@ impl From<serde_json::Error> for Error {
 }
 
 impl Error {
+    /// A commit the store refused for its own size, or for a full job queue or store, which retrying won't change.
+    pub(crate) fn is_capacity(&self) -> bool {
+        matches!(self, Self::Overloaded(Limit::Jobs))
+            || matches!(self, Self::Storage(error) if matches!(error.as_ref(), chunk_store::Error::Capacity))
+    }
+
     pub(crate) fn is_rejected_commit(&self) -> bool {
         matches!(self, Self::Overloaded(Limit::Jobs) | Self::Migration(_))
             || matches!(self, Self::Storage(error) if matches!(error.as_ref(), chunk_store::Error::Conflict { .. } | chunk_store::Error::Invalid(_) | chunk_store::Error::Capacity | chunk_store::Error::OperationMismatch | chunk_store::Error::RolledBack(_)))

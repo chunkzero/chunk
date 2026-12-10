@@ -74,6 +74,7 @@ fn core_config(directory: &Path) -> CoreConfig {
         replication: None,
         fork: None,
         executor: chunk_backend::Executor::InProcess,
+        limits: crate::CoreLimits::default(),
     }
 }
 

@@ -55,10 +55,10 @@ impl Driver {
             store,
             events,
             crate::ActionEffects::new("test".into()).unwrap(),
-            crate::limits::ACTION_BYTES,
+            crate::limits::Budgets::testing(),
             (1, writers),
             Arc::default(),
-            Arc::new(Semaphore::new(crate::limits::REQUEST_BYTES)),
+            Arc::new(Semaphore::new(crate::limits::Budgets::testing().requests)),
         )
         .unwrap();
         Self { actor, incoming, held: Vec::new() }

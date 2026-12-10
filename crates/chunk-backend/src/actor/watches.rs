@@ -11,7 +11,7 @@ use tokio::sync::watch;
 use super::index::{QueryId, ReadIndex};
 use crate::{
     Error, Result,
-    limits::{Limit, SUBSCRIPTION_BYTES},
+    limits::{Budgets, Limit},
     reads::{Change, Commit, Dependencies, View},
     service::{Call, GroupSubscription, GroupUpdate, Hold, Request},
     timing::{Phase, Timer},
@@ -22,8 +22,6 @@ type GroupId = u64;
 const GROUP_RESULT_BYTES: usize = 1024 * 1024;
 /// Bookkeeping charged per subscribed call, per query and per logged commit, beyond their payloads.
 const ENTRY_BYTES: usize = 256;
-/// Commits logged in full during a batch; beyond this they are kept only by table.
-const RECENT_BYTES: usize = 16 * 1024 * 1024;
 
 /// Memory a group of `calls` holds while subscribed, not counting shared query results.
 fn cost(calls: &[Call]) -> usize {
@@ -125,6 +123,8 @@ pub(super) struct Watches {
     /// new reads against them, since the index only knew its previous reads.
     recent: Vec<(Revision, Commit)>,
     recent_bytes: usize,
+    /// Commits logged in full during a batch; beyond this they are kept only by table.
+    recent_budget: usize,
     durable: Revision,
     /// Groups holding results evaluated past the durable revision, published once it catches up.
     withheld: BTreeSet<GroupId>,
@@ -137,7 +137,11 @@ pub(super) struct Watches {
 }
 
 impl Watches {
-    pub fn new(durable: Revision) -> Self {
+    pub fn new(durable: Revision, budgets: &Budgets) -> Self {
+        Self::with_budgets(durable, budgets.subscriptions, budgets.recent)
+    }
+
+    fn with_budgets(durable: Revision, budget: usize, recent_budget: usize) -> Self {
         Self {
             queries: BTreeMap::new(),
             identities: BTreeMap::new(),
@@ -148,18 +152,19 @@ impl Watches {
             next_commits: Vec::new(),
             recent: Vec::new(),
             recent_bytes: 0,
+            recent_budget,
             durable,
             withheld: BTreeSet::new(),
             announced: watch::Sender::new(durable),
             ids: 0,
             bytes: 0,
-            budget: SUBSCRIPTION_BYTES,
+            budget,
         }
     }
 
     #[cfg(test)]
     fn with_budget(durable: Revision, budget: usize) -> Self {
-        Self { budget, ..Self::new(durable) }
+        Self::with_budgets(durable, budget, Budgets::testing().recent)
     }
 
     fn id(&mut self) -> u64 {
@@ -293,12 +298,12 @@ impl Watches {
         self.announced.send_replace(revision);
     }
 
-    /// Logs a commit for the running batch. Past `RECENT_BYTES`, the log collapses to the
+    /// Logs a commit for the running batch. Past `recent_budget`, the log collapses to the
     /// tables changed since its first commit, which conservatively covers every change.
     fn log(&mut self, revision: Revision, changes: Arc<[Change]>, bytes: usize) {
         self.recent_bytes += bytes + ENTRY_BYTES;
         self.recent.push((revision, Commit::Changes(changes)));
-        if self.recent_bytes <= RECENT_BYTES {
+        if self.recent_bytes <= self.recent_budget {
             return;
         }
         let first = self.recent[0].0;
@@ -619,7 +624,7 @@ impl Watches {
         for (_, group) in std::mem::take(&mut self.groups) {
             reject(group, error);
         }
-        *self = Self { budget: self.budget, ..Self::new(self.durable) };
+        *self = Self::with_budgets(self.durable, self.budget, self.recent_budget);
     }
 }
 

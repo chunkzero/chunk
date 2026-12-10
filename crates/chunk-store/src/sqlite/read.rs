@@ -2,7 +2,10 @@ use chunk_contract::{Field, TableSchema};
 use std::{
     collections::BTreeSet,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicI64, Ordering},
+    },
     time::Duration,
 };
 
@@ -17,18 +20,28 @@ use crate::{
 use super::{codec, indexes, revision};
 
 /// Idle read connections beyond this are closed instead of kept.
-const IDLE: usize = 8;
+pub(super) const IDLE: usize = 8;
 
 /// Read-only connections reused across snapshots, so their prepared statements
 /// stay compiled. A connection is idle only outside a transaction.
 pub(super) struct Pool {
     path: PathBuf,
     idle: Mutex<Vec<Connection>>,
+    /// Each connection's page cache in KiB; zero keeps SQLite's default.
+    cache_kib: AtomicI64,
 }
 
 impl Pool {
     pub fn new(path: PathBuf) -> Arc<Self> {
-        Arc::new(Self { path, idle: Mutex::new(Vec::new()) })
+        Arc::new(Self { path, idle: Mutex::new(Vec::new()), cache_kib: AtomicI64::new(0) })
+    }
+
+    /// Sizes the page cache of connections opened from now on, and drops idle ones opened before.
+    pub fn set_cache_kib(&self, kib: i64) {
+        self.cache_kib.store(kib, Ordering::Relaxed);
+        if let Ok(mut idle) = self.idle.lock() {
+            idle.clear();
+        }
     }
 
     #[cfg(test)]
@@ -45,6 +58,10 @@ impl Pool {
             let connection = Connection::open_with_flags(&self.path, flags)?;
             connection.busy_timeout(Duration::from_secs(5))?;
             connection.set_prepared_statement_cache_capacity(64);
+            let kib = self.cache_kib.load(Ordering::Relaxed);
+            if kib > 0 {
+                connection.pragma_update(None, "cache_size", -kib)?;
+            }
             connection
         };
         Ok(Lease { connection: Some(connection), pool: self.clone() })

@@ -39,6 +39,50 @@ fn by_coins() -> IndexRange {
 }
 
 #[test]
+fn commits_past_the_size_limit_are_rejected_while_the_store_stays_usable() {
+    let (_directory, mut store) = open();
+    let notes = serde_json::from_value(json!({"notes": {"fields": {"text": {"schema": {"type": "string"}}}}})).unwrap();
+    store.apply_schema(&notes).unwrap();
+    let pragma = |store: &SqliteStore, name| -> u64 {
+        store.connection.pragma_query_value(None, name, |row| row.get(0)).unwrap()
+    };
+    let page = pragma(&store, "page_size");
+    let note =
+        |id: &str, kib: usize| crate::tests::write_to("notes", id, Some(json!({"text": "x".repeat(kib * 1024)})));
+    store.set_max_bytes((pragma(&store, "page_count") + 64) * page).unwrap();
+    let mut revision = store.snapshot().unwrap().revision.0;
+    let mut written = 0;
+    let error = loop {
+        let id = format!("n{written}");
+        match store.commit(commit(&id, revision, vec![note(&id, 8)])) {
+            Ok(outcome) => (revision, written) = (outcome.revision.0, written + 1),
+            Err(error) => break error,
+        }
+        assert!(written < 100, "the size limit never applied");
+    };
+    assert!(matches!(error, Error::Capacity) && written > 0, "{error}");
+    assert!(pragma(&store, "page_count") <= pragma(&store, "max_page_count"));
+
+    // Sharing a durable write, only the commit without room is rejected.
+    store.set_max_bytes((pragma(&store, "page_count") + 64) * page).unwrap();
+    let fits = commit("fits", revision, vec![write("a", Some(json!({"coins": 1})))]);
+    let large = commit("large", revision + 1, vec![note("large", 128)]);
+    let results = store.batch(vec![crate::tests::request(fits, vec![]), crate::tests::request(large, vec![])]);
+    assert_eq!(crate::tests::committed(&results[0]), Revision(revision + 1));
+    assert!(matches!(results[1], Err(Error::Capacity)), "{:?}", results[1]);
+    assert!(store.snapshot().unwrap().get(&DocumentKey::new("notes", "large").unwrap()).unwrap().is_none());
+
+    // Past the limit itself, the whole write is rolled back and every request in it rejected.
+    store.max_pages = None;
+    let results = store.batch(vec![
+        crate::tests::request(commit("small", revision + 1, vec![write("b", Some(json!({"coins": 1})))]), vec![]),
+        crate::tests::request(commit("huge", revision + 2, vec![note("huge", 512)]), vec![]),
+    ]);
+    assert!(results.iter().all(|result| matches!(result, Err(Error::Capacity))), "{results:?}");
+    assert_eq!(store.snapshot().unwrap().revision, Revision(revision + 1));
+}
+
+#[test]
 fn storage_contract() {
     let (_directory, mut store) = open();
     crate::tests::snapshots_preserve_point_and_empty_range_reads_across_atomic_changes(&mut store);

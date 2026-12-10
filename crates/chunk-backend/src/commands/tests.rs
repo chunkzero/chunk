@@ -252,7 +252,7 @@ async fn command_catalog_admission_charges_retained_scope_and_caller() {
     let bytes = scope_bytes(&scope()) + caller().as_str().len();
     let mut catalog = Box::pin(backend.command_catalog(id(), scope(), caller()));
     crate::tests::pending(catalog.as_mut()).await;
-    let charged = crate::limits::REQUEST_BYTES - memory.available_permits();
+    let charged = crate::Budgets::testing().requests - memory.available_permits();
     let required = crate::limits::REQUEST_OVERHEAD + bytes;
     assert!(charged >= required, "retained catalog charged {charged} bytes, but needs at least {required} bytes");
 }
@@ -275,7 +275,7 @@ async fn command_suggestion_admission_charges_retained_scope_input_and_caller() 
     let charge = backend.charge_request(0).unwrap();
     let mut suggestions = Box::pin(backend.command_suggestions(id(), charge, request, caller()));
     crate::tests::pending(suggestions.as_mut()).await;
-    let charged = crate::limits::REQUEST_BYTES - memory.available_permits();
+    let charged = crate::Budgets::testing().requests - memory.available_permits();
     let required = crate::limits::REQUEST_OVERHEAD + bytes;
     assert!(charged >= required, "retained suggestion charged {charged} bytes, but needs at least {required} bytes");
 }
@@ -306,7 +306,7 @@ async fn command_start_admission_charges_retained_call_scope_input_and_caller() 
         caller(),
     ));
     crate::tests::pending(started.as_mut()).await;
-    let charged = crate::limits::REQUEST_BYTES - memory.available_permits();
+    let charged = crate::Budgets::testing().requests - memory.available_permits();
     let required = crate::limits::REQUEST_OVERHEAD + bytes;
     assert!(charged >= required, "retained command charged {charged} bytes, but needs at least {required} bytes");
 }

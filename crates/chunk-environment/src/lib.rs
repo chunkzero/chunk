@@ -2,6 +2,7 @@
 
 mod core;
 mod gateway;
+mod limits;
 mod logs;
 mod managed;
 mod services;
@@ -12,6 +13,7 @@ pub use self::core::{
     Core, CoreConfig, LaunchSpec, Launcher, READINESS, RELEASE_TIMEOUT, ReleaseArchive, RunnerConfig,
 };
 pub use gateway::{Gateway, GatewayConfig, Limits, MAX_CONNECTION_TIMEOUT_SECONDS, RemoteCore, Route};
+pub use limits::CoreLimits;
 pub use logs::logging;
 pub use managed::ManagementConfig;
 pub use services::{Service, Services};
@@ -48,9 +50,11 @@ impl Config {
     /// Reads `CHUNK_SERVICES`, `CHUNK_ENVIRONMENT_ID` (or `CHUNK_ENVIRONMENT`), and the gateway's `CHUNK_BIND`,
     /// `CHUNK_MOTD`, `CHUNK_MAX_CONNECTIONS`, `CHUNK_CONNECTION_TIMEOUT_SECONDS` (1 to 3600), `CHUNK_TRUSTED_EDGES`
     /// (comma-separated edge IPs or CIDRs), `CHUNK_OFFLINE_LOGINS` (`1` admits unauthenticated players under any name;
-    /// insecure, for tests only) and the limits [`limits`] reads. With core, it also reads `CHUNK_STATE`, `CHUNK_CONTROL_BIND`, `CHUNK_CORE_BIND`, `CHUNK_PRIVATE_ADDRESS` and the
-    /// `CHUNK_REPLICATION_*` variables, and `CHUNK_FUNCTION_RUNNER` with `CHUNK_FUNCTION_RUNNER_CREDENTIAL` to run backend
-    /// functions on a function runner. With `CHUNK_MANAGEMENT_URL`, it also reads `CHUNK_ENVIRONMENT_TOKEN` and
+    /// insecure, for tests only) and the limits [`limits()`] reads. With core, it also reads `CHUNK_STATE`,
+    /// `CHUNK_CONTROL_BIND`, `CHUNK_CORE_BIND`, `CHUNK_PRIVATE_ADDRESS` and the `CHUNK_REPLICATION_*` variables,
+    /// `CHUNK_FUNCTION_RUNNER` with `CHUNK_FUNCTION_RUNNER_CREDENTIAL` to run backend functions on a function runner, and
+    /// the [`CoreLimits`] variables, which default to [`CoreLimits::MANAGED`] under management. With
+    /// `CHUNK_MANAGEMENT_URL`, it also reads `CHUNK_ENVIRONMENT_TOKEN` and
     /// `CHUNK_SUSPEND_AFTER_SECONDS` and serves what management deploys, replicating the log where management says when
     /// it grants object storage; otherwise it serves `CHUNK_BUNDLE`. Control's connection record goes to
     /// `$CHUNK_STATE/control.json`.
@@ -114,6 +118,11 @@ impl Config {
             replication: chunk_store::Replication::from_env().map_err(io::Error::other)?,
             fork: None,
             executor: function_runner()?,
+            limits: CoreLimits::from_env(if management.is_some() {
+                CoreLimits::MANAGED
+            } else {
+                CoreLimits::default()
+            })?,
         };
         let gateway = services.contains(Service::Gateway).then_some(gateway);
         Ok(Self::Core { core: Box::new(core), gateway, management })

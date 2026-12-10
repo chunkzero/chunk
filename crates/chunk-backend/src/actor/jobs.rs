@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeMap, VecDeque},
+    sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -14,16 +15,22 @@ use crate::{
 };
 
 pub(super) struct Scheduled {
-    pub snapshot: Jobs,
+    pub snapshot: Arc<Jobs>,
     active: BTreeMap<String, (u32, ActionHandle)>,
     ready: VecDeque<Job>,
     pending: bool,
-    reply: Option<Request<Jobs>>,
+    reply: Option<Request<Arc<Jobs>>>,
 }
 
 impl Scheduled {
     pub fn new(snapshot: Jobs) -> Self {
-        Self { snapshot, active: BTreeMap::new(), ready: VecDeque::new(), pending: false, reply: None }
+        Self {
+            snapshot: Arc::new(snapshot),
+            active: BTreeMap::new(),
+            ready: VecDeque::new(),
+            pending: false,
+            reply: None,
+        }
     }
 
     /// Time until the earliest pending job becomes due. Jobs already due are
@@ -105,7 +112,7 @@ impl Actor {
             .collect()
     }
 
-    pub(super) fn job_control(&mut self, command: JobCommand, reply: Request<Jobs>) {
+    pub(super) fn job_control(&mut self, command: JobCommand, reply: Request<Arc<Jobs>>) {
         if self.scheduled.pending {
             reply.finish(Err(Error::Busy));
             return;
@@ -123,7 +130,7 @@ impl Actor {
         }
     }
 
-    pub(super) fn scheduled(&mut self, command: JobCommand, result: Result<Jobs>) {
+    pub(super) fn scheduled(&mut self, command: JobCommand, result: Result<Arc<Jobs>>) {
         self.scheduled.pending = false;
         match &result {
             Ok(snapshot) => {

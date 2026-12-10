@@ -8,13 +8,15 @@ authenticates callers and supplies their identity; internal functions can't be c
 
 ## Embedding
 
-`server::run(Config { bundle, environment, state, replication }, ready, stop)` opens `<state>/environment.sqlite`
-(replicated to object storage when `replication` is set), deploys the optional bundle (a release's `backend.json`, with
-`backend.wasm` beside it), and hands back the `Backend`. Once stopped, it flushes the replicated log and fails if that
-final flush does. To embed it directly, `Backend::new(environment, Box<dyn Storage>)` takes a store with exclusive
-writer authority and starts one engine thread, one commit thread, a job timer, and one read engine and one mutation
-engine per CPU (up to four of each). Construction waits for initialization, and dropping the last handle drains accepted
-commits and joins the threads, so do both from a blocking task in async code.
+`server::run(Config { bundle, environment, state, replication, memory, database_bytes, .. }, ready, stop)` opens
+`<state>/environment.sqlite` (replicated to object storage when `replication` is set), sizes its budgets from `memory`
+and caps the database at `database_bytes` (see [Admission](#admission)), deploys the optional bundle (a release's
+`backend.json`, with `backend.wasm` beside it), and hands back the `Backend`. Once stopped, it flushes the replicated
+log and fails if that final flush does. To embed it directly, `Backend::new(environment, Box<dyn Storage>)` takes a
+store with exclusive writer authority, sizes its budgets from the machine's memory (`Backend::with_budgets` takes them
+instead), and starts one engine thread, one commit thread, a job timer, and one read engine and one mutation engine per
+CPU (up to four of each). Construction waits for initialization, and dropping the last handle drains accepted commits
+and joins the threads, so do both from a blocking task in async code.
 
 Modules run in process unless `ActionEffects::with_executor` (or `server::Config::executor`) names a function runner;
 see [Function runners](#function-runners).
@@ -87,17 +89,32 @@ changes.
 
 Admission is bounded by waiting time and memory. New work is refused with `Error::Overloaded`, naming its `Limit`, once
 queued work of the same kind has waited over 500 ms, or when its memory budget is spent. A mutation queues while it
-prepares, waits for a mutation engine (re-executions included) and waits for durability, but not while it executes:
+prepares, waits for a mutation engine (re-executions included) and waits for durability, but not while it executes.
 
-| Budget                                   | Size                                                                                 |
-| ---------------------------------------- | ------------------------------------------------------------------------------------ |
-| Admitted requests and replies            | 64 MiB, each charged its input plus 1 KiB and any retained result                    |
-| Pending mutations and their writes       | 32 MiB                                                                               |
-| Commits kept to validate running ones    | 16 MiB, then only the tables they changed                                            |
-| Subscriptions and their latest results   | 256 MiB                                                                              |
-| Live actions                             | 32 MiB each, within an eighth of the machine's or cgroup's memory (at least 256 MiB) |
-| Core's outgoing sync messages            | A sixteenth of that memory, at least 128 MiB (`Backend::send_budget`)                |
-| Action and command records, prepared IDs | 64 MiB                                                                               |
+Every memory budget is a share of one figure (`Budgets`): the lowest of `server::Config::memory`, the machine's memory
+and the process's cgroup limit, or 2 GiB when none is known. Together they take 39/64 of it, so a 256 MiB core keeps
+about 100 MiB for its own heap, buffers and allocator:
+
+| Budget                                      | Share | Floor  | At 256 MiB | At 1 GiB |
+| ------------------------------------------- | ----- | ------ | ---------- | -------- |
+| Admitted requests and replies               | 1/16  | 4 MiB  | 16 MiB     | 64 MiB   |
+| Pending mutations and their writes          | 1/16  | 20 MiB | 20 MiB     | 64 MiB   |
+| Subscriptions and their latest results      | 1/8   | 8 MiB  | 32 MiB     | 128 MiB  |
+| Live actions                                | 1/8   | one    | 32 MiB     | 128 MiB  |
+| Core's outgoing sync messages               | 1/16  | 4 MiB  | 16 MiB     | 64 MiB   |
+| Action and command records, prepared IDs    | 1/32  | 2 MiB  | 8 MiB      | 32 MiB   |
+| Commits kept to validate running mutations  | 1/64  | 1 MiB  | 4 MiB      | 16 MiB   |
+| Commits a subscription batch logs in full   | 1/64  | 1 MiB  | 4 MiB      | 16 MiB   |
+| Scheduled jobs (`JobLimits`, one per 2 KiB) | 1/32  | 2 MiB  | 8 MiB      | 32 MiB   |
+| Queued system writes                        | 1/64  | 1 MiB  | 4 MiB      | 16 MiB   |
+| SQLite page caches, writer and pooled reads | 1/16  | 2 MiB  | 16 MiB     | 64 MiB   |
+
+Each request is charged its input plus 1 KiB and any retained result. A live action reserves its 32 MiB heap in process
+or 1 MiB on a function runner, so a 256 MiB core runs one action at a time in process and 32 on a runner. A system write
+declares what it holds, and the lane always takes one write when empty. While a replicated log has more bytes waiting
+for upload than its lag limit, mutations are refused with `Limit::Durability` until uploads catch up. A commit the store
+has no room for, past `database_bytes` or its other size limits, fails that mutation with `chunk_store::Error::Capacity`
+and changes nothing; the commits staged on it retry.
 
 Each function invocation may decode at most 4,096 rows or 4 MiB across all its reads, and `scanIndex` takes a limit of 1
 to 1,024 results; exceeding a bound fails the read rather than truncating it. These are logical bounds, not an RSS
@@ -140,9 +157,10 @@ A mutation can call `ctx.scheduler.runAt(time, action, args)`, `cancel(jobId)` a
 The backend's timer starts due jobs, using up to a quarter of the live-action budget. A job is `pending`, `running`,
 `succeeded` (with a result up to 64 KiB), `failed`, `cancelled` or `unknown`: a job interrupted by cancellation, a
 deadline or a restart is `unknown`, is never restarted automatically, and needs an explicit `retry` that acknowledges
-possible earlier effects. Its attempts run as `job/<jobId>/attempt/<n>`. The queue holds 20,000 jobs or 64 MiB
-(`chunk_store::JobLimits`), with up to 16 intents per mutation and times at most 366 days ahead; a full queue fails the
-whole mutation. Finished jobs are kept until `forget_job` or 24 hours after their last change.
+possible earlier effects. Its attempts run as `job/<jobId>/attempt/<n>`. The queue holds the jobs budget's bytes and one
+job per 2 KiB of it, at most 20,000 (`chunk_store::JobLimits`), with up to 16 intents per mutation and times at most 366
+days ahead; a full queue fails the whole mutation. Finished jobs are kept until `forget_job` or 24 hours after their
+last change.
 
 The timer only runs while the process does. To wake a suspended host, read `Backend::wake_handoff()`, which holds the
 earliest due time under a generation, install that alarm durably outside the process, and then call

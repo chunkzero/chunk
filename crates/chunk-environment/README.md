@@ -46,6 +46,9 @@ The environment process. It runs an environment's core (the [backend](../chunk-b
 | `CHUNK_REPLICATION_REGION`            | `us-east-1`                             | The bucket's region.                                                                               |
 | `CHUNK_REPLICATION_ENDPOINT`          | AWS                                     | The endpoint URL, for other S3-compatible stores; an `http://` URL allows plain HTTP.              |
 | `CHUNK_REPLICATION_PREFIX`            | unset                                   | A key prefix within the bucket.                                                                    |
+| `CHUNK_MEMORY_MIB`                    | `256` under management, else unset      | The memory core's backend budgets share; the machine's or cgroup's applies when lower.             |
+| `CHUNK_DISK_MIB`                      | `1024` under management, else unset     | Core's disk quota for `CHUNK_STATE`. Unset, the disk is the limit.                                 |
+| `CHUNK_UPLOAD_KIB_PER_SECOND`         | `4096` under management, else unset     | How fast the log uploads to the bucket. Unset, as fast as the bucket takes it.                     |
 | `RUST_LOG`                            | `info`                                  | The log filter.                                                                                    |
 
 chunk sends credentials between machines in the clear, so `CHUNK_CORE_BIND` and a
@@ -54,10 +57,18 @@ network's address to an unspecified one.
 
 With replication on, every write transaction is uploaded to the bucket in batches, with periodic snapshots. A core that
 starts without a local store restores the latest state from the bucket under a new epoch, and an older core writing to
-the same prefix is fenced and stops. Failed uploads are logged and retried; commits keep succeeding locally meanwhile.
-Storage errors name the operation, key, HTTP status and S3 error code, never the response body, which can echo the
-signed request. On shutdown, core flushes the log and exits non-zero if that final flush fails, so a clean exit means
-the bucket holds every commit.
+the same prefix is fenced and stops. Failed uploads are logged and retried; commits keep succeeding locally meanwhile,
+until the log waiting for upload outgrows its lag limit (256 MiB, or a sixteenth of `CHUNK_DISK_MIB`), after which
+mutations are refused as overloaded until uploads catch up. `CHUNK_UPLOAD_KIB_PER_SECOND` paces uploads beyond a
+one-second burst; flushes on suspend and shutdown aren't paced. Storage errors name the operation, key, HTTP status and
+S3 error code, never the response body, which can echo the signed request. On shutdown, core flushes the log and exits
+non-zero if that final flush fails, so a clean exit means the bucket holds every commit.
+
+`CHUNK_DISK_MIB` splits the state directory: a third for the backend's database, which a snapshot upload copies once
+more beside it, and a quarter for releases, assets and control's files. A commit that would grow the database past its
+share fails that mutation as overloaded and changes nothing. Core refuses to download a release whose archive and
+install, counted as twice the archive's size, or asset blobs that would take its files past their share, and the
+deployment fails.
 
 ## Under management
 
