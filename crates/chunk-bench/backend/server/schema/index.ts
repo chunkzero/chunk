@@ -19,5 +19,6 @@ export default defineSchema({
     .index("by_player", ["player"])
     .index("by_rank", ["rank"]),
   // Written by `activity/record`; no query reads it.
+  ballast: defineTable({ part: v.integer(), payload: v.string() }).index("by_part", ["part"]),
   activity: defineTable({ at: v.integer() }),
 });

@@ -25,10 +25,11 @@ use crate::{
 
 pub const ENVIRONMENT: &str = "bench";
 pub const SEED_BATCH: u32 = 200;
-const SOURCES: [(&str, &str); 4] = [
+const SOURCES: [(&str, &str); 5] = [
     ("server/schema/index.ts", include_str!("../backend/server/schema/index.ts")),
     ("server/players.ts", include_str!("../backend/server/players.ts")),
     ("server/leaderboard.ts", include_str!("../backend/server/leaderboard.ts")),
+    ("server/ballast.ts", include_str!("../backend/server/ballast.ts")),
     ("server/activity.ts", include_str!("../backend/server/activity.ts")),
 ];
 

@@ -124,3 +124,16 @@ pub async fn run(config: Config, stop: CancellationToken) -> io::Result<()> {
         stopped = supervisor.run(following, stop) => stopped,
     }
 }
+
+/// Runs the real supervisor with a benchmark-owned desired set, without a management connection.
+/// Uses RSS polling, like a cell without writable cgroups. Only available to measurement tools.
+/// # Errors
+/// Reports a state directory the agent cannot use.
+#[cfg(feature = "bench-support")]
+pub async fn run_local_for_bench(
+    config: Config,
+    desired: watch::Receiver<Option<chunk_management::v1::CellServiceAttachResponse>>,
+    stop: CancellationToken,
+) -> io::Result<()> {
+    supervisor::Supervisor::new(config, Err("local benchmark: RSS polling".into()))?.run(desired, stop).await
+}

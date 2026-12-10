@@ -14,6 +14,7 @@ pub enum Scenario {
     BackendQuery,
     BackendMutation,
     SyncQueries,
+    Cell,
 }
 
 impl Scenario {
@@ -55,6 +56,18 @@ pub enum Payload {
 #[command(about = "Local, opt-in service workloads; results under target/bench")]
 pub struct Config {
     pub scenario: Scenario,
+    /// Cell: awake cores, each with a 128 MiB RSS limit and two Tokio workers.
+    #[arg(long, default_value_t = 4)]
+    pub cores: u32,
+    /// Cell: repetitions each for warm and cold wakes.
+    #[arg(long, default_value_t = 20)]
+    pub wakes: u32,
+    /// Cell: synthetic payload MiB added before cold wakes.
+    #[arg(long, default_value_t = 100)]
+    pub cold_store_mib: u32,
+    /// Cell: memory budget used for the packing projection, reserving 20% for the OS and services.
+    #[arg(long, default_value_t = 16384)]
+    pub cell_memory_mib: u32,
     /// Measured offered-load window, excluding setup, warmup and drain.
     #[arg(long, default_value_t = 10)]
     pub seconds: u32,
@@ -65,13 +78,13 @@ pub struct Config {
     #[arg(long)]
     pub rate: Option<u32>,
     /// Established proxy connections or independent control/backend RPC lanes.
-    #[arg(long, default_value_t = 64)]
+    #[arg(long, default_value_t = 64, default_value_if("scenario", "cell", "2"))]
     pub concurrency: u32,
     /// Arrived players (control) or player profiles (backend) seeded before the workload.
-    #[arg(long, default_value_t = 128)]
+    #[arg(long, default_value_t = 128, default_value_if("scenario", "cell", "32"))]
     pub population: u32,
     /// Sync queries: query subscriptions held open while writes run.
-    #[arg(long, default_value_t = 5000)]
+    #[arg(long, default_value_t = 5000, default_value_if("scenario", "cell", "32"))]
     pub subscribers: u32,
     /// Sync queries: what each write changes.
     #[arg(long, value_enum, default_value_t = Writes::Unrelated)]
@@ -134,7 +147,7 @@ impl Config {
     pub fn rate(&self) -> u32 {
         self.rate.unwrap_or(match self.scenario {
             Scenario::ProxyRelay => 2000,
-            Scenario::ControlChurn => 10,
+            Scenario::ControlChurn | Scenario::Cell => 10,
             Scenario::BackendQuery => 1000,
             Scenario::ControlPopulation | Scenario::BackendMutation | Scenario::SyncQueries => 100,
         })
@@ -176,7 +189,18 @@ impl Config {
         );
         let offers = u64::from(self.rate()) * u64::from(self.seconds + self.warmup);
         ensure!(self.rate() > 0 && offers <= 10_000_000, "rate must be positive; at most 10 million offers/run");
-        if !self.scenario.is_backend() && self.scenario != Scenario::ProxyRelay {
+        if self.scenario == Scenario::Cell {
+            ensure!((2..=256).contains(&self.cores), "cores must be 2..=256");
+            ensure!((1..=1000).contains(&self.wakes), "wakes must be 1..=1000");
+            ensure!((1..=512).contains(&self.cold_store_mib), "cold store must be 1..=512 MiB");
+            ensure!(
+                u64::from(self.cold_store_mib) * (u64::from(self.wakes) + 6) <= 3000,
+                "cold fixture and retained snapshots must fit the 4 GiB core disk limit"
+            );
+            ensure!(self.cell_memory_mib >= 256, "cell memory must be at least 256 MiB");
+            ensure!(self.target_cpus.is_none(), "cell CPU pinning: use taskset around the whole harness");
+        }
+        if self.scenario != Scenario::Cell && !self.scenario.is_backend() && self.scenario != Scenario::ProxyRelay {
             let open = self.population + if self.scenario == Scenario::ControlChurn { self.concurrency } else { 0 };
             ensure!(
                 open <= CONTROL_SLOTS,

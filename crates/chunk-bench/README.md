@@ -104,3 +104,54 @@ existing environments.
 `load.rs` owns pacing and accounting, `metrics.rs` histograms, `fixtures.rs` and `proxy.rs` the synthetic services, and
 `backend/` the benchmark app; workload modules call production APIs. Keep benchmark dependencies in this unpublished
 crate and results out of source control.
+
+## Cell density and wakes
+
+On Linux, as an unprivileged user, run:
+
+```sh
+just bench cell --cores 4 --seconds 30 --wakes 20 --writes related --own-writes
+just bench cell --cores 4 --seconds 30 --wakes 20 --writes related --own-writes --functions runner
+```
+
+This starts the real `chunk-cell` supervisor in a separate benchmark worker, through its feature-gated
+`run_local_for_bench` seam. The parent supplies a desired set over stdin; EOF shuts down the supervisor and its cores.
+Each core runs the production `Core` library with the compiled benchmark deployment, 128 MiB budgets and RSS polling, a
+4 GiB disk limit, 4 MiB/s uploads and two Tokio workers. Management attach, release downloads and gateway login are
+excluded. The ordinary cell binary has no local-input mode. Ports are allocated on loopback. Every worker has its own
+process group so cancellation or failed shutdown also kills its descendants.
+
+Cell defaults are four cores, 32 seeded profiles and 32 query subscriptions per core, two mutation lanes and ten
+writes/s/core. `--writes`, `--own-writes`, `--subscribers`, `--population`, `--concurrency`, `--rate`, `--warmup` and
+`--seconds` reuse the sync workload. Keep profiles and subscriptions at or below 50 for the small-active-core target.
+Cell Tokio threads are fixed at two; `--target-threads` does not apply. To pin CPUs, put `taskset` around the harness. A
+run refuses a core-limit allowance plus 1 GiB that reaches half the currently available RAM. Cold fixture size and
+retained snapshots must also fit the per-core disk allowance.
+
+The run samples RSS, PSS and private bytes every 200 ms for one idle core, N idle cores, N active cores, and the same N
+idle cores sharing one process/runtime with independent backend engines. It reports the maximum individual core RSS,
+total RSS/PSS/private memory, `(N-process RSS - shared-process RSS) / (N-1)` and the marginal RSS added after the first
+core. RSS counts shared mappings repeatedly; PSS and private differences help interpret the physical isolation cost. The
+shared-process comparison is a measurement fixture, not a supported tenant-hosting mode.
+
+Warm wake runs start a stopped core with its local state present. Cold wake first adds `--cold-store-mib` (default 100)
+MiB of 256 KiB synthetic documents, flushes on shutdown, then deletes local state before each restart. Only replicated
+objects remain. Readiness requires a successful query through the sync API, and restores check the first and last
+payload documents. `--wakes` controls the number of samples of each kind. A small sample's p99 is exploratory, not a
+statistically established tail. The 16 GiB projection reserves 20% for the OS and services and packs the rest at the 128
+MiB plan limit; it does not prove 96-core throughput or latency.
+
+Replication uses a disk-backed `ObjectStorage` stand-in through the same interface as the store's tests. It streams
+snapshots, preserves epochs and counts successful object PUTs (including claims). Idle and busy windows exclude
+startup/shutdown, and their counts are extrapolated to PUTs/core-hour. These are logical object writes, not S3 HTTP
+request counts: no network latency, retries, multipart requests or long-term compaction costs are modeled. Cold wakes
+also retain the host's object-store/page cache. Actual S3 wake latency and billable PUT counts remain unmeasured.
+`--functions runner` adds one separate runner and records its memory with N × subscribers query streams active; these
+are sync subscriptions, not long-lived runner RPC streams. Without it, runner memory is null.
+
+Alongside the usual `config.json`, cell mode writes `summary.json`, `summary.md`, `warm-wake.hdr` and `cold-wake.hdr`.
+The summaries put measurements beside the targets: idle ≤48 MiB, active ≤128 MiB, additional process overhead ≤10 MiB,
+≥96 awake cores per 16 GiB at a 128 MiB plan, warm p50 ≤1 s/p99 ≤3 s, and local cold p50 ≤5 s for a store of at least
+100 MiB. A different memory budget or a smaller cold fixture leaves the corresponding target unassessed. Results and
+temporary stores stay under `target/bench/`; only summaries/histograms and the compiled bundle remain after cleanup. Do
+not commit run results. Sleeping-core disk capacity is outside this run.

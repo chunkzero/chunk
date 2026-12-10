@@ -11,6 +11,9 @@ publish = false
 anyhow = "1"
 chunk-backend = { path = "../chunk-backend", features = ["bench-support"] }
 chunk-build = { path = "../chunk-build" }
+chunk-cell = { path = "../chunk-cell", features = ["bench-support"] }
+chunk-management = { path = "../chunk-management" }
+chunk-store = { path = "../chunk-store" }
 chunk-control = { path = "../chunk-control" }
 chunk-environment = { path = "../chunk-environment" }
 chunk-proto = { path = "../chunk-proto" }
@@ -19,6 +22,7 @@ chunk-runner = { path = "../chunk-runner" }
 clap = { version = "4", features = ["derive"] }
 hdrhistogram = { version = "7", default-features = false, features = ["serialization"] }
 prost = "0.14.3"
+rustix = { version = "1", features = ["process"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sysinfo = { version = "0.39", default-features = false, features = ["system"] }
