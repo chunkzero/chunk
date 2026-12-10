@@ -21,8 +21,8 @@ export interface Deps {
   machineUrl: string;
   /** Where players reach environments; unset leaves environments without hostnames. */
   gateways: Gateways | undefined;
-  /** The port core's network listener binds on its machine, where gateways reach it. */
-  corePort: number;
+  /** Passed to cores as `CHUNK_SUSPEND_AFTER_SECONDS`, the idle time after which they may sleep; unset, they never do. */
+  suspendAfterSeconds: number | undefined;
   /** Where environments replicate their logs; unset turns replication off. */
   logStore: LogStoreIssuer | undefined;
   /** The image template JVM machines run (see `Machines.jvmImage`); unset, releases can't be deployed. */

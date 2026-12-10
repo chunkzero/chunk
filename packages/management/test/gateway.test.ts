@@ -3,8 +3,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Code } from "@connectrpc/connect";
 
 import { ensureGatewayToken } from "../src/auth/tokens.ts";
+import { coreTokenContext } from "../src/cells/placement.ts";
 import { randomToken } from "../src/crypto.ts";
-import { coreMachineName } from "../src/environments/machines.ts";
 import { reconcile, type ReconcilerOptions, takeLeadership } from "../src/environments/reconciler.ts";
 import { gatewayCredential } from "../src/gateway/routes.ts";
 import { wakesPerMinute } from "../src/gateway/service.ts";
@@ -49,22 +49,25 @@ describe.skipIf(!databaseUrl)("GatewayService and LogService", () => {
       image: "chunk/environment:test",
       jvmImage: "chunk-jvm:{java}",
       managementUrl: h.url,
-      coreMemoryMib: 1024,
+      cellMemoryMib: 1 << 20,
+      cellsMax: 1,
       corePort: 7070,
       ...reconcilerLimits,
     };
   });
   afterAll(() => h.close());
 
-  /** A deployed environment with its core machine, attached as core. */
+  /** A deployed environment with its core on an attached cell, attached as core. */
   async function running() {
     const { projectId, environmentId } = await createEnvironment(h);
     await deployRelease(h, projectId, environmentId, "r1");
     await reconcile(h.deps, options, epoch);
-    const core = await provider.find(coreMachineName(environmentId));
-    const [row] = await h.sql<{ hostname: string }[]>`select hostname from environments where id = ${environmentId}`;
+    const [row] = await h.sql<
+      { hostname: string; core_token: Uint8Array; cell_id: string; slot_port: number }[]
+    >`select hostname, core_token, cell_id, slot_port from environments where id = ${environmentId}`;
+    await h.sql`update cells set address = '10.0.1.1', instance_id = 'agent' where id = ${row?.cell_id ?? ""}`;
     const token = (
-      await h.keys.cipher.open(await machineToken(environmentId), `machine-token/${environmentId}`)
+      await h.keys.cipher.open(row?.core_token ?? new Uint8Array(), coreTokenContext(environmentId))
     ).toString();
     const client = h.client(EnvironmentService, token);
     const abort = new AbortController();
@@ -88,19 +91,13 @@ describe.skipIf(!databaseUrl)("GatewayService and LogService", () => {
       projectId,
       environmentId,
       hostname: row?.hostname ?? "",
-      coreIp: core?.addresses.find((address) => /^[\d.]+$/.test(address)) ?? "",
+      coreEndpoint: `http://10.0.1.1:${row?.slot_port ?? 0}`,
       token,
       client,
       report,
       revision,
       close: () => abort.abort(),
     };
-  }
-
-  async function machineToken(environmentId: string) {
-    const [row] = await h.sql<{ machine_token: Uint8Array }[]>`
-      select machine_token from environments where id = ${environmentId}`;
-    return row?.machine_token ?? new Uint8Array();
   }
 
   test("WatchRoutes sends every route, then only changes, with core and the gateway's credential while core serves", async () => {
@@ -113,7 +110,7 @@ describe.skipIf(!databaseUrl)("GatewayService and LogService", () => {
       environmentId: env.environmentId,
       coreEndpoint: "",
       credential: "",
-      machineAddresses: [env.coreIp],
+      machineAddresses: [],
       asleep: false,
       sleepingPing: SleepingPingMode.CACHE,
     });
@@ -125,7 +122,7 @@ describe.skipIf(!databaseUrl)("GatewayService and LogService", () => {
     expect(second.routes).toHaveLength(1);
     expect(second.routes[0]).toMatchObject({
       hostname: env.hostname,
-      coreEndpoint: `http://${env.coreIp}:7070`,
+      coreEndpoint: env.coreEndpoint,
       credential: gatewayCredential(env.token, env.environmentId, "gateway-1"),
     });
 
@@ -175,12 +172,20 @@ describe.skipIf(!databaseUrl)("GatewayService and LogService", () => {
     expect((await wake(env.environmentId)).outcome).toBe(WakeOutcome.WAKING);
     expect(await env.revision()).toBe(before + 1n);
     await reconcile(h.deps, options, epoch);
-    // A resumed core serves again.
+    // A woken core is a new process, which runs the environment once it reports that it serves.
+    expect(await state()).toBe(EnvironmentState.STARTING);
+    const abort = new AbortController();
+    const stream = env.client.attach(
+      { instanceId: crypto.randomUUID(), core: true, epoch: 1n },
+      { signal: abort.signal },
+    );
+    const { lease, revision } = await next(stream[Symbol.asyncIterator]());
+    await env.client.reportStatus({ lease, sequence: 1n, desiredRevision: revision, serving: true });
     expect(await state()).toBe(EnvironmentState.RUNNING);
 
-    await env.report({ serving: true });
     await h.sql`update environments set wake_count = ${wakesPerMinute} where id = ${env.environmentId}`;
     expect((await wake(env.environmentId)).outcome).toBe(WakeOutcome.THROTTLED);
+    abort.abort();
     env.close();
   });
 

@@ -38,7 +38,11 @@ export interface Machines {
   /** The image JVM machines run, with `{java}` standing for the release's Java version; unset, no JVM can run. */
   jvmImage: string | undefined;
   managementUrl: string;
-  coreMemoryMib: number;
+  /** Each cell's memory, which its cores' limits share. */
+  cellMemoryMib: number;
+  /** How many cells the reconciler creates at most; unset, 1 with the Docker provider and unbounded otherwise. */
+  cellsMax: number | undefined;
+  /** The first core slot port on each cell. */
   corePort: number;
   /** How long an environment stays idle before it sleeps, until a player logs in; unset, environments never sleep. */
   suspendAfterSeconds: number | undefined;
@@ -83,7 +87,7 @@ export interface Gateways {
 
 type Env = Record<string, string | undefined>;
 
-/** The port core's network listener binds unless `CHUNK_CORE_PORT` says otherwise. */
+/** The first core slot port on each cell unless `CHUNK_CORE_PORT` says otherwise. */
 export const defaultCorePort = 7070;
 
 export function loadConfig(env: Env = process.env): Config {
@@ -130,7 +134,8 @@ function machinesOf(env: Env, publicUrl: string): Machines | undefined {
     image,
     jvmImage,
     managementUrl: env.CHUNK_MACHINE_MANAGEMENT_URL ?? publicUrl,
-    coreMemoryMib: positive(env, "CHUNK_CORE_MEMORY_MIB", 256),
+    cellMemoryMib: positive(env, "CHUNK_CELL_MEMORY_MIB", 4096),
+    cellsMax: env.CHUNK_CELLS_MAX ? positive(env, "CHUNK_CELLS_MAX", 1) : undefined,
     corePort: positive(env, "CHUNK_CORE_PORT", defaultCorePort),
     suspendAfterSeconds: env.CHUNK_MACHINE_SUSPEND_AFTER_SECONDS
       ? positive(env, "CHUNK_MACHINE_SUSPEND_AFTER_SECONDS", 0)

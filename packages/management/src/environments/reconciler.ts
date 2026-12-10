@@ -1,28 +1,21 @@
 import { and, asc, eq, exists, gt, inArray, ne, not, sql } from "drizzle-orm";
 
 import { untilAborted } from "../abort.ts";
-import { issueEnvironmentToken } from "../auth/tokens.ts";
+import { coreRemoved, reportedCore } from "../cells/cores.ts";
+import { keepCell } from "../cells/machine.ts";
+import { closeLease, placeCore, startCore, touchCell } from "../cells/placement.ts";
 import { notify } from "../changes.ts";
 import { advisoryLock, type Database, type Db } from "../db.ts";
 import type { Deps } from "../deps.ts";
+import { CoreState } from "../gen/chunk/management/v1/cell_pb.ts";
 import { CapacityState } from "../gen/chunk/management/v1/environment_pb.ts";
 import { EnvironmentState } from "../gen/chunk/management/v1/projects_pb.ts";
 import { boundedProvider, type ProviderTimeouts, ProviderTimeoutError } from "../providers/bounded.ts";
 import { type Machine, NoCapacityError, type Provider } from "../providers/provider.ts";
-import { capacityRequests, environments, reconcilerLeader } from "../schema.ts";
+import { capacityRequests, cells, environments, reconcilerLeader } from "../schema.ts";
 import { type CapacityRow, capacityCredentialContext } from "./capacity.ts";
 import { desiredDeployment } from "./desired.ts";
-import {
-  capacityMachineName,
-  capacityMachineSpec,
-  coreHostOf,
-  coreMachineName,
-  coreMachineSpec,
-  type FunctionRunner,
-  type MachineOptions,
-  runnerSpec,
-} from "./machines.ts";
-import { runnerCredential } from "./runner.ts";
+import { capacityMachineName, capacityMachineSpec, coreEndpoint, type MachineOptions } from "./machines.ts";
 import { keyedPool, type RetryBackoff, retryBackoff } from "./scheduling.ts";
 import { advanceRevision } from "./store.ts";
 
@@ -43,9 +36,9 @@ const environmentColumns = {
   lease: environments.lease,
   ready_to_suspend: environments.ready_to_suspend,
   report_desired_revision: environments.report_desired_revision,
-  machine_id: environments.machine_id,
-  machine_addresses: environments.machine_addresses,
-  machine_token: environments.machine_token,
+  owner_instance_id: environments.owner_instance_id,
+  cell_id: environments.cell_id,
+  core_running: environments.core_running,
   alarm_epoch: environments.alarm_epoch,
   alarm_generation: environments.alarm_generation,
   alarm_due_seconds: environments.alarm_due_seconds,
@@ -169,8 +162,8 @@ export async function takeLeadership(db: Db): Promise<bigint> {
 
 export interface Reconciler {
   /**
-   * Schedules a run under leader epoch `epoch` for each of `environmentIds`, or for every environment and a sweep of
-   * untracked machines when omitted, and resolves once they have all settled. Runs share a pool of
+   * Schedules a run under leader epoch `epoch` for each of `environmentIds`, or for every environment, every cell and a
+   * sweep of untracked machines when omitted, and resolves once they have all settled. Runs share a pool of
    * `options.concurrency`, and an environment never has two at once, so a slow or failing environment holds up only its
    * own. Each environment's failed and releasing requests are torn down by runs in a pool of their own, so a request
    * released while the environment's run waits on a provider call, such as core's suspension, is torn down at once.
@@ -219,6 +212,14 @@ export function createReconciler(deps: Deps, options: ReconcilerOptions, signal?
         ),
       ]);
       if (!environmentIds) {
+        for (const { id } of await deps.db.select({ id: cells.id }).from(cells).orderBy(cells.seq)) {
+          runs.push(
+            pool.schedule(
+              `cell/${id}`,
+              guarded(`keeping cell ${id}`, () => reconcileCell(run, id)),
+            ),
+          );
+        }
         const sweeping = guarded("sweeping", () => sweep(run));
         runs.push(pool.schedule("sweep", sweeping));
       }
@@ -265,11 +266,14 @@ async function reconcileEnvironment(run: Run, id: string) {
   if (environment.state === EnvironmentState.DELETING) {
     // By name: a deleting environment's machine names are never used again. A failed removal holds up no other.
     const failures: unknown[] = [];
-    for (const name of [...capacity.map((request) => capacityMachineName(request)), coreMachineName(id)]) {
+    for (const name of capacity.map((request) => capacityMachineName(request))) {
       await provider.destroy(name).catch((error: unknown) => failures.push(error));
     }
     if (failures.length > 0) throw failures[0];
-    // Once no machine is left to write them, and bounded like a provider call so a stalled store holds up no worker.
+    // Its cell's desired cores leave it out, so the agent stops core and deletes its directory.
+    if (environment.cell_id && !(await coreRemoved(db, environment.cell_id, id))) return;
+    // Once no core or machine is left to write them, and bounded like a provider call so a stalled store holds up no
+    // worker.
     if (logStore) {
       // Forks whose core hasn't attached yet still restore from this log, so it stays until they have or are deleted.
       const [restoring] = await db
@@ -311,32 +315,30 @@ async function reconcileEnvironment(run: Run, id: string) {
       capacity.filter(
         (request) => request.state === CapacityState.PROVISIONING || request.state === CapacityState.READY,
       ),
+      capacity.filter(
+        (request) =>
+          (request.state === CapacityState.RELEASING || request.state === CapacityState.FAILED) &&
+          request.owner_instance_id !== environment.owner_instance_id,
+      ),
     );
     retries.clear(key);
   } catch (error) {
     if (!isTransient(error)) throw error;
     const overdue = retries.failed(key);
-    (overdue ? console.error : console.warn)(`environment ${id}'s core machine is waiting: ${error.message}`);
+    (overdue ? console.error : console.warn)(`environment ${id}'s core is waiting: ${error.message}`);
   }
 }
 
-/** Runs core's machine, suspending it and the extra machines while idle, and the extra machines otherwise. */
-async function runCore(run: Run, environment: EnvironmentRow, active: CapacityRow[]) {
+/**
+ * Runs core on its cell and the extra machines while the environment is awake, tearing down the machines of core
+ * instances an attach superseded before any new one; while idle, suspends the extra machines and stops core.
+ */
+async function runCore(run: Run, environment: EnvironmentRow, active: CapacityRow[], superseded: CapacityRow[]) {
   const { deps, options, fenced, retries } = run;
   const { db } = deps;
   const { provider } = options;
   const id = environment.id;
   const thisEnvironment = eq(environments.id, id);
-  // Ensured on every run, like core's own machine, so a runner that went away is brought back.
-  const { runnerKey } = deps.keys;
-  const runner = {
-    endpoint: await provider.ensureRunner(id, runnerSpec(options, runnerKey)),
-    credential: runnerCredential(runnerKey, id),
-  };
-  const observed = environment.machine_id ? await provider.status(environment.machine_id) : undefined;
-  let core =
-    observed && observed.state !== "missing" ? observed : await createCore(deps, options, fenced, environment, runner);
-  if (!core) return;
 
   const idle =
     environment.lease > 0n &&
@@ -366,21 +368,20 @@ async function runCore(run: Run, environment: EnvironmentRow, active: CapacityRo
     // Rechecked before each suspension, outside the transaction like every provider call. A report or wake that lands
     // between the recheck and the suspension notifies, which runs the environment again once this run ends, and that
     // run resumes the machine; so does a later one, for a suspension that finishes after it gave up on the call.
+    const stillIdleNow = and(
+      thisEnvironment,
+      eq(environments.state, EnvironmentState.SUSPENDED),
+      eq(environments.revision, environment.revision),
+      eq(environments.lease, environment.lease),
+      eq(environments.ready_to_suspend, true),
+      eq(environments.report_desired_revision, environments.revision),
+    );
     const stillIdle = async () => {
       const [still] = await fenced((tx) =>
         tx
           .select({ idle: sql`1` })
           .from(environments)
-          .where(
-            and(
-              thisEnvironment,
-              eq(environments.state, EnvironmentState.SUSPENDED),
-              eq(environments.revision, environment.revision),
-              eq(environments.lease, environment.lease),
-              eq(environments.ready_to_suspend, true),
-              eq(environments.report_desired_revision, environments.revision),
-            ),
-          ),
+          .where(stillIdleNow),
       );
       return still !== undefined;
     };
@@ -438,37 +439,25 @@ async function runCore(run: Run, environment: EnvironmentRow, active: CapacityRo
       retries.clear(key);
       if (suspended.state === "stopped") await failStopped(request, machine.id);
     }
-    if (core.state === "running") {
-      if (!(await stillIdle())) return;
-      await provider.suspend(core.id);
+    // Its cell stops the process once its desired cores say so; core flushed its log before it reported idle.
+    if (environment.core_running) {
+      const stopped = await fenced(async (tx) => {
+        const rows = await tx
+          .update(environments)
+          .set({ core_running: false })
+          .where(stillIdleNow)
+          .returning({ cell_id: environments.cell_id });
+        for (const row of rows) await touchCell(tx, row.cell_id);
+        return rows.length > 0;
+      });
+      if (!stopped) return;
     }
     await fireDueAlarm(fenced, environment);
     return;
   }
 
-  if (core.state !== "running") {
-    // A stopped core serves no one, and no report of its lease is accepted after this; its successor attaches under a
-    // new lease. The environment is starting from here, so the successor's first report that it serves runs it without
-    // waiting for the start to return. A suspended core still serves once it resumes.
-    if (core.state === "stopped") {
-      await fenced((tx) =>
-        tx
-          .update(environments)
-          .set({
-            serving: false,
-            report_sequence: closedSequence,
-            state: sql`case
-              when state in (${EnvironmentState.PENDING}, ${EnvironmentState.SUSPENDED}) then ${EnvironmentState.STARTING}::smallint
-              else state
-            end`,
-          })
-          .where(and(thisEnvironment, eq(environments.lease, environment.lease))),
-      );
-      await notify(db, { kind: "environment", environmentId: id });
-    }
-    core = await provider.start(core.id);
-  }
-  await saveCoreAddresses(deps, fenced, environment, core);
+  const core = await wakeCore(run, environment);
+  if (core === undefined) return;
   if (environment.state === EnvironmentState.PENDING || environment.state === EnvironmentState.SUSPENDED) {
     // Core may report that it serves before its start returns, and such a report leaves the state as it is.
     await fenced((tx) =>
@@ -484,11 +473,43 @@ async function runCore(run: Run, environment: EnvironmentRow, active: CapacityRo
     );
     await notify(db, { kind: "environment", environmentId: id });
   }
+  // A restored core's predecessor's machines go first, so they never outlive the capacity that replaces them.
+  for (const request of superseded) await tearDown(run, request);
   for (const request of active) await keepRunning(run, core, request);
 }
 
-/** A report sequence no report exceeds, which closes a lease to further reports. */
-const closedSequence = 2n ** 63n - 1n;
+/**
+ * Runs core on its cell, and returns its endpoint there; empty while the cell's agent has not said where its cores
+ * listen. A core that isn't running is placed first, which may record a new cell, and starts once its cell's machine
+ * and runner are up; no cell having room is a transient failure. A running core stays where it is, and one its cell
+ * reports stopped unasked has its lease closed.
+ */
+async function wakeCore(run: Run, environment: EnvironmentRow): Promise<string | undefined> {
+  const { deps, options, fenced } = run;
+  const id = environment.id;
+  const cellId = environment.cell_id;
+  if (!cellId || !environment.core_running) {
+    const movable = deps.logStore !== undefined;
+    const placed = await fenced((tx) => placeCore(tx, deps.keys, id, { ...options, movable }));
+    if (placed === "deleting") return undefined;
+    if (!placed) throw new NoCapacityError("no cell has room for the environment's core");
+    await keepCell(run, placed);
+    if (!(await fenced((tx) => startCore(tx, id, placed, environment.lease)))) {
+      throw new NoCapacityError(`cell ${placed} has no room for the environment's core`);
+    }
+  } else {
+    const state = await reportedCore(deps.db, cellId, id);
+    if (state === CoreState.BACKOFF || state === CoreState.FAILED) {
+      await fenced((tx) => closeLease(tx, id, environment.lease));
+    }
+  }
+  const [row] = await deps.db
+    .select({ address: cells.address, port: environments.slot_port })
+    .from(environments)
+    .innerJoin(cells, eq(cells.id, environments.cell_id))
+    .where(eq(environments.id, id));
+  return row?.address && row.port ? coreEndpoint(row.address, row.port) : "";
+}
 
 /** The states of a request whose machine should run. */
 const running = [CapacityState.PROVISIONING, CapacityState.READY];
@@ -522,56 +543,6 @@ async function isolated<T>(retries: RetryBackoff, key: string, what: string, cal
 }
 
 /**
- * Creates core's machine with the environment's token, issuing one first. Returns the machine once saved; one the
- * environment's deletion outran is destroyed, or swept when that fails.
- */
-async function createCore(
-  deps: Deps,
-  options: ReconcilerOptions,
-  fenced: Fence,
-  environment: EnvironmentRow,
-  runner: FunctionRunner,
-) {
-  const { keys } = deps;
-  const context = `machine-token/${environment.id}`;
-  // The token is saved before the machine exists, so a retry after a crash builds the same machine, and in the same
-  // transaction as the row lock deletion takes, so a deleted or deleting environment never gets a machine.
-  const notDeleting = and(eq(environments.id, environment.id), ne(environments.state, EnvironmentState.DELETING));
-  const sealed = await fenced(async (tx) => {
-    const [row] = await tx
-      .select({ machine_token: environments.machine_token })
-      .from(environments)
-      .where(notDeleting)
-      .for("update");
-    if (!row || row.machine_token) return row?.machine_token ?? undefined;
-    const issued = await issueEnvironmentToken(tx, environment.id);
-    const token = await keys.cipher.seal(new TextEncoder().encode(issued), context);
-    await tx.update(environments).set({ machine_token: token }).where(eq(environments.id, environment.id));
-    return token;
-  });
-  if (!sealed) return undefined;
-  const token = new TextDecoder().decode(await keys.cipher.open(sealed, context));
-  const machine = await options.provider.create(coreMachineSpec(options, environment.id, token, runner));
-  const saved = await fenced((tx) =>
-    tx.update(environments).set({ machine_id: machine.id }).where(notDeleting).returning({ id: environments.id }),
-  );
-  if (saved.length === 0) {
-    await options.provider.destroy(machine.name, { id: machine.id });
-    return undefined;
-  }
-  return machine;
-}
-
-/** Addresses can change whenever a machine starts, and routes list core's endpoint at the current ones. */
-async function saveCoreAddresses({ db }: Deps, fenced: Fence, environment: EnvironmentRow, core: Machine) {
-  if (sameList(environment.machine_addresses, core.addresses)) return;
-  await fenced((tx) =>
-    tx.update(environments).set({ machine_addresses: core.addresses }).where(eq(environments.id, environment.id)),
-  );
-  await notify(db, { kind: "environment", environmentId: environment.id });
-}
-
-/**
  * Keeps an extra machine running and resumes a suspended one. A JVM machine boots at most once: its boot is recorded
  * before it starts, so a started one that stopped or went missing fails its request, and one never started is adopted
  * by name, or created again when missing. Each resume is recorded the same way until the machine is seen running, and
@@ -583,7 +554,7 @@ async function saveCoreAddresses({ db }: Deps, fenced: Fence, environment: Envir
  * failure leaves the request as it is, and a later run retries with backoff; any other provider error, or transient
  * failures lasting `capacityRetryMs`, fail the request for good, and core retries with a new request ID.
  */
-async function keepRunning(run: Run, core: Machine, request: CapacityRow) {
+async function keepRunning(run: Run, core: string, request: CapacityRow) {
   const { deps, options, fenced, retries } = run;
   const { db, keys } = deps;
   const { provider } = options;
@@ -628,11 +599,10 @@ async function keepRunning(run: Run, core: Machine, request: CapacityRow) {
     if (!machine || machine.state === "missing") {
       let found = await provider.find(name);
       if (!found) {
-        const coreHost = coreHostOf(core.addresses);
-        if (!coreHost) return;
+        if (!core) return;
         const context = capacityCredentialContext(request.environment_id, request.request_id);
         const credential = new TextDecoder().decode(await keys.cipher.open(request.credential, context));
-        found = await provider.create(capacityMachineSpec(options, request, { coreHost, credential }));
+        found = await provider.create(capacityMachineSpec(options, request, { core, credential }));
       }
       const id = found.id;
       const saved = await fenced((tx) =>
@@ -737,16 +707,16 @@ async function tearDown({ options: { provider }, fenced, retries }: Run, request
 }
 
 /**
- * Destroys the machines and volumes this install owns that nothing tracks: those of torn-down requests, and those whose
- * request or environment no longer exists. A create that finished, or was cut short, after its request was torn down or
+ * Destroys the machines and volumes this install owns that nothing tracks: those of torn-down requests, those whose
+ * request or environment no longer exists, and those of cells that are no longer recorded. A create that finished, or was cut short, after its request was torn down or
  * its environment deleted leaves them. A request not yet torn down keeps its machine, since a create for it may still
  * be under way.
  */
 async function sweep({ deps: { db }, options: { provider } }: Run) {
   const machines = await provider.list();
-  // Read after listing: a request only ever becomes torn down and an environment only goes away, so a listed machine
-  // untracked now stays untracked, and its name is never used again.
-  const existing = await db.select({ id: environments.id }).from(environments);
+  // Read after listing: a request only ever becomes torn down, an environment only goes away, and a cell is recorded
+  // before its machine is created, so a listed machine untracked now stays untracked, and its name is never used again.
+  const cellMachines = await db.select({ name: cells.machine_name }).from(cells);
   const requests = await db
     .select({
       environment_id: capacityRequests.environment_id,
@@ -756,7 +726,7 @@ async function sweep({ deps: { db }, options: { provider } }: Run) {
     .from(capacityRequests)
     .where(not(capacityRequests.torn_down));
   const tracked = new Set([
-    ...existing.map(({ id }) => coreMachineName(id)),
+    ...cellMachines.map(({ name }) => name),
     ...requests.map((request) => capacityMachineName(request)),
   ]);
   for (const { name } of machines) {
@@ -766,6 +736,20 @@ async function sweep({ deps: { db }, options: { provider } }: Run) {
     } catch (error) {
       console.error(`removing untracked machine ${name} failed:`, error);
     }
+  }
+}
+
+/** Keeps a cell's machine and runner up, backing off while calls fail transiently. */
+async function reconcileCell(run: Run, cellId: string) {
+  const key = `cell/${cellId}`;
+  if (run.retries.waiting(key)) return;
+  try {
+    await keepCell(run, cellId);
+    run.retries.clear(key);
+  } catch (error) {
+    if (!isTransient(error)) throw error;
+    const overdue = run.retries.failed(key);
+    (overdue ? console.error : console.warn)(`cell ${cellId} is waiting: ${error.message}`);
   }
 }
 

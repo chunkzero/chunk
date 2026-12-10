@@ -29,31 +29,24 @@ const maxStatusJsonBytes = 64 * 1024;
 /** IDs gateways may take: what core accepts in a machine credential's scope. */
 const gatewayIdPattern = /^[!-.0-~]{1,128}$/;
 
-export function gatewayService({
-  db,
-  keys,
-  changes,
-  shutdown,
-  corePort,
-}: Deps): Partial<ServiceImpl<typeof GatewayService>> {
+export function gatewayService({ db, keys, changes, shutdown }: Deps): Partial<ServiceImpl<typeof GatewayService>> {
   return {
     async *watchRoutes(request, context) {
       const gatewayId = required(request.gatewayId, "gateway_id");
       if (!gatewayIdPattern.test(gatewayId)) {
         throw invalid("gateway_id must be 1 to 128 printable ASCII characters without '/'");
       }
-      const options = { gatewayId, corePort };
       const subscription = changes.subscribe((change) => change.kind === "environment");
       try {
         let revision = 1n;
-        let routes = await routeTable(db, keys, options);
+        let routes = await routeTable(db, keys, gatewayId);
         yield create(WatchRoutesResponseSchema, { revision, reset: true, routes: [...routes.values()] });
         let sentAt = Date.now();
         const signal = streamSignal(context.signal, shutdown);
         while (!signal.aborted) {
           await subscription.next(keepaliveMs - (Date.now() - sentAt), signal);
           if (signal.aborted) break;
-          const next = await routeTable(db, keys, options);
+          const next = await routeTable(db, keys, gatewayId);
           const changed = [...next.values()].filter((route) => {
             const previous = routes.get(route.hostname);
             return !previous || !equals(RouteSchema, previous, route);

@@ -2,14 +2,15 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
 import { Code } from "@connectrpc/connect";
 
+import { cellTokenContext, coreTokenContext } from "../src/cells/placement.ts";
 import { notify } from "../src/changes.ts";
 import { capacityCredentialContext, type CapacityRow } from "../src/environments/capacity.ts";
 import {
   capacityMachineName,
   capacityMachineSpec,
-  coreHostOf,
-  coreMachineName,
-  coreMachineSpec,
+  cellMachineName,
+  cellSpec,
+  coreEndpoint,
 } from "../src/environments/machines.ts";
 import {
   createReconciler,
@@ -19,6 +20,7 @@ import {
   Superseded,
   takeLeadership,
 } from "../src/environments/reconciler.ts";
+import { CoreState } from "../src/gen/chunk/management/v1/cell_pb.ts";
 import { CapacityState, EnvironmentService, Workload } from "../src/gen/chunk/management/v1/environment_pb.ts";
 import { EnvironmentState, ProjectService } from "../src/gen/chunk/management/v1/projects_pb.ts";
 import { NoCapacityError } from "../src/providers/provider.ts";
@@ -36,16 +38,8 @@ import {
   uploadRelease,
 } from "./harness.ts";
 
-const runner = { endpoint: "http://runner:25570", credential: "runner-credential" };
-
-test("JVM machines run the runner for their Java, at core's first IP", () => {
-  const options = {
-    image: "chunk/environment:test",
-    jvmImage: "ghcr.io/chunkzero/chunk-jvm:{java}",
-    managementUrl: "",
-    coreMemoryMib: 2048,
-    corePort: 7070,
-  };
+test("JVM machines run the runner for their Java, at core's endpoint", () => {
+  const options = { jvmImage: "ghcr.io/chunkzero/chunk-jvm:{java}" };
   const request = {
     environment_id: "env_1",
     request_id: "cap",
@@ -56,15 +50,15 @@ test("JVM machines run the runner for their Java, at core's first IP", () => {
     memory_mib: 512,
     java_version: 25,
   } as CapacityRow;
-  expect(coreHostOf(["chunk-env-1-core", "10.0.0.2", "fdaa::1"])).toBe("10.0.0.2");
-  expect(coreHostOf(["chunk-env-1-core"])).toBeUndefined();
-  const spec = (request: CapacityRow, coreHost = coreHostOf(["chunk-env-1-core", "fdaa::1"]) ?? "") =>
-    capacityMachineSpec(options, request, { coreHost, credential: "secret" });
+  expect(coreEndpoint("fdaa::1", 7071)).toBe("http://[fdaa::1]:7071");
+  expect(coreEndpoint("10.0.0.2", 7070)).toBe("http://10.0.0.2:7070");
+  const spec = (request: CapacityRow) =>
+    capacityMachineSpec(options, request, { core: "http://[fdaa::1]:7071", credential: "secret" });
 
   expect(spec(request)).toMatchObject({
     image: "ghcr.io/chunkzero/chunk-jvm:25",
     env: {
-      CHUNK_CORE_ENDPOINT: "http://[fdaa::1]:7070",
+      CHUNK_CORE_ENDPOINT: "http://[fdaa::1]:7071",
       CHUNK_JVM_CREDENTIAL: "secret",
       CHUNK_ENVIRONMENT_ID: "env_1",
       CHUNK_RELEASE_ID: "r1",
@@ -74,33 +68,14 @@ test("JVM machines run the runner for their Java, at core's first IP", () => {
   });
   expect(Object.keys(spec(request).env)).toHaveLength(6);
   expect(() => spec({ ...request, java_version: null })).toThrow("no JVM image");
-  expect(() =>
-    capacityMachineSpec({ ...options, jvmImage: undefined }, request, { coreHost: "10.0.0.2", credential: "" }),
-  ).toThrow("no JVM image");
-});
-
-test("only core machines get the suspend time, and only when one is configured", () => {
-  const options = {
-    image: "chunk/environment:test",
-    jvmImage: "chunk-jvm:{java}",
-    managementUrl: "",
-    coreMemoryMib: 1024,
-    corePort: 7070,
-    suspendAfterSeconds: 300,
-  };
-  const request = { environment_id: "env_1", request_id: "cap", memory_mib: 512, java_version: 25 } as CapacityRow;
-  expect(coreMachineSpec(options, "env_1", "token", runner).env.CHUNK_SUSPEND_AFTER_SECONDS).toBe("300");
-  const jvm = { ...request, workload: Workload.JVM };
-  expect(capacityMachineSpec(options, jvm, { coreHost: "10.0.0.2", credential: "" }).env).not.toHaveProperty(
-    "CHUNK_SUSPEND_AFTER_SECONDS",
+  expect(() => capacityMachineSpec({ jvmImage: undefined }, request, { core: "", credential: "" })).toThrow(
+    "no JVM image",
   );
-  const awake = coreMachineSpec({ ...options, suspendAfterSeconds: undefined }, "env_1", "token", runner).env;
-  expect(awake).not.toHaveProperty("CHUNK_SUSPEND_AFTER_SECONDS");
 });
 
 describe.skipIf(!databaseUrl)("reconciler", () => {
   let h: Harness;
-  const { provider, machines, volumes, boots, hooks, behaviour } = fakeProvider();
+  const { provider, machines, volumes, boots, hooks, behaviour, runners } = fakeProvider();
   let options: ReconcilerOptions;
   let epoch = 0n;
   beforeAll(async () => {
@@ -111,7 +86,9 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
       image: "chunk/environment:test",
       jvmImage: "chunk-jvm:{java}",
       managementUrl: h.url,
-      coreMemoryMib: 2048,
+      // Room for every environment these tests run on one cell.
+      cellMemoryMib: 1 << 20,
+      cellsMax: 1000,
       corePort: 7070,
       ...reconcilerLimits,
     };
@@ -120,25 +97,43 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
 
   const pass = () => reconcile(h.deps, options, epoch);
 
-  /** A deployed environment whose core machine the reconciler created, attached as core. */
+  /** What the reconciler recorded for the environment's core. */
+  async function coreOf(environmentId: string) {
+    const [row] = await h.sql<
+      { cell_id: string | null; core_running: boolean; slot_port: number | null; core_token: Uint8Array | null }[]
+    >`select cell_id, core_running, slot_port, core_token from environments where id = ${environmentId}`;
+    return row;
+  }
+
+  /** Records an attach of the cell's agent, which says where its cores listen. */
+  async function attachCell(cellId: string, address = "10.0.1.1") {
+    await h.sql`update cells set address = ${address}, instance_id = 'agent' where id = ${cellId}`;
+  }
+
+  /** A deployed environment whose core the reconciler placed and runs on an attached cell, attached as core. */
   async function running() {
     const { projectId, environmentId } = await createEnvironment(h);
     await deployRelease(h, projectId, environmentId, "r1");
     await pass();
-    const coreName = coreMachineName(environmentId);
-    const token = machines.get(coreName)?.spec.env.CHUNK_ENVIRONMENT_TOKEN ?? "";
+    const placed = await coreOf(environmentId);
+    const cellId = placed?.cell_id ?? "";
+    await attachCell(cellId);
+    const sealed = placed?.core_token ?? new Uint8Array();
+    const token = new TextDecoder().decode(await h.keys.cipher.open(sealed, coreTokenContext(environmentId)));
     const client = h.client(EnvironmentService, token);
     const abort = new AbortController();
     const instanceId = crypto.randomUUID();
     const stream = client.attach({ instanceId, core: true, epoch: 1n }, { signal: abort.signal });
     const { lease, revision } = await next(stream[Symbol.asyncIterator]());
     const state = async () => (await h.client(ProjectService).getEnvironment({ environmentId })).environment?.state;
-    const core = () => machines.get(coreName)?.machine;
+    const coreRunning = async () => (await coreOf(environmentId))?.core_running;
     return {
       projectId,
       environmentId,
-      coreName,
-      core,
+      cellId,
+      cellName: cellMachineName(cellId),
+      endpoint: coreEndpoint("10.0.1.1", placed?.slot_port ?? 0),
+      coreRunning,
       token,
       client,
       instanceId,
@@ -190,35 +185,45 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
     await pass();
   }
 
-  test("core gets a machine with its own token, and the addresses it has once started", async () => {
+  test("core runs on a cell with its own token and slot, beside the cell's function runner", async () => {
     const env = await running();
-    expect(env.core()?.state).toBe("running");
-    expect(machines.get(env.coreName)?.spec).toMatchObject({
-      memoryMib: 2048,
-      cpus: 1,
+    expect(await env.coreRunning()).toBe(true);
+    const cell = machines.get(env.cellName);
+    expect(cell?.machine.state).toBe("running");
+    const [row] = await h.sql<{ token: Uint8Array; runner_endpoint: string; memory_mib: number }[]>`
+      select token, runner_endpoint, memory_mib from cells where id = ${env.cellId}`;
+    const token = new TextDecoder().decode(
+      await h.keys.cipher.open(row?.token ?? new Uint8Array(), cellTokenContext(env.cellId)),
+    );
+    expect(cell?.spec).toEqual(cellSpec(options, { id: env.cellId, machine_name: env.cellName }, token));
+    expect(cell?.spec).toMatchObject({
+      command: ["/usr/local/bin/chunk-cell"],
       restart: true,
-      env: { CHUNK_CORE_BIND: "[::]:7070" },
+      labels: { "chunk.workload": "cell" },
     });
-    const [row] = await h.sql<{ machine_addresses: string[] }[]>`
-      select machine_addresses from environments where id = ${env.environmentId}`;
-    expect(row?.machine_addresses).toEqual(env.core()?.addresses ?? []);
-    expect(row?.machine_addresses[1]).toMatch(/^10\.0\.0\./);
+    expect(row?.memory_mib).toBe(options.cellMemoryMib - 256);
+    expect(row?.runner_endpoint).toBe("http://runner:25570");
+    expect(runners.get(env.cellName)?.command).toEqual(["/usr/local/bin/chunk-runner"]);
+    const [slot] = await h.sql<{ slot_port: number; slot_uid: number }[]>`
+      select slot_port, slot_uid from environments where id = ${env.environmentId}`;
+    expect(slot?.slot_port).toBeGreaterThanOrEqual(7070);
+    expect(slot?.slot_uid).toBe(100_000 + (slot?.slot_port ?? 0));
     expect(await env.state()).toBe(EnvironmentState.STARTING);
     env.close();
   });
 
-  test("a core machine that went missing is created again with the same token", async () => {
+  test("a cell machine that went missing is created again with the same token", async () => {
     const env = await running();
-    const first = env.core()?.id;
-    machines.delete(env.coreName);
+    const first = machines.get(env.cellName);
+    machines.delete(env.cellName);
     await pass();
-    const core = env.core();
-    expect(core?.id).not.toBe(first);
-    expect(core?.state).toBe("running");
-    expect(machines.get(env.coreName)?.spec.env.CHUNK_ENVIRONMENT_TOKEN).toBe(env.token);
-    const [row] = await h.sql<{ machine_id: string }[]>`
-      select machine_id from environments where id = ${env.environmentId}`;
-    expect(row?.machine_id).toBe(core?.id ?? "");
+    const cell = machines.get(env.cellName);
+    expect(cell?.machine.id).not.toBe(first?.machine.id);
+    expect(cell?.machine.state).toBe("running");
+    expect(cell?.spec.env.CHUNK_CELL_TOKEN).toBe(first?.spec.env.CHUNK_CELL_TOKEN ?? "");
+    const [row] = await h.sql<{ machine_id: string }[]>`select machine_id from cells where id = ${env.cellId}`;
+    expect(row?.machine_id).toBe(cell?.machine.id ?? "");
+    expect(await env.coreRunning()).toBe(true);
     env.close();
   });
 
@@ -249,13 +254,11 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
       Code.FailedPrecondition,
     );
 
-    // Extra machines wait while core has no IP address.
-    const core = machines.get(env.coreName);
-    const coreIp = core?.machine.addresses[1] ?? "";
-    if (core) core.machine = { ...core.machine, addresses: [env.coreName] };
+    // Extra machines wait while the cell's agent hasn't said where its cores listen.
+    await attachCell(env.cellId, "");
     await pass();
     expect(machines.has(nameOf(env.environmentId, "cap-1"))).toBe(false);
-    if (core) core.machine = { ...core.machine, addresses: [env.coreName, coreIp] };
+    await attachCell(env.cellId);
 
     await pass();
     const ready = (await env.client.ensureCapacity(request)).capacity;
@@ -266,7 +269,7 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
     expect(machine?.spec).toMatchObject({
       image: "chunk-jvm:25",
       restart: false,
-      env: { CHUNK_CORE_ENDPOINT: `http://${coreIp}:7070`, CHUNK_JVM_CREDENTIAL: request.credential },
+      env: { CHUNK_CORE_ENDPOINT: env.endpoint, CHUNK_JVM_CREDENTIAL: request.credential },
     });
 
     const [stored] = await h.sql<{ credential: Uint8Array }[]>`
@@ -384,9 +387,8 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
     // What a pass that crashed between creating the machine and saving its ID leaves behind.
     const [row] = await h.sql<CapacityRow[]>`
       select * from capacity_requests where environment_id = ${env.environmentId} and request_id = 'cap-crash'`;
-    const coreHost = coreHostOf(env.core()?.addresses ?? []) ?? "";
     await provider.create(
-      capacityMachineSpec(options, row as CapacityRow, { coreHost, credential: request.credential }),
+      capacityMachineSpec(options, row as CapacityRow, { core: env.endpoint, credential: request.credential }),
     );
     const name = nameOf(env.environmentId, "cap-crash");
     const created = machines.get(name)?.spec;
@@ -448,8 +450,10 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
     try {
       const { projectId, environmentId } = await createEnvironment(other);
       await deployRelease(other, projectId, environmentId, "r1");
-      const name = coreMachineName(environmentId);
-      const acted = () => fakes.map(({ machines }) => machines.has(name));
+      const acted = () =>
+        fakes.map(({ machines }) =>
+          [...machines.values()].some(({ spec }) => spec.labels["chunk.workload"] === "cell"),
+        );
       await until(() => acted().some(Boolean));
       await Bun.sleep(100);
       expect(acted().filter(Boolean)).toHaveLength(1);
@@ -544,26 +548,16 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
     env.close();
   });
 
-  test("a core volume left by a create cut short after its environment was deleted is swept", async () => {
-    const { environmentId } = await createEnvironment(h);
-    await h.client(ProjectService).deleteEnvironment({ environmentId });
-    await pass();
-    const name = coreMachineName(environmentId);
-    // A stale create resumes, creates the volume, and crashes before the machine exists.
-    hooks.creating = () => {
-      throw new Error("crashed");
-    };
-    try {
-      await expect(provider.create(coreMachineSpec(options, environmentId, "token", runner))).rejects.toThrow(
-        "crashed",
-      );
-    } finally {
-      hooks.creating = undefined;
-    }
+  test("a cell machine and volume no longer recorded are swept, and recorded cells are kept", async () => {
+    const env = await running();
+    const name = cellMachineName("cell_gone");
+    await provider.create(cellSpec(options, { id: "cell_gone", machine_name: name }, "token"));
     expect(volumes.has(name)).toBe(true);
-    expect(machines.has(name)).toBe(false);
     await pass();
+    expect(machines.has(name)).toBe(false);
     expect(volumes.has(name)).toBe(false);
+    expect(machines.get(env.cellName)?.machine.state).toBe("running");
+    env.close();
   });
 
   test("a create that finishes after its request was released never starts, and a later pass sweeps it", async () => {
@@ -619,29 +613,6 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
     env.close();
   });
 
-  test("a core create that finishes after its environment was deleted is swept", async () => {
-    const { projectId, environmentId } = await createEnvironment(h);
-    await deployRelease(h, projectId, environmentId, "r1");
-    const name = coreMachineName(environmentId);
-    hooks.creating = async (id) => {
-      if (id !== name) return;
-      hooks.creating = undefined;
-      await h.client(ProjectService).deleteEnvironment({ environmentId });
-      epoch = await takeLeadership(h.db);
-      await pass();
-    };
-    const stale = epoch;
-    try {
-      await expect(reconcile(h.deps, options, stale)).rejects.toThrow(Superseded);
-    } finally {
-      hooks.creating = undefined;
-    }
-    expect(machines.has(name)).toBe(true);
-    expect(await codeOf(h.client(ProjectService).getEnvironment({ environmentId }))).toBe(Code.NotFound);
-    await pass();
-    expect(machines.has(name)).toBe(false);
-  });
-
   test("a create whose reply was lost fails the request and its machine is removed by name", async () => {
     const env = await running();
     const name = nameOf(env.environmentId, "cap-4");
@@ -658,7 +629,7 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
     env.close();
   });
 
-  test("an idle report suspends only for the current revision, retrying a failed suspension", async () => {
+  test("an idle report stops core only for the current revision, and a wake runs it again", async () => {
     const env = await running();
     const report = (sequence: bigint, desiredRevision: bigint) =>
       env.client.reportStatus({
@@ -673,16 +644,22 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
     await pass();
     expect(await env.state()).toBe(EnvironmentState.RUNNING);
 
+    expect(await env.coreRunning()).toBe(true);
+
     await report(2n, env.revision);
-    hooks.suspend = () => {
-      throw new Error("engine unavailable");
-    };
     await pass();
-    hooks.suspend = undefined;
     expect(await env.state()).toBe(EnvironmentState.SUSPENDED);
-    expect(env.core()?.state).toBe("running");
+    expect(await env.coreRunning()).toBe(false);
+    const [{ revision } = { revision: 0n }] = await h.sql<{ revision: bigint }[]>`
+      select revision from cells where id = ${env.cellId}`;
+
+    // A wake advances the environment's revision, which the idle report no longer matches.
+    await h.sql`update environments set revision = revision + 1 where id = ${env.environmentId}`;
     await pass();
-    expect(env.core()?.state).toBe("suspended");
+    expect(await env.coreRunning()).toBe(true);
+    expect(await env.state()).toBe(EnvironmentState.STARTING);
+    const [cell] = await h.sql<{ revision: bigint }[]>`select revision from cells where id = ${env.cellId}`;
+    expect(cell?.revision).toBeGreaterThan(revision);
     env.close();
   });
 
@@ -719,8 +696,10 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
   test("a request core releases while its suspension is under way is torn down before the suspension ends", async () => {
     const reconciler = createReconciler(h.deps, { ...options, concurrency: 1 });
     const env = await running();
+    await env.client.ensureCapacity(capacityRequest(env, "suspending"));
     await env.client.ensureCapacity(capacityRequest(env, "stopping"));
     await pass();
+    const suspending = nameOf(env.environmentId, "suspending");
     const name = nameOf(env.environmentId, "stopping");
     await env.client.reportStatus({
       lease: env.lease,
@@ -729,10 +708,11 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
       serving: true,
       readyToSuspend: true,
     });
-    // Core, stopping, releases its capacity and waits, up to a bound, for the release to finish before its machine stops.
+    // Core, going to sleep, releases capacity and waits, up to a bound, for the release to finish while another of
+    // its machines is being suspended.
     let waitedMs: number | undefined;
     hooks.suspend = async (suspended) => {
-      if (suspended !== env.coreName) return;
+      if (suspended !== suspending) return;
       const started = Date.now();
       await env.client.releaseCapacity({ requestId: "stopping", lease: env.lease });
       // What the release's notification schedules.
@@ -756,7 +736,7 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
     }
     expect(waitedMs).toBeLessThan(1000);
     expect(machines.has(name)).toBe(false);
-    expect(env.core()?.state).toBe("stopped");
+    expect(await env.coreRunning()).toBe(false);
     env.close();
   });
 
@@ -784,7 +764,7 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
     hooks.suspend = undefined;
     // The failed suspension holds up neither the other machine's nor core's.
     expect(machines.get(paused)?.machine.state).toBe("suspended");
-    expect(env.core()?.state).toBe("suspended");
+    expect(await env.coreRunning()).toBe(false);
     await pass();
     expect(await env.state()).toBe(EnvironmentState.SUSPENDED);
     expect((await env.client.ensureCapacity(capacityRequest(env, "cut-short"))).capacity).toMatchObject({
@@ -800,6 +780,9 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
 
   test("a due alarm wakes a suspended environment, but not after a newer alarm replaced it", async () => {
     const env = await running();
+    await env.client.ensureCapacity(capacityRequest(env, "alarm"));
+    await pass();
+    const jvm = nameOf(env.environmentId, "alarm");
     await env.client.reportStatus({
       lease: env.lease,
       sequence: 1n,
@@ -815,7 +798,7 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
     await alarm(1n, now - 1n);
     // The pass reads the due alarm, then a newer one replaces it before the pass fires it.
     hooks.status = async (id) => {
-      if (id !== env.coreName) return;
+      if (id !== jvm) return;
       hooks.status = undefined;
       await alarm(2n, now + 3600n);
     };
@@ -827,49 +810,23 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
     await pass();
     await pass();
     expect(await env.state()).toBe(EnvironmentState.STARTING);
-    expect(env.core()?.state).toBe("running");
+    expect(await env.coreRunning()).toBe(true);
     env.close();
   });
 
-  test("deleting an environment whose core create reply was lost still removes the machine", async () => {
+  test("a delete while core is being placed leaves no token or core", async () => {
     const { projectId, environmentId } = await createEnvironment(h);
     await deployRelease(h, projectId, environmentId, "r1");
-    const name = coreMachineName(environmentId);
-    hooks.create = (id) => {
-      if (id === name) throw new Error("connection reset");
-    };
-    await pass();
-    hooks.create = undefined;
-    expect(machines.has(name)).toBe(true);
-
-    await h.client(ProjectService).deleteEnvironment({ environmentId });
-    const state = h.client(ProjectService).getEnvironment({ environmentId });
-    expect((await state).environment?.state).toBe(EnvironmentState.DELETING);
-    await pass();
-    expect(machines.has(name)).toBe(false);
-    expect(await codeOf(h.client(ProjectService).getEnvironment({ environmentId }))).toBe(Code.NotFound);
-  });
-
-  test("a delete while core's token is being saved leaves no machine", async () => {
-    const { projectId, environmentId } = await createEnvironment(h);
-    await deployRelease(h, projectId, environmentId, "r1");
-    const name = coreMachineName(environmentId);
-    // A create whose reply is lost leaves a machine only cleanup by name would find.
-    hooks.create = (id) => {
-      if (id === name) throw new Error("connection reset");
-    };
     let passing: Promise<void> | undefined;
     await h.sql.begin(async (tx) => {
-      // This lock lets a token be issued for the environment but holds back saving it on the row.
+      // This lock holds back placement, which locks the row before it issues a token.
       await tx`select 1 from environments where id = ${environmentId} for no key update`;
       passing = pass();
       await lockWaited();
       await tx`delete from environments where id = ${environmentId}`;
     });
     await passing;
-    hooks.create = undefined;
     await pass();
-    expect(machines.has(name)).toBe(false);
     const [tokens] = await h.sql<{ count: bigint }[]>`
       select count(*) from api_tokens where environment_id = ${environmentId}`;
     expect(tokens?.count).toBe(0n);
@@ -900,8 +857,8 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
         select report_sequence, ready_to_suspend, online_players
         from environments where id = ${env.environmentId}`;
       expect(activity).toEqual({ report_sequence: 2n, ready_to_suspend: false, online_players: 1 });
-      expect({ core: env.core()?.state, extra: machines.get(extraName)?.machine.state }).toEqual({
-        core: "running",
+      expect({ core: await env.coreRunning(), extra: machines.get(extraName)?.machine.state }).toEqual({
+        core: true,
         extra: "running",
       });
     } finally {
@@ -910,43 +867,8 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
     }
   });
 
-  test("a retried suspension is dropped when a newer report shows activity", async () => {
-    const env = await running();
-    await env.client.reportStatus({
-      lease: env.lease,
-      sequence: 1n,
-      desiredRevision: env.revision,
-      serving: true,
-      readyToSuspend: true,
-    });
-    hooks.suspend = () => {
-      throw new Error("engine unavailable");
-    };
-    await pass();
-    hooks.suspend = undefined;
-    expect(await env.state()).toBe(EnvironmentState.SUSPENDED);
-
-    // A player joins after the retry pass read the environment, before it suspends.
-    hooks.status = async (id) => {
-      if (id !== env.coreName) return;
-      hooks.status = undefined;
-      await env.client.reportStatus({
-        lease: env.lease,
-        sequence: 2n,
-        desiredRevision: env.revision,
-        serving: true,
-        onlinePlayers: 1,
-      });
-    };
-    await pass();
-    expect(env.core()?.state).toBe("running");
-    await pass();
-    expect(await env.state()).toBe(EnvironmentState.RUNNING);
-    env.close();
-  });
-
-  /** Suspends `env` on a provider that stops machines, firing a due alarm that wakes it on the next pass. */
-  async function stoppedWithAlarm(env: Awaited<ReturnType<typeof running>>) {
+  /** Puts `env` to sleep, firing a due alarm that wakes it on the next pass. */
+  async function asleepWithAlarm(env: Awaited<ReturnType<typeof running>>) {
     await env.client.reportStatus({
       lease: env.lease,
       sequence: 1n,
@@ -956,13 +878,8 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
     });
     const now = BigInt(Math.floor(Date.now() / 1000));
     await env.client.setWakeAlarm({ lease: env.lease, epoch: 1n, generation: 1n, dueTime: { seconds: now - 1n } });
-    behaviour.suspendStops = true;
-    try {
-      await pass();
-      expect(env.core()?.state).toBe("stopped");
-    } finally {
-      behaviour.suspendStops = false;
-    }
+    await pass();
+    expect(await env.coreRunning()).toBe(false);
   }
 
   /** Attaches a new core instance and reports that it serves. */
@@ -977,45 +894,37 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
     });
   }
 
-  test("a stopped core's serving and late reports are dropped, and its successor's report runs it before its start returns", async () => {
+  test("a woken core's predecessor no longer serves or reports, and its successor's report runs it", async () => {
     const env = await running();
-    await stoppedWithAlarm(env);
-    const abort = new AbortController();
-    let before: boolean | undefined;
-    let during: EnvironmentState | undefined;
-    hooks.start = async (name) => {
-      if (name !== env.coreName) return;
-      hooks.start = undefined;
-      await env.client.reportStatus({
-        lease: env.lease,
-        sequence: 2n,
-        desiredRevision: env.revision,
-        serving: true,
-      });
-      const [row] = await h.sql<{ serving: boolean }[]>`
-        select serving from environments where id = ${env.environmentId}`;
-      before = row?.serving;
-      await successor(env, abort.signal);
-      during = await env.state();
-    };
+    await asleepWithAlarm(env);
     await pass();
-    expect(before).toBe(false);
-    expect(during).toBe(EnvironmentState.RUNNING);
+    expect(await env.coreRunning()).toBe(true);
+    expect(await env.state()).toBe(EnvironmentState.STARTING);
+    await env.client.reportStatus({ lease: env.lease, sequence: 2n, desiredRevision: env.revision, serving: true });
+    const [row] = await h.sql<{ serving: boolean }[]>`
+      select serving from environments where id = ${env.environmentId}`;
+    expect(row?.serving).toBe(false);
+    const abort = new AbortController();
+    await successor(env, abort.signal);
     expect(await env.state()).toBe(EnvironmentState.RUNNING);
     abort.abort();
     env.close();
   });
 
-  test("a successor that attached after its core was seen stopped keeps serving", async () => {
+  test("a successor that attached while its core was being woken keeps serving", async () => {
     const env = await running();
-    await stoppedWithAlarm(env);
+    await asleepWithAlarm(env);
     const abort = new AbortController();
     hooks.status = async (name) => {
-      if (name !== env.coreName) return;
+      if (name !== env.cellName) return;
       hooks.status = undefined;
       await successor(env, abort.signal);
     };
-    await pass();
+    try {
+      await createReconciler(h.deps, options).pass(epoch, [env.environmentId]);
+    } finally {
+      hooks.status = undefined;
+    }
     const [row] = await h.sql<{ serving: boolean }[]>`
       select serving from environments where id = ${env.environmentId}`;
     expect(row?.serving).toBe(true);
@@ -1024,11 +933,37 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
     env.close();
   });
 
+  test("a core its cell reports crashed stops serving until its successor reports", async () => {
+    const env = await running();
+    await env.client.reportStatus({ lease: env.lease, sequence: 1n, desiredRevision: env.revision, serving: true });
+    expect(await env.state()).toBe(EnvironmentState.RUNNING);
+    await h.sql`
+      insert into cell_cores (cell_id, environment_id, state, failures, resident_bytes, cpu_micros, disk_bytes,
+        upload_lag_bytes, message, exit_reason)
+      values (${env.cellId}, ${env.environmentId}, ${CoreState.BACKOFF}, 1, 0, 0, 0, 0, '', 2)`;
+    try {
+      await pass();
+      const [row] = await h.sql<{ serving: boolean }[]>`
+        select serving from environments where id = ${env.environmentId}`;
+      expect(row?.serving).toBe(false);
+      expect(await env.coreRunning()).toBe(true);
+      const abort = new AbortController();
+      await successor(env, abort.signal);
+      const [after] = await h.sql<{ serving: boolean }[]>`
+        select serving from environments where id = ${env.environmentId}`;
+      expect(after?.serving).toBe(true);
+      abort.abort();
+    } finally {
+      await h.sql`delete from cell_cores where environment_id = ${env.environmentId}`;
+    }
+    env.close();
+  });
+
   test("a slow environment does not hold up another's progress", async () => {
     const reconciler = createReconciler(h.deps, options);
-    const envs = [await createEnvironment(h), await createEnvironment(h)];
-    for (const { projectId, environmentId } of envs) await deployRelease(h, projectId, environmentId, "r1");
-    const [slow, quick] = envs.map(({ environmentId }) => coreMachineName(environmentId));
+    const envs = [await running(), await running()];
+    for (const env of envs) await env.client.ensureCapacity(capacityRequest(env, "slow"));
+    const [slow, quick] = envs.map(({ environmentId }) => nameOf(environmentId, "slow"));
     let unblock = () => {};
     const blocked = new Promise<void>((resolve) => {
       unblock = resolve;
@@ -1050,13 +985,14 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
       hooks.creating = undefined;
     }
     expect(machines.get(slow ?? "")?.machine.state).toBe("running");
+    for (const env of envs) env.close();
   });
 
   test("an environment never has two operations in flight, while others run alongside it", async () => {
     const reconciler = createReconciler(h.deps, options);
     const envs = [await running(), await running()];
     for (const env of envs) await env.client.ensureCapacity(capacityRequest(env, "overlap"));
-    const prefixes = envs.map(({ coreName }) => coreName.replace(/core$/, ""));
+    const prefixes = envs.map(({ environmentId }) => `chunk-${environmentId.replaceAll("_", "-")}-`);
     const inFlight = new Map<string, number>();
     let most = 0;
     let alongside = 0;
@@ -1086,15 +1022,13 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
 
   test("a full pool keeps to its limit and serves queued environments before rescheduled ones", async () => {
     const reconciler = createReconciler(h.deps, { ...options, concurrency: 2 });
-    const ids: string[] = [];
-    for (let i = 0; i < 5; i++) {
-      const { projectId, environmentId } = await createEnvironment(h);
-      await deployRelease(h, projectId, environmentId, "r1");
-      ids.push(environmentId);
-    }
+    const envs: Awaited<ReturnType<typeof running>>[] = [];
+    for (let i = 0; i < 5; i++) envs.push(await running());
+    for (const env of envs) await env.client.ensureCapacity(capacityRequest(env, "pool"));
+    const ids = envs.map(({ environmentId }) => environmentId);
     await reconciler.pass(epoch, ids);
     const [hot0, hot1, first, second, last] = ids as [string, string, string, string, string];
-    const idByCore = new Map(ids.map((id) => [coreMachineName(id), id]));
+    const idByCore = new Map(ids.map((id) => [nameOf(id, "pool"), id]));
     // The first two queued runs hold their slots until let go, so a freed slot can only go to the next in line.
     const gates = new Map([first, second].map((id) => [id, Promise.withResolvers<void>()]));
     const served = new Map<string, number>();
@@ -1102,7 +1036,7 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
     let active = 0;
     let most = 0;
     let hotRuns = 0;
-    // Each run looks up core's machine once; the busy environments ask for another run every time they get one.
+    // Each run looks up its JVM machine once; the busy environments ask for another run every time they get one.
     hooks.status = async (name) => {
       const id = idByCore.get(name);
       if (!id) return;
@@ -1131,6 +1065,7 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
     }
     expect(most).toBe(2);
     expect([...served.values()]).toEqual([2, 2, 2]);
+    for (const env of envs) env.close();
   });
 
   test("a request with no room retries with backoff, and fails once there was none for the bound", async () => {
@@ -1382,26 +1317,43 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
     expect(await codeOf(env.client.reportUsage({}))).toBe(Code.Unauthenticated);
     const deleted: string[] = [];
     let unavailable = true;
+    let calls = 0;
     const logStore = {
       grant: () => Promise.reject(new Error("unused")),
       readGrant: () => Promise.reject(new Error("unused")),
       async deleteEnvironment(environmentId: string) {
-        expect(machines.has(env.coreName)).toBe(false);
+        calls++;
         if (unavailable) throw new Error("log store unavailable");
         deleted.push(environmentId);
       },
     };
+    // The cell's agent still reports the core, so its log stays.
+    const [cell] = await h.sql<{ revision: bigint }[]>`select revision from cells where id = ${env.cellId}`;
+    await h.sql`
+      insert into cell_cores (cell_id, environment_id, state, failures, resident_bytes, cpu_micros, disk_bytes,
+        upload_lag_bytes, message, exit_reason)
+      values (${env.cellId}, ${env.environmentId}, ${CoreState.REMOVING}, 0, 0, 0, 0, 0, '', 0)`;
+    await h.sql`update cells set reported_revision = ${cell?.revision ?? 0n} where id = ${env.cellId}`;
+    // Other environments' changes may advance the cell's revision; its agent applies and reports them.
+    const caughtUp = () => h.sql`update cells set reported_revision = revision where id = ${env.cellId}`;
     await reconcile({ ...h.deps, logStore }, options, epoch);
-    expect(machines.has(env.coreName)).toBe(false);
+    expect(calls).toBe(0);
+    expect(await env.state()).toBe(EnvironmentState.DELETING);
+    await h.sql`delete from cell_cores where environment_id = ${env.environmentId}`;
+    await caughtUp();
+    await reconcile({ ...h.deps, logStore }, options, epoch);
+    expect(calls).toBe(1);
     expect(await env.state()).toBe(EnvironmentState.DELETING);
     unavailable = false;
     await h.sql`
       insert into environments (id, project_id, name, state, sleeping_ping, forked_from_environment_id)
       select 'env_fork', project_id, 'fork', ${EnvironmentState.PENDING}, 1, id from environments
       where id = ${env.environmentId}`;
+    await caughtUp();
     await reconcile({ ...h.deps, logStore }, options, epoch);
     expect(deleted).toEqual([]);
     await h.sql`update environments set epoch = 1 where id = 'env_fork'`;
+    await caughtUp();
     await reconcile({ ...h.deps, logStore }, options, epoch);
     expect(deleted).toContain(env.environmentId);
     expect(await codeOf(env.state())).toBe(Code.NotFound);

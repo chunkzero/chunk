@@ -60,8 +60,9 @@ export function socketPathFrom(dockerHost: string): string {
 }
 
 /**
- * Runs machines as containers through the Docker Engine API, which Podman also serves. Every environment shares one
- * function runner, `chunk-runner-<install ID>`, created when the first core needs it and restarted by the engine.
+ * Runs machines as containers through the Docker Engine API, which Podman also serves. Cells are ordinary machines, and
+ * every cell shares one function runner, `chunk-runner-<install ID>`, created when the first cell needs it and
+ * restarted by the engine.
  */
 export function dockerProvider({ socketPath, network, installId }: DockerProviderOptions): Provider {
   const runnerName = `chunk-runner-${installId}`;
@@ -274,7 +275,7 @@ export function dockerProvider({ socketPath, network, installId }: DockerProvide
       return machines;
     },
 
-    async ensureRunner(_environmentId, { image, command, env, port }) {
+    async ensureRunner(_cell, { image, command, env, port }) {
       const runner = await provider.create({
         name: runnerName,
         image,
