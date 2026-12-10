@@ -107,6 +107,11 @@ impl Connection {
         }
     }
 
+    /// Whether the claims view, once followed, is live and holds a claim.
+    pub fn holds_claims(&self) -> bool {
+        self.claims.get().is_some_and(|(view, _)| view.borrow().holds_claims())
+    }
+
     /// Whether `stream` was superseded, as the claims follower left it.
     pub fn superseded(&self, stream: &str) -> bool {
         self.claims.get().is_some_and(|(view, _)| view.borrow().superseded(stream))

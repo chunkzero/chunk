@@ -1,17 +1,32 @@
 //! A managed connection's claim lifecycle without a Minecraft client, for tests against a real core.
 
-use std::io;
+use std::{io, sync::Arc};
 
 use chunk_proto::sync::v1::{PlayerIdentity, SessionDemand};
 
 use super::{Assignment, Claim, ClaimGuard, Claimed, activate, arrive, claim};
-use crate::{PlatformTarget, Retarget, server::platform::Platform};
+use crate::{
+    GatewayCredential, MachineAddresses,
+    server::platform::{Platform, PlatformTarget},
+};
 
-/// Claims a login of player `uuid` into `demand` through `target` as a managed connection does, activates it, waits
-/// until the gateway's topic shows it arrived, then withdraws it. Returns the session the player joined.
+/// A proxy's tenants, through which claims are made as its connections make them.
+#[derive(Clone)]
+pub struct Tenants(pub(in crate::server) Arc<crate::server::tenants::Tenants>);
+
+/// Claims a login of player `uuid` into `demand` through `core` as `gateway`, as a managed connection does, activates
+/// it, waits until the gateway's topic shows it arrived, then withdraws it. Returns the session the player joined.
 /// # Errors
 /// Reports a refused or failed claim, and an arrival the claim view never shows.
-pub async fn login(target: PlatformTarget, uuid: &str, username: &str, demand: SessionDemand) -> io::Result<String> {
+pub async fn login(
+    core: &str,
+    gateway: GatewayCredential,
+    uuid: &str,
+    username: &str,
+    demand: SessionDemand,
+) -> io::Result<String> {
+    let target =
+        PlatformTarget { core: core.into(), gateway, deployment: String::new(), machines: MachineAddresses::Private };
     let platform = Platform::new(target)?;
     let (guard, assignment) = arrived(&platform, uuid, username, demand).await?;
     drop(guard);
@@ -20,12 +35,21 @@ pub async fn login(target: PlatformTarget, uuid: &str, username: &str, demand: S
     Ok(assignment.session)
 }
 
-/// Claims a login through `proxy`'s platform as [`login`] does, but leaves its claim open, as a player still connected
-/// through the proxy would. Returns the claim's operation ID.
+/// Claims a login through the tenant `host` routes to, as [`login`] does, but leaves its claim open, as a player still
+/// connected through the proxy would. Returns the claim's operation ID.
 /// # Errors
-/// Reports a refused or failed claim, and an arrival the claim view never shows.
-pub async fn hold(proxy: &Retarget, uuid: &str, username: &str, demand: SessionDemand) -> io::Result<String> {
-    let (mut guard, _) = arrived(&proxy.platform(), uuid, username, demand).await?;
+/// Reports a host without a route, a refused or failed claim, and an arrival the claim view never shows.
+pub async fn hold(
+    tenants: &Tenants,
+    host: &str,
+    uuid: &str,
+    username: &str,
+    demand: SessionDemand,
+) -> io::Result<String> {
+    let route = tenants.0.resolve(host).ok_or_else(|| io::Error::other("no route"))?;
+    let entered = tenants.0.enter(&route).map_err(|refusal| io::Error::other(refusal.reason()))?;
+    let current = entered.tenant.linked(&tenants.0)?.ok_or_else(|| io::Error::other("the environment sleeps"))?;
+    let (mut guard, _) = arrived(&current.platform(), uuid, username, demand).await?;
     guard.armed = false;
     Ok(guard.claim.operation_id.clone())
 }

@@ -30,6 +30,9 @@ impl Platform {
                 if response.manifest_json.is_empty() {
                     return Ok(None);
                 }
+                if response.manifest_json.len() > super::TENANT_DATA_BYTES {
+                    return Err(invalid_data("hook manifest too large"));
+                }
                 let manifest: DomainManifest = serde_json::from_slice(&response.manifest_json).map_err(invalid_data)?;
                 manifest.validate().map_err(invalid_data)?;
                 Ok(Some(Arc::new(manifest)))

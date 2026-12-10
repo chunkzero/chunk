@@ -224,7 +224,7 @@ async fn a_client_silent_until_the_login_deadline_failed() {
     for sends_login_start in [false, true] {
         let (client, server) = tokio::io::duplex(8192);
         let mut client = Transport::new(client);
-        let server = connection::serve(server, &responses, &auth, Duration::from_secs(10), None, None);
+        let server = connection::serve(server, &responses, &auth, Duration::from_secs(10), None);
         let client = async {
             let handshake = Handshake {
                 protocol_version: VarInt(776),
@@ -304,7 +304,7 @@ async fn total_login_deadline_includes_acknowledgment_and_closes_the_socket() {
     let (client, server) = tokio::io::duplex(8192);
     let mut client = Transport::new(client);
     let server = async {
-        let result = connection::serve(server, &responses, &auth, Duration::from_secs(10), None, None).await;
+        let result = connection::serve(server, &responses, &auth, Duration::from_secs(10), None).await;
         assert_eq!(result.err().unwrap().kind(), io::ErrorKind::TimedOut);
     };
     let client = async {
@@ -345,7 +345,7 @@ async fn listener_parks_authenticated_connections_and_closes_them_on_shutdown() 
         )
         .await
         .unwrap();
-        proxy.authentication = Arc::new(auth);
+        Arc::get_mut(&mut proxy.shared).unwrap().authentication = auth;
         let address = proxy.local_addr().unwrap();
         let (stop, stopped) = oneshot::channel();
         let server = tokio::spawn(proxy.run(async { stopped.await.map_err(io::Error::other) }));

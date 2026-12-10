@@ -623,17 +623,17 @@ impl<'a> Managed<'a> {
         Ok(true)
     }
 
-    /// Sends later player connections to `deployment`, starting the gateway for the first one unless core is stopping.
+    /// Serves `deployment`, starting the gateway for the first one unless core is stopping. The gateway follows core's
+    /// current deployment itself.
     async fn route(&self, deployment: &str) -> io::Result<()> {
-        let mut target = self.core.target()?;
-        target.deployment = deployment.into();
-        if let Some(gateway) = self.gateway.get() {
-            gateway.retarget(target)?;
-        } else if let Some(config) = &self.gateway_config {
+        if self.gateway.get().is_none()
+            && let Some(config) = &self.gateway_config
+        {
+            let route = self.core.route()?;
             tokio::select! {
                 biased;
                 () = self.stopping.cancelled() => {}
-                started = Gateway::start(config.clone(), target) => {
+                started = Gateway::start(config.clone(), route) => {
                     _ = self.gateway.set(started?);
                 }
             }

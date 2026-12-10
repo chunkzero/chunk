@@ -164,7 +164,7 @@ pub async fn serve(init: Init) -> Result<()> {
 /// Core's sync endpoint with the CLI's and its in-process gateway's credentials.
 pub fn connection(core: &chunk_environment::Core) -> Result<sync::Connection> {
     let control = core.control_connection()?;
-    let gateway = core.target()?.gateway;
+    let gateway = core.route()?.gateway;
     Ok(sync::Connection {
         endpoint: control.endpoint.clone(),
         cli: control.token.clone(),

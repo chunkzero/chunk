@@ -247,7 +247,6 @@ impl<'a> Session<'a> {
             self.live.iter().position(|live| live.version.release.id == id && live.version.assets() == assets);
         let next = if let Some(index) = resumed {
             self.shared.activate(&self.live[index].version)?;
-            self.shared.route(&self.live[index].version)?;
             self.live[index].drain = None;
             index
         } else {
@@ -287,12 +286,12 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    /// Activates the backend version and makes it control's current release, routing new players to it.
+    /// Activates the backend version and makes it control's current release, which the proxy routes new players to.
     async fn launch(&mut self, staged: Staged) -> io::Result<Version> {
         let deployment = staged.bundle.id.clone();
         self.shared.deploy(staged.bundle.clone()).await?;
         let version = Version::new(staged);
-        if let Err(error) = self.shared.activate(&version).and_then(|()| self.shared.route(&version)) {
+        if let Err(error) = self.shared.activate(&version) {
             self.release(deployment);
             return Err(error);
         }

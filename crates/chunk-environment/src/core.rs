@@ -10,9 +10,9 @@ pub use archives::ReleaseArchive;
 pub use runner::CommandLauncher;
 pub use runner::{LaunchSpec, Launcher, READINESS, RELEASE_TIMEOUT, RunnerConfig};
 
-use crate::{PlatformTarget, Running};
+use crate::{Route, Running};
 use chunk_contract::ControlConnection;
-use chunk_proxy::GatewayCredential;
+use chunk_proxy::{GatewayCredential, MachineAddresses};
 use std::{
     collections::BTreeSet,
     fs, io,
@@ -78,8 +78,8 @@ pub struct Core {
     handle: Option<chunk_backend::Backend>,
     /// How far the log's replication got; unset when replication is off.
     replication: Option<chunk_store::ReplicationProgress>,
-    /// The deployment the backend served first, or empty without one.
-    deployment: Option<String>,
+    /// The environment core serves.
+    environment: String,
     control: Option<Running>,
     host: Option<Arc<chunk_control::ProcessHost>>,
     /// Runs control's hosts in place of local JVMs.
@@ -134,7 +134,13 @@ impl Core {
             return Err(io::Error::other(format!("{address} is not a private address")));
         }
         let aot = Some(Arc::new(AotCaches::new(config.state.join("aot"))));
-        let mut core = Self { private_address: config.private_address, aot, assets: config.assets.clone(), ..self };
+        let mut core = Self {
+            environment: config.environment.clone(),
+            private_address: config.private_address,
+            aot,
+            assets: config.assets.clone(),
+            ..self
+        };
         let id = gateway_id(&config.state)?;
         let mut started = core.start_backend(&config).await;
         if started.is_ok() {
@@ -173,7 +179,6 @@ impl Core {
         let ready = Running::ready(&mut self.backend, started, "backend").await?;
         self.handle = Some(ready.backend);
         self.replication = ready.replication;
-        self.deployment = Some(ready.deployment);
         Ok(())
     }
 
@@ -409,16 +414,17 @@ impl Core {
         Ok(issuer.machine(chunk_control::MachineKind::Gateway, id))
     }
 
-    /// Core's endpoint and the in-process gateway's credential, with the backend deployment it routes players
-    /// through.
+    /// The route the in-process gateway sends every player on: to core's endpoint, with its credential.
     /// # Errors
-    /// Reports a stopped backend or control.
-    pub fn target(&self) -> io::Result<PlatformTarget> {
+    /// Reports a stopped control.
+    pub fn route(&self) -> io::Result<Route> {
         let gateway = self.gateway.clone().ok_or_else(|| io::Error::other("core has no gateway"))?;
-        Ok(PlatformTarget {
-            core: self.control_connection()?.endpoint.clone(),
+        Ok(Route {
+            environment: self.environment.clone(),
+            core: Some(self.control_connection()?.endpoint.clone()),
             gateway,
-            deployment: self.deployment.clone().ok_or_else(|| io::Error::other("backend is not running"))?,
+            machines: MachineAddresses::Private,
+            limits: None,
         })
     }
 

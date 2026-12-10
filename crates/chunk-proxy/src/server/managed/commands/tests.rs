@@ -486,7 +486,15 @@ async fn a_login_routed_again_keeps_its_operation_until_the_connection_deadline_
     // The client never finishes configuration, so the connection's own deadline ends the login.
     let deadline = Duration::from_secs(1);
     let started = tokio::time::Instant::now();
-    let (served, ()) = tokio::join!(super::super::serve(authenticated, &current, deadline), reload);
+    let (served, ()) = tokio::join!(
+        super::super::serve(
+            authenticated,
+            std::future::ready(Ok(current.clone())),
+            super::super::Joined::local(),
+            deadline
+        ),
+        reload
+    );
     assert_eq!(served.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
     assert!((deadline..deadline * 2).contains(&started.elapsed()));
     while logins.lock().unwrap().cancels.is_empty() {

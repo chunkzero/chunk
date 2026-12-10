@@ -17,6 +17,8 @@ use chunk_protocol::{
 use prost::Message;
 use tokio::net::TcpStream;
 
+use crate::MachineAddresses;
+
 use super::{
     authentication::Authenticated,
     configuration,
@@ -45,12 +47,13 @@ pub(super) async fn login<S>(
     authenticated: &Authenticated<S>,
     settings: &ConfigurationClientInformation,
     endpoint: &str,
+    machines: &MachineAddresses,
     setup: PlayerSetup,
 ) -> io::Result<Transport<TcpStream>> {
     if setup.capability.len() != 32 {
         return Err(invalid_data("invalid player preparation"));
     }
-    let address = destination(endpoint)?;
+    let address = destination(endpoint, machines)?;
     let socket = TcpStream::connect(address).await?;
     socket.set_nodelay(true)?;
     let mut internal = Transport::new(socket);
@@ -91,11 +94,11 @@ pub(super) async fn login<S>(
     Ok(internal)
 }
 
-/// The JVM's player listener, which must be a private address.
-fn destination(endpoint: &str) -> io::Result<SocketAddr> {
+/// The JVM's player listener, which must be one of the environment's `machines`.
+fn destination(endpoint: &str, machines: &MachineAddresses) -> io::Result<SocketAddr> {
     let address: SocketAddr = endpoint.parse().map_err(invalid_data)?;
-    if !chunk_service::net::private(address.ip()) {
-        return Err(invalid_data("gameplay endpoint must be a private address"));
+    if !machines.allows(address.ip()) {
+        return Err(invalid_data("gameplay endpoint is not one of the environment's machines"));
     }
     Ok(address)
 }

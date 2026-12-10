@@ -154,42 +154,53 @@ async fn reach(control: &Control, operation: &str, wanted: ClaimPhase) {
     eventually(|| phase(control, operation) == Some(wanted)).await;
 }
 
-/// Serves gateway `id` with `credential` in front of `fixture`'s core until the returned token is cancelled.
+/// A gateway that sends every player to `fixture`'s core as gateway `id`, with `credential`.
+fn gateway_config(fixture: &Fixture, id: &str, credential: String) -> chunk_proxy::Config {
+    let route = chunk_proxy::Route {
+        environment: "test".into(),
+        core: Some(fixture.endpoint.clone()),
+        gateway: chunk_proxy::GatewayCredential { id: id.into(), credential },
+        machines: chunk_proxy::MachineAddresses::Private,
+        limits: None,
+    };
+    let routes = chunk_proxy::StaticRoutes::new(chunk_proxy::RouteTable::any(route));
+    chunk_proxy::Config { routes: Some(std::sync::Arc::new(routes)), ..chunk_proxy::Config::default() }
+}
+
+/// Serves `config` until the returned token is cancelled.
 async fn serve(
-    fixture: &Fixture,
-    id: &str,
-    credential: String,
-) -> (chunk_proxy::Retarget, CancellationToken, tokio::task::JoinHandle<io::Result<()>>) {
-    let gateway = chunk_proxy::GatewayCredential { id: id.into(), credential };
-    let target = chunk_proxy::PlatformTarget { core: fixture.endpoint.clone(), gateway, deployment: "test".into() };
-    let config = chunk_proxy::Config { platform: Some(target), ..chunk_proxy::Config::default() };
+    config: chunk_proxy::Config,
+) -> (std::net::SocketAddr, chunk_proxy::testing::Tenants, CancellationToken, tokio::task::JoinHandle<io::Result<()>>) {
     let proxy = chunk_proxy::Proxy::bind("127.0.0.1:0".parse().unwrap(), config).await.unwrap();
-    let retarget = proxy.retarget().unwrap();
+    let (address, tenants) = (proxy.local_addr().unwrap(), proxy.tenants().unwrap());
     let stop = CancellationToken::new();
     let stopped = stop.clone();
     let running = tokio::spawn(proxy.run(async move {
         stopped.cancelled().await;
         Ok(())
     }));
-    (retarget, stop, running)
+    (address, tenants, stop, running)
+}
+
+/// Claims a login of `uuid` through `tenants` as the proxy's connections do, and leaves it open.
+async fn hold(tenants: &chunk_proxy::testing::Tenants, uuid: &str) -> String {
+    let held = chunk_proxy::testing::hold(tenants, "localhost", uuid, "player", runtime::gateway_demand("lobby"));
+    tokio::time::timeout(Duration::from_secs(30), held).await.unwrap().unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_newer_login_through_another_gateway_displaces_the_older_one() {
     let (fixture, jvm) = with_jvm().await;
     let control = &fixture.control;
-    let (older_proxy, older_stop, older_running) = serve(&fixture, "proxy", fixture.gateway.clone()).await;
-    let (newer_proxy, newer_stop, newer_running) =
-        serve(&fixture, "other", gateway_credential(&fixture.cli, "other")).await;
-    let hold = |proxy| {
-        let held = chunk_proxy::testing::hold(proxy, runtime::PLAYER, "player", runtime::gateway_demand("lobby"));
-        async { tokio::time::timeout(Duration::from_secs(30), held).await.unwrap().unwrap() }
-    };
-    let older = hold(&older_proxy).await;
+    let (_, older_proxy, older_stop, older_running) =
+        serve(gateway_config(&fixture, "proxy", fixture.gateway.clone())).await;
+    let (_, newer_proxy, newer_stop, newer_running) =
+        serve(gateway_config(&fixture, "other", gateway_credential(&fixture.cli, "other"))).await;
+    let older = hold(&older_proxy, runtime::PLAYER).await;
     jvm.stall_withdrawals();
 
     // The newer login waits while the older gateway sees its claim withdrawing for it.
-    let newer = hold(&newer_proxy);
+    let newer = hold(&newer_proxy, runtime::PLAYER);
     tokio::pin!(newer);
     let displaced = eventually(|| claim(control, "proxy", &older).is_some_and(|claim| claim.displaced));
     tokio::select! {
@@ -240,37 +251,19 @@ async fn a_later_gateway_process_withdraws_the_claims_earlier_ones_left_before_s
     const OTHER: &str = "00000000-0000-0000-0000-000000000002";
     const STRAY: &str = "00000000-0000-0000-0000-000000000003";
     let (fixture, jvm) = with_jvm().await;
-    let gateway = chunk_proxy::GatewayCredential { id: "proxy".into(), credential: fixture.gateway.clone() };
-    let target = chunk_proxy::PlatformTarget { core: fixture.endpoint.clone(), gateway, deployment: "test".into() };
-    let config = chunk_proxy::Config { platform: Some(target), ..chunk_proxy::Config::default() };
-    let start = || async {
-        let proxy = chunk_proxy::Proxy::bind("127.0.0.1:0".parse().unwrap(), config.clone()).await.unwrap();
-        let (address, retarget) = (proxy.local_addr().unwrap(), proxy.retarget().unwrap());
-        let stop = CancellationToken::new();
-        let stopped = stop.clone();
-        let running = tokio::spawn(proxy.run(async move {
-            stopped.cancelled().await;
-            Ok(())
-        }));
-        (address, retarget, stop, running)
-    };
-    let hold = |proxy, uuid| {
-        let held = chunk_proxy::testing::hold(proxy, uuid, "player", runtime::gateway_demand("lobby"));
-        async { tokio::time::timeout(Duration::from_secs(30), held).await.unwrap().unwrap() }
-    };
+    let config = || gateway_config(&fixture, "proxy", fixture.gateway.clone());
     let control = &fixture.control;
 
-    // Process A serves a player when process B starts under the same gateway ID, which ends A.
-    let (_, earlier, _, replaced) = start().await;
+    // Process A serves a player when process B starts under the same gateway ID. B links to core with its first
+    // connection, a ping, which takes A's topic over.
+    let (_, earlier, earlier_stop, earlier_running) = serve(config()).await;
     let inherited = hold(&earlier, runtime::PLAYER).await;
     jvm.stall_withdrawals();
-    let (address, later, stop, running) = start().await;
-    let error = tokio::time::timeout(Duration::from_secs(5), replaced).await.unwrap().unwrap().unwrap_err();
-    assert!(error.to_string().contains("replaced"), "{error}");
-
-    // B withdraws A's claim, which the JVM holds open, and serves no connection meanwhile.
-    reach(control, &inherited, ClaimPhase::Withdrawing).await;
+    let (address, later, stop, running) = serve(config()).await;
     let ping = tokio::spawn(status(address));
+
+    // B withdraws A's claim, which the JVM holds open, and answers no connection meanwhile.
+    reach(control, &inherited, ClaimPhase::Withdrawing).await;
     let own = hold(&later, OTHER).await;
     assert!(!ping.is_finished());
     jvm.close(&inherited).await;
@@ -302,8 +295,10 @@ async fn a_later_gateway_process_withdraws_the_claims_earlier_ones_left_before_s
     assert!(String::from_utf8_lossy(&answer).contains("description"));
     jvm.close("stray").await;
 
-    stop.cancel();
-    running.await.unwrap().unwrap();
+    for (stop, running) in [(stop, running), (earlier_stop, earlier_running)] {
+        stop.cancel();
+        running.await.unwrap().unwrap();
+    }
     fixture.stop().await;
     jvm.abort();
 }

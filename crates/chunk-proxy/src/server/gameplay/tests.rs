@@ -48,7 +48,10 @@ async fn native_login_presents_capability_and_preserves_profile_and_settings() {
             expected
         );
     });
-    let mut internal = within(WRITE_TIMEOUT, login(&authenticated, &settings, &endpoint, setup)).await.unwrap();
+    let mut internal =
+        within(WRITE_TIMEOUT, login(&authenticated, &settings, &endpoint, &MachineAddresses::Private, setup))
+            .await
+            .unwrap();
     decode_packet::<FinishConfiguration>(&internal.read_frame(4096).await.unwrap()).unwrap();
     task.await.unwrap();
 }
@@ -86,19 +89,30 @@ fn settings() -> ConfigurationClientInformation {
 }
 
 #[tokio::test]
-async fn dials_only_private_endpoints() {
+async fn dials_only_private_endpoints_of_the_environments_machines() {
+    let any = MachineAddresses::Private;
     for endpoint in ["127.0.0.1:25565", "10.1.2.3:25565", "[fdaa::1]:25565", "[::ffff:192.168.0.2]:25565"] {
-        assert!(destination(endpoint).is_ok(), "{endpoint}");
+        assert!(destination(endpoint, &any).is_ok(), "{endpoint}");
     }
     for endpoint in
         ["203.0.113.1:25565", "169.254.169.254:80", "[fe80::1]:25565", "[2001:db8::1]:25565", "0.0.0.0:25565"]
     {
-        assert_eq!(destination(endpoint).unwrap_err().kind(), io::ErrorKind::InvalidData, "{endpoint}");
+        assert_eq!(destination(endpoint, &any).unwrap_err().kind(), io::ErrorKind::InvalidData, "{endpoint}");
     }
     let setup = PlayerSetup { operation_id: "operation".into(), capability: vec![7; 32] };
-    let Err(error) = within(WRITE_TIMEOUT, login(&authenticated(), &settings(), "203.0.113.1:25565", setup)).await
-    else {
+    let (authenticated, settings) = (authenticated(), settings());
+    let public = login(&authenticated, &settings, "203.0.113.1:25565", &any, setup.clone());
+    let Err(error) = within(WRITE_TIMEOUT, public).await else {
         panic!("a public gameplay endpoint was dialed");
+    };
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+
+    // Another tenant's machine is private, but not this environment's.
+    let own = MachineAddresses::Only(["10.0.0.5".parse().unwrap()].into());
+    assert!(destination("10.0.0.5:25565", &own).is_ok());
+    let foreign = login(&authenticated, &settings, "10.0.0.6:25565", &own, setup);
+    let Err(error) = within(WRITE_TIMEOUT, foreign).await else {
+        panic!("another environment's machine was dialed");
     };
     assert_eq!(error.kind(), io::ErrorKind::InvalidData);
 }

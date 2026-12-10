@@ -11,7 +11,7 @@ pub use self::core::CommandLauncher;
 pub use self::core::{
     Core, CoreConfig, LaunchSpec, Launcher, READINESS, RELEASE_TIMEOUT, ReleaseArchive, RunnerConfig,
 };
-pub use gateway::{Gateway, GatewayConfig, MAX_CONNECTION_TIMEOUT_SECONDS, PlatformTarget, RemoteCore};
+pub use gateway::{Gateway, GatewayConfig, Limits, MAX_CONNECTION_TIMEOUT_SECONDS, RemoteCore, Route};
 pub use logs::logging;
 pub use managed::ManagementConfig;
 pub use services::{Service, Services};
@@ -46,10 +46,9 @@ pub enum Config {
 
 impl Config {
     /// Reads `CHUNK_SERVICES`, `CHUNK_ENVIRONMENT_ID` (or `CHUNK_ENVIRONMENT`), and the gateway's `CHUNK_BIND`,
-    /// `CHUNK_MOTD`, `CHUNK_MAX_CONNECTIONS`, `CHUNK_CONNECTION_TIMEOUT_SECONDS` (1 to
-    /// 3600), `CHUNK_TRUSTED_EDGES` (comma-separated edge IPs or CIDRs) and
-    /// `CHUNK_OFFLINE_LOGINS` (`1` admits unauthenticated players under any name; insecure, for tests only). With core,
-    /// it also reads `CHUNK_STATE`, `CHUNK_CONTROL_BIND`, `CHUNK_CORE_BIND`, `CHUNK_PRIVATE_ADDRESS` and the
+    /// `CHUNK_MOTD`, `CHUNK_MAX_CONNECTIONS`, `CHUNK_CONNECTION_TIMEOUT_SECONDS` (1 to 3600), `CHUNK_TRUSTED_EDGES`
+    /// (comma-separated edge IPs or CIDRs), `CHUNK_OFFLINE_LOGINS` (`1` admits unauthenticated players under any name;
+    /// insecure, for tests only) and the limits [`limits`] reads. With core, it also reads `CHUNK_STATE`, `CHUNK_CONTROL_BIND`, `CHUNK_CORE_BIND`, `CHUNK_PRIVATE_ADDRESS` and the
     /// `CHUNK_REPLICATION_*` variables, and `CHUNK_FUNCTION_RUNNER` with `CHUNK_FUNCTION_RUNNER_CREDENTIAL` to run backend
     /// functions on a function runner. With `CHUNK_MANAGEMENT_URL`, it also reads `CHUNK_ENVIRONMENT_TOKEN` and
     /// `CHUNK_SUSPEND_AFTER_SECONDS` and serves what management deploys, replicating the log where management says when
@@ -72,6 +71,7 @@ impl Config {
         if let Some(max_connections) = optional("CHUNK_MAX_CONNECTIONS")? {
             gateway.max_connections = max_connections;
         }
+        gateway.limits = limits(gateway.limits)?;
         if let Some(timeout) = connection_timeout()? {
             gateway.connection_timeout = timeout;
         }
@@ -131,6 +131,22 @@ fn function_runner() -> io::Result<chunk_backend::Executor> {
     })
 }
 
+/// Reads the gateway's limits for each environment over `defaults`: `CHUNK_ENVIRONMENT_CONNECTIONS`,
+/// `CHUNK_ENVIRONMENT_AUTHENTICATING`, `CHUNK_ENVIRONMENT_LOGIN_RATE` (logins per second), and
+/// `CHUNK_ENVIRONMENT_EGRESS_RATE` and `CHUNK_PLAYER_EGRESS_RATE` (bytes per second).
+fn limits(defaults: Limits) -> io::Result<Limits> {
+    Ok(Limits {
+        connections: optional("CHUNK_ENVIRONMENT_CONNECTIONS")?.unwrap_or(defaults.connections),
+        authenticating: optional("CHUNK_ENVIRONMENT_AUTHENTICATING")?.unwrap_or(defaults.authenticating),
+        logins_per_second: optional::<std::num::NonZeroU32>("CHUNK_ENVIRONMENT_LOGIN_RATE")?
+            .map_or(defaults.logins_per_second, std::num::NonZeroU32::get),
+        egress_bytes_per_second: optional::<std::num::NonZeroU64>("CHUNK_ENVIRONMENT_EGRESS_RATE")?
+            .map_or(defaults.egress_bytes_per_second, std::num::NonZeroU64::get),
+        player_egress_bytes_per_second: optional::<std::num::NonZeroU64>("CHUNK_PLAYER_EGRESS_RATE")?
+            .map_or(defaults.player_egress_bytes_per_second, std::num::NonZeroU64::get),
+    })
+}
+
 /// Reads `CHUNK_CONNECTION_TIMEOUT_SECONDS`, from 1 to [`MAX_CONNECTION_TIMEOUT_SECONDS`].
 fn connection_timeout() -> io::Result<Option<Duration>> {
     optional::<u64>("CHUNK_CONNECTION_TIMEOUT_SECONDS")?
@@ -149,11 +165,11 @@ fn connection_timeout() -> io::Result<Option<Duration>> {
 /// Runs the configured services until `stop` or until one of them stops. With core, the gateway stops before core;
 /// under management, core opens its log once management first answers, the gateway starts with the first deployment,
 /// JVMs run on machines management provides, and a core that management fences stops. The gateway alone follows core's
-/// current deployment and stops once core revokes its credential.
+/// current deployment, and once `stop` is cancelled, drains: it hands each player off to another gateway first.
 /// # Errors
-/// Reports startup errors, a service that stopped on its own, a fenced core, a gateway credential core rejects, and
-/// shutdown errors, including a replicated log whose final flush failed. A managed core stopped before management
-/// answered reports that too.
+/// Reports startup errors, a service that stopped on its own, a fenced core, a gateway credential of another
+/// environment, and shutdown errors, including a replicated log whose final flush failed. A managed core stopped before
+/// management answered reports that too.
 pub async fn run(config: Config, stop: CancellationToken) -> io::Result<()> {
     match config {
         Config::Core { core, gateway, management } => run_core(*core, gateway, management, stop, RELEASE_TIMEOUT).await,
@@ -193,8 +209,8 @@ async fn run_core(
         Some(managed::Managed::new(&management, lease, registration, &state, &core, &gateway, gateway_config))
     } else {
         if let Some(gateway_config) = gateway_config {
-            let started = match core.target() {
-                Ok(target) => Gateway::start(gateway_config, target).await,
+            let started = match core.route() {
+                Ok(route) => Gateway::start(gateway_config, route).await,
                 Err(error) => Err(error),
             };
             match started {

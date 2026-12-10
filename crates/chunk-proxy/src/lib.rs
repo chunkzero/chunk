@@ -1,4 +1,5 @@
-//! Owns player sockets, serves status, authenticates login, and hosts a packet-simulated limbo.
+//! Owns player sockets, serves status, authenticates login, and hosts a packet-simulated limbo. One gateway serves
+//! many environments, each a tenant of its own, which the route of a connection's hostname names.
 
 #[cfg(feature = "mc-26-2")]
 mod command_tree;
@@ -6,7 +7,7 @@ mod command_tree;
 #[cfg(feature = "mc-26-2")]
 mod server;
 #[cfg(feature = "mc-26-2")]
-pub use server::{Proxy, Retarget};
+pub use server::{Drain, Proxy};
 
 #[cfg(feature = "bench-support")]
 #[doc(hidden)]
@@ -19,21 +20,28 @@ pub use server::testing;
 #[cfg(not(feature = "mc-26-2"))]
 mod disabled;
 mod reports;
+mod routes;
 mod trusted_edges;
 #[cfg(not(feature = "mc-26-2"))]
-pub use disabled::{Proxy, Retarget};
+pub use disabled::{Drain, Proxy};
 pub use reports::Reports;
+pub use routes::{
+    GatewayCredential, Limits, MachineAddresses, Pending, Route, RouteSource, RouteTable, StaticRoutes, normalize,
+};
 pub use trusted_edges::TrustedEdges;
 
-use std::{num::NonZeroUsize, time::Duration};
+use std::{num::NonZeroUsize, sync::Arc, time::Duration};
 
 /// Limits for login and configuration, and the server-list response.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Config {
-    /// Core's hooks, commands and durable session placement for managed gameplay.
-    pub platform: Option<PlatformTarget>,
+    /// The environments this gateway serves. Without routes, status answers with `motd` and logins wait in limbo.
+    pub routes: Option<Arc<dyn RouteSource>>,
     pub motd: String,
+    /// Open connections across every environment.
     pub max_connections: NonZeroUsize,
+    /// What each environment may use, unless its route says otherwise.
+    pub limits: Limits,
     /// Deadline for the entire exchange, including writes; not reset by traffic.
     pub connection_timeout: Duration,
     /// Uncompressed packet size at which zlib is enabled. None disables compression.
@@ -49,42 +57,15 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            platform: None,
+            routes: None,
             motd: "chunk — sessions coming soon".into(),
             max_connections: NonZeroUsize::new(1024).unwrap(),
+            limits: Limits::default(),
             connection_timeout: Duration::from_secs(10),
             compression_threshold: Some(256),
             configuration_timeout: Duration::from_secs(300),
             offline_logins: false,
             trusted_edges: TrustedEdges::default(),
         }
-    }
-}
-
-/// Core's endpoint, this gateway's identity in it, and the deployment whose hooks it runs.
-#[derive(Clone)]
-pub struct PlatformTarget {
-    /// Core's endpoint, which serves the sync protocol.
-    pub core: String,
-    /// This gateway's identity in core; its credential authenticates every sync request.
-    pub gateway: GatewayCredential,
-    /// The deployment whose domain manifest and hooks route logins.
-    pub deployment: String,
-}
-
-/// The ID core knows a gateway by, which names the claims it holds, and the credential core minted for it.
-#[derive(Clone)]
-pub struct GatewayCredential {
-    pub id: String,
-    pub credential: String,
-}
-
-impl std::fmt::Debug for PlatformTarget {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PlatformTarget")
-            .field("core", &self.core)
-            .field("gateway", &self.gateway.id)
-            .field("deployment", &self.deployment)
-            .finish_non_exhaustive()
     }
 }

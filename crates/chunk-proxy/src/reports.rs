@@ -47,8 +47,7 @@ impl Reports {
 
     /// Keeps `status` as the one answered for `host`, forgetting the hostname set longest ago once too many are kept.
     pub(crate) fn ping(&self, host: &str, status: &str) {
-        let host = host.split('\0').next().unwrap_or_default();
-        let host = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
+        let host = crate::normalize(host);
         if host.is_empty() || status.len() > MAX_STATUS_BYTES {
             return;
         }
