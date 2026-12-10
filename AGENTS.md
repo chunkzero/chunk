@@ -118,8 +118,12 @@ See `README.md` for how the pieces fit together.
 - **Management**: the self-hosted control plane (`packages/management`). It
   serves `chunk.management.v1` (projects, environments, releases,
   deployments) and reconciles each environment's machines through a provider.
-- **Machine**: what management runs for an environment: its core machine and
-  JVM machines.
+- **Machine**: what management runs through a provider: cells, the runner,
+  and each environment's JVM machines.
+- **Cell**: a machine that runs many environments' cores as separate processes
+  under the `chunk-cell` agent. Management places each awake core on a cell. A
+  sleeping core keeps its local store on that cell's disk, so its next wake
+  there is fast.
 - **Provider**: management's hosting backend. It creates, starts, suspends,
   stops and destroys machines. The Docker/Podman provider ships here; an
   install can plug in its own.
