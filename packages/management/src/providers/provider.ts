@@ -88,7 +88,7 @@ export interface Machine {
   name: string;
   state: MachineState;
   /**
-   * Hosts other machines and edges reach the machine at, without ports, the most stable first. Some may change
+   * Hosts other machines and gateways reach the machine at, without ports, the most stable first. Some may change
    * whenever the machine starts.
    */
   addresses: string[];

@@ -49,8 +49,6 @@ message WatchRoutesResponse {
 
 // Unknown hostnames have no route; gateways reject them and wake nothing.
 message Route {
-  reserved 3;
-  reserved "gateway_addresses";
   // Lowercase, without a trailing dot. Gateways normalize the handshake
   // hostname the same way before matching.
   string hostname = 1;
@@ -88,8 +86,6 @@ message RouteLimits {
 }
 
 message WakeRequest {
-  reserved 3;
-  reserved "client_address";
   string environment_id = 1;
   WakeReason reason = 2;
 }
@@ -106,8 +102,6 @@ message WakeResponse {
 }
 
 enum WakeOutcome {
-  reserved 3;
-  reserved "WAKE_OUTCOME_BLOCKED";
   WAKE_OUTCOME_UNSPECIFIED = 0;
   // A start is in flight; wait for the route to list core_endpoint.
   WAKE_OUTCOME_WAKING = 1;
