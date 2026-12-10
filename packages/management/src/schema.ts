@@ -246,6 +246,10 @@ export const environments = pgTable(
     slot_uid: integer(),
     /** Whether core should run on its cell; false while the environment sleeps. */
     core_running: boolean().notNull().default(false),
+    /** Counts core's starts, so its cell replaces the process at each one, even having missed the stop before it. */
+    core_start: int8()
+      .notNull()
+      .default(sql`0`),
     // Core's limits: its memory, which awake cores on one cell never exceed in total, its state directory's size, and
     // its log upload rate.
     memory_mib: integer().notNull().default(256),

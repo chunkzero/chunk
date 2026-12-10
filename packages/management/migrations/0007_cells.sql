@@ -44,6 +44,7 @@ ALTER TABLE "environments" ADD COLUMN "cell_id" text;--> statement-breakpoint
 ALTER TABLE "environments" ADD COLUMN "slot_port" integer;--> statement-breakpoint
 ALTER TABLE "environments" ADD COLUMN "slot_uid" integer;--> statement-breakpoint
 ALTER TABLE "environments" ADD COLUMN "core_running" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "environments" ADD COLUMN "core_start" bigint DEFAULT 0 NOT NULL;--> statement-breakpoint
 ALTER TABLE "environments" ADD COLUMN "memory_mib" integer DEFAULT 256 NOT NULL;--> statement-breakpoint
 ALTER TABLE "environments" ADD COLUMN "disk_mib" integer DEFAULT 2048 NOT NULL;--> statement-breakpoint
 ALTER TABLE "environments" ADD COLUMN "upload_kib_per_second" integer DEFAULT 4096 NOT NULL;--> statement-breakpoint

@@ -207,14 +207,23 @@ describe.skipIf(!databaseUrl)("cells", () => {
       select reported_revision, enforcement_message from cells where id = ${cellId}`;
     expect(reported).toEqual({ reported_revision: first.revision, enforcement_message: "cgroups unavailable" });
 
-    // Sleeping takes the core out of the running set, which the stream sends, and waking puts it back.
+    // Sleeping takes the core out of the running set, which the stream sends, and waking puts it back under a new
+    // start, so an agent that missed the stop still replaces the process.
     await env.attach();
     await env.sleep();
     const asleep = await next(stream);
     expect(asleep.revision).toBeGreaterThan(first.revision);
-    expect(asleep.cores[0]).toMatchObject({ environmentId: env.environmentId, running: false });
+    expect(asleep.cores[0]).toMatchObject({
+      environmentId: env.environmentId,
+      running: false,
+      start: first.cores[0]?.start,
+    });
     await env.wake();
-    expect((await next(stream)).cores[0]).toMatchObject({ environmentId: env.environmentId, running: true });
+    expect((await next(stream)).cores[0]).toMatchObject({
+      environmentId: env.environmentId,
+      running: true,
+      start: (first.cores[0]?.start ?? 0n) + 1n,
+    });
     abort.abort();
     env.close();
   });

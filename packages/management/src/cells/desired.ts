@@ -28,6 +28,7 @@ export async function desiredCores(
           id: environments.id,
           core_token: environments.core_token,
           core_running: environments.core_running,
+          core_start: environments.core_start,
           slot_port: environments.slot_port,
           slot_uid: environments.slot_uid,
           memory_mib: environments.memory_mib,
@@ -68,6 +69,7 @@ export async function desiredCores(
         functionRunner: cell.runner_endpoint,
         functionRunnerCredential: cell.runner_endpoint ? runnerCredential(keys.runnerKey, core.id) : "",
         env,
+        start: core.core_start,
       })),
     ),
   });

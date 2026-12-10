@@ -145,9 +145,9 @@ async function addCell(tx: Db, keys: Keys, needMib: number, options: PlacementOp
 
 /**
  * Runs environment `environmentId`'s core on cell `cellId`, its cell, once that still has room for it. A core that
- * wasn't running starts as a new process, so the lease `lease` of the one before is closed to further reports and its
- * serving dropped, its capacity is released, and the environment is starting until the new core reports that it
- * serves. Returns whether the core runs.
+ * wasn't running starts as a new process under a new start, which replaces any process its cell still runs, so the lease
+ * `lease` of the one before is closed to further reports and its serving dropped, its capacity is released, and the
+ * environment is starting until the new core reports that it serves. Returns whether the core runs.
  */
 export async function startCore(tx: Db, environmentId: string, cellId: string, lease: bigint): Promise<boolean> {
   await tx.execute(sql`select pg_advisory_xact_lock(${placementLock})`);
@@ -167,7 +167,10 @@ export async function startCore(tx: Db, environmentId: string, cellId: string, l
   if (environment.core_running) return true;
   const room = (await rooms(tx, environmentId)).find((room) => room.id === cellId);
   if (!room || room.free_mib < environment.memory_mib) return false;
-  await tx.update(environments).set({ core_running: true }).where(thisEnvironment);
+  await tx
+    .update(environments)
+    .set({ core_running: true, core_start: sql`${environments.core_start} + 1` })
+    .where(thisEnvironment);
   await closeLease(tx, environmentId, lease);
   // The stopped core's JVM machines can't join its successor, which would release them once it attaches.
   if (environment.owner_instance_id) {

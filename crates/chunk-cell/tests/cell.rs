@@ -171,7 +171,7 @@ async fn the_agent_converges_to_the_desired_cores() {
     // `one` changes and is replaced, `two` goes and `three` comes.
     let mut one = cell.core("one", 7001, "run");
     one.env.insert("STUB_VERSION".into(), "2".into());
-    cell.desire(vec![one, cell.core("three", 7003, "run"), asleep]);
+    cell.desire(vec![one.clone(), cell.core("three", 7003, "run"), asleep.clone()]);
     cell.report(|report| {
         in_state(report, "one", CoreState::Running)
             && in_state(report, "three", CoreState::Running)
@@ -182,15 +182,25 @@ async fn the_agent_converges_to_the_desired_cores() {
     assert!(!cell.state("two").exists());
     cell.started(4).await;
 
+    // A new start replaces `three` though it was never desired stopped, as when the agent missed a sleep.
+    cell.desire(vec![one, CellCore { start: 1, ..cell.core("three", 7003, "run") }, asleep]);
+    cell.report(|report| {
+        in_state(report, "three", CoreState::Running)
+            && core(report, "three").is_some_and(|core| core.last_exit.is_some())
+    })
+    .await;
+    cell.started(5).await;
+
     let log = cell.stop().await;
     let starts: Vec<_> = log.iter().filter(|line| line.starts_with("start")).cloned().collect();
-    assert_eq!(starts.len(), 4, "{log:?}");
+    assert_eq!(starts.len(), 5, "{log:?}");
     assert!(starts.contains(&"start one 127.0.0.1:7001 16 2 ".to_owned()), "{log:?}");
     assert!(starts.contains(&"start one 127.0.0.1:7001 16 2 2".to_owned()), "{log:?}");
     for stopped in ["stop one", "stop two", "stop three"] {
         assert!(log.iter().any(|line| line == stopped), "{stopped} missing from {log:?}");
     }
     assert_eq!(log.iter().filter(|line| *line == "stop one").count(), 2, "{log:?}");
+    assert_eq!(log.iter().filter(|line| *line == "stop three").count(), 2, "{log:?}");
 }
 
 #[tokio::test]

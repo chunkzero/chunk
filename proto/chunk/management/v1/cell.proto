@@ -66,6 +66,9 @@ message CellCore {
   // CHUNK_PRIVATE_ADDRESS, CHUNK_MANAGEMENT_URL, TOKIO_WORKER_THREADS and PATH;
   // entries here with those names are ignored.
   map<string, string> env = 8;
+  // Changes each time management starts the core. A running core whose start
+  // changed is replaced by a new process, even if the agent never saw it stop.
+  uint64 start = 9;
 }
 
 message CoreSlot {

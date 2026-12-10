@@ -1299,6 +1299,13 @@
           "notNull": true,
           "default": false
         },
+        "core_start": {
+          "name": "core_start",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "0"
+        },
         "memory_mib": {
           "name": "memory_mib",
           "type": "integer",
