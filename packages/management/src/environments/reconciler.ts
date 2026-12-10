@@ -2,6 +2,7 @@ import { and, asc, eq, exists, gt, inArray, ne, not, sql } from "drizzle-orm";
 
 import { untilAborted } from "../abort.ts";
 import { coreRemoved, reportedCore } from "../cells/cores.ts";
+import { tendCells } from "../cells/fleet.ts";
 import { keepCell } from "../cells/machine.ts";
 import { closeLease, placeCore, startCore } from "../cells/placement.ts";
 import { touchCell } from "../cells/store.ts";
@@ -163,8 +164,8 @@ export async function takeLeadership(db: Db): Promise<bigint> {
 
 export interface Reconciler {
   /**
-   * Schedules a run under leader epoch `epoch` for each of `environmentIds`, or for every environment, every cell and a
-   * sweep of untracked machines when omitted, and resolves once they have all settled. Runs share a pool of
+   * Schedules a run under leader epoch `epoch` for each of `environmentIds`, or for every environment, every cell, the
+   * cells' scaling, draining and eviction, and a sweep of untracked machines when omitted, and resolves once they have all settled. Runs share a pool of
    * `options.concurrency`, and an environment never has two at once, so a slow or failing environment holds up only its
    * own. Each environment's failed and releasing requests are torn down by runs in a pool of their own, so a request
    * released while the environment's run waits on a provider call, such as a JVM machine's suspension, is torn down at
@@ -221,6 +222,12 @@ export function createReconciler(deps: Deps, options: ReconcilerOptions, signal?
             ),
           );
         }
+        runs.push(
+          pool.schedule(
+            "cells",
+            guarded("tending cells", () => tendCells(run)),
+          ),
+        );
         const sweeping = guarded("sweeping", () => sweep(run));
         runs.push(pool.schedule("sweep", sweeping));
       }
@@ -445,7 +452,7 @@ async function runCore(run: Run, environment: EnvironmentRow, active: CapacityRo
       const stopped = await fenced(async (tx) => {
         const rows = await tx
           .update(environments)
-          .set({ core_running: false })
+          .set({ core_running: false, core_stop_time: new Date() })
           .where(stillIdleNow)
           .returning({ cell_id: environments.cell_id });
         for (const row of rows) await touchCell(tx, row.cell_id);
@@ -496,6 +503,7 @@ async function wakeCore(run: Run, environment: EnvironmentRow): Promise<string |
     const movable = deps.logStore !== undefined;
     const placed = await fenced((tx) => placeCore(tx, deps.keys, id, { ...options, movable }));
     if (placed === "deleting") return undefined;
+    if (placed === "stopping") throw new NoCapacityError("the core is still stopping on the cell it leaves");
     if (!placed) throw new NoCapacityError("no cell has room for the environment's core");
     await keepCell(run, placed);
     if (!(await fenced((tx) => startCore(tx, id, placed, environment.lease)))) {

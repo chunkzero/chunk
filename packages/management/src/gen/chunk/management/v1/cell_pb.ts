@@ -12,7 +12,7 @@ import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
  * Describes the file chunk/management/v1/cell.proto.
  */
 export const file_chunk_management_v1_cell: GenFile /*@__PURE__*/ = fileDesc(
-  "Ch5jaHVuay9tYW5hZ2VtZW50L3YxL2NlbGwucHJvdG8SE2NodW5rLm1hbmFnZW1lbnQudjEilAEKGENlbGxTZXJ2aWNlQXR0YWNoUmVxdWVzdBITCgtpbnN0YW5jZV9pZBgBIAEoCRIPCgd2ZXJzaW9uGAIgASgJEhcKD3ByaXZhdGVfYWRkcmVzcxgDIAEoCRI5CgtlbmZvcmNlbWVudBgEIAEoDjIkLmNodW5rLm1hbmFnZW1lbnQudjEuQ2VsbEVuZm9yY2VtZW50IlsKGUNlbGxTZXJ2aWNlQXR0YWNoUmVzcG9uc2USEAoIcmV2aXNpb24YASABKAQSLAoFY29yZXMYAiADKAsyHS5jaHVuay5tYW5hZ2VtZW50LnYxLkNlbGxDb3JlItkCCghDZWxsQ29yZRIWCg5lbnZpcm9ubWVudF9pZBgBIAEoCRIZChFlbnZpcm9ubWVudF90b2tlbhgCIAEoCRIPCgdydW5uaW5nGAMgASgIEisKBHNsb3QYBCABKAsyHS5jaHVuay5tYW5hZ2VtZW50LnYxLkNvcmVTbG90Ei8KBmxpbWl0cxgFIAEoCzIfLmNodW5rLm1hbmFnZW1lbnQudjEuQ29yZUxpbWl0cxIXCg9mdW5jdGlvbl9ydW5uZXIYBiABKAkSIgoaZnVuY3Rpb25fcnVubmVyX2NyZWRlbnRpYWwYByABKAkSMwoDZW52GAggAygLMiYuY2h1bmsubWFuYWdlbWVudC52MS5DZWxsQ29yZS5FbnZFbnRyeRINCgVzdGFydBgJIAEoBBoqCghFbnZFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIiUKCENvcmVTbG90EgwKBHBvcnQYASABKA0SCwoDdWlkGAIgASgNIoABCgpDb3JlTGltaXRzEhIKCm1lbW9yeV9taWIYASABKAQSEAoIZGlza19taWIYAiABKAQSHQoVdXBsb2FkX2tpYl9wZXJfc2Vjb25kGAMgASgEEhIKCmNwdV93ZWlnaHQYBCABKA0SGQoRY3B1X21heF9taWxsaWNwdXMYBSABKA0iywEKElJlcG9ydENvcmVzUmVxdWVzdBITCgtpbnN0YW5jZV9pZBgBIAEoCRIYChBkZXNpcmVkX3JldmlzaW9uGAIgASgEEi4KBWNvcmVzGAMgAygLMh8uY2h1bmsubWFuYWdlbWVudC52MS5Db3JlUmVwb3J0EjkKC2VuZm9yY2VtZW50GAQgASgOMiQuY2h1bmsubWFuYWdlbWVudC52MS5DZWxsRW5mb3JjZW1lbnQSGwoTZW5mb3JjZW1lbnRfbWVzc2FnZRgFIAEoCSKCAgoKQ29yZVJlcG9ydBIWCg5lbnZpcm9ubWVudF9pZBgBIAEoCRItCgVzdGF0ZRgCIAEoDjIeLmNodW5rLm1hbmFnZW1lbnQudjEuQ29yZVN0YXRlEjAKCWxhc3RfZXhpdBgDIAEoCzIdLmNodW5rLm1hbmFnZW1lbnQudjEuQ29yZUV4aXQSEAoIZmFpbHVyZXMYBCABKA0SFgoOcmVzaWRlbnRfYnl0ZXMYBSABKAQSEgoKY3B1X21pY3JvcxgGIAEoBBISCgpkaXNrX2J5dGVzGAcgASgEEhgKEHVwbG9hZF9sYWdfYnl0ZXMYCCABKAQSDwoHbWVzc2FnZRgJIAEoCSKlAQoIQ29yZUV4aXQSKAoEdGltZRgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEQoEY29kZRgCIAEoBUgAiAEBEhMKBnNpZ25hbBgDIAEoBUgBiAEBEjMKBnJlYXNvbhgEIAEoDjIjLmNodW5rLm1hbmFnZW1lbnQudjEuQ29yZUV4aXRSZWFzb25CBwoFX2NvZGVCCQoHX3NpZ25hbCIVChNSZXBvcnRDb3Jlc1Jlc3BvbnNlKm4KD0NlbGxFbmZvcmNlbWVudBIgChxDRUxMX0VORk9SQ0VNRU5UX1VOU1BFQ0lGSUVEEAASGwoXQ0VMTF9FTkZPUkNFTUVOVF9DR1JPVVAQARIcChhDRUxMX0VORk9SQ0VNRU5UX1BPTExJTkcQAiq4AQoJQ29yZVN0YXRlEhoKFkNPUkVfU1RBVEVfVU5TUEVDSUZJRUQQABIWChJDT1JFX1NUQVRFX1JVTk5JTkcQARIXChNDT1JFX1NUQVRFX1NUT1BQSU5HEAISFgoSQ09SRV9TVEFURV9TVE9QUEVEEAMSFgoSQ09SRV9TVEFURV9CQUNLT0ZGEAQSFQoRQ09SRV9TVEFURV9GQUlMRUQQBRIXChNDT1JFX1NUQVRFX1JFTU9WSU5HEAYqwwEKDkNvcmVFeGl0UmVhc29uEiAKHENPUkVfRVhJVF9SRUFTT05fVU5TUEVDSUZJRUQQABIcChhDT1JFX0VYSVRfUkVBU09OX1NUT1BQRUQQARIcChhDT1JFX0VYSVRfUkVBU09OX0NSQVNIRUQQAhIbChdDT1JFX0VYSVRfUkVBU09OX01FTU9SWRADEhkKFUNPUkVfRVhJVF9SRUFTT05fRElTSxAEEhsKF0NPUkVfRVhJVF9SRUFTT05fS0lMTEVEEAUy2gEKC0NlbGxTZXJ2aWNlEmkKBkF0dGFjaBItLmNodW5rLm1hbmFnZW1lbnQudjEuQ2VsbFNlcnZpY2VBdHRhY2hSZXF1ZXN0Gi4uY2h1bmsubWFuYWdlbWVudC52MS5DZWxsU2VydmljZUF0dGFjaFJlc3BvbnNlMAESYAoLUmVwb3J0Q29yZXMSJy5jaHVuay5tYW5hZ2VtZW50LnYxLlJlcG9ydENvcmVzUmVxdWVzdBooLmNodW5rLm1hbmFnZW1lbnQudjEuUmVwb3J0Q29yZXNSZXNwb25zZWIGcHJvdG8z",
+  "Ch5jaHVuay9tYW5hZ2VtZW50L3YxL2NlbGwucHJvdG8SE2NodW5rLm1hbmFnZW1lbnQudjEilAEKGENlbGxTZXJ2aWNlQXR0YWNoUmVxdWVzdBITCgtpbnN0YW5jZV9pZBgBIAEoCRIPCgd2ZXJzaW9uGAIgASgJEhcKD3ByaXZhdGVfYWRkcmVzcxgDIAEoCRI5CgtlbmZvcmNlbWVudBgEIAEoDjIkLmNodW5rLm1hbmFnZW1lbnQudjEuQ2VsbEVuZm9yY2VtZW50IlsKGUNlbGxTZXJ2aWNlQXR0YWNoUmVzcG9uc2USEAoIcmV2aXNpb24YASABKAQSLAoFY29yZXMYAiADKAsyHS5jaHVuay5tYW5hZ2VtZW50LnYxLkNlbGxDb3JlItkCCghDZWxsQ29yZRIWCg5lbnZpcm9ubWVudF9pZBgBIAEoCRIZChFlbnZpcm9ubWVudF90b2tlbhgCIAEoCRIPCgdydW5uaW5nGAMgASgIEisKBHNsb3QYBCABKAsyHS5jaHVuay5tYW5hZ2VtZW50LnYxLkNvcmVTbG90Ei8KBmxpbWl0cxgFIAEoCzIfLmNodW5rLm1hbmFnZW1lbnQudjEuQ29yZUxpbWl0cxIXCg9mdW5jdGlvbl9ydW5uZXIYBiABKAkSIgoaZnVuY3Rpb25fcnVubmVyX2NyZWRlbnRpYWwYByABKAkSMwoDZW52GAggAygLMiYuY2h1bmsubWFuYWdlbWVudC52MS5DZWxsQ29yZS5FbnZFbnRyeRINCgVzdGFydBgJIAEoBBoqCghFbnZFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIiUKCENvcmVTbG90EgwKBHBvcnQYASABKA0SCwoDdWlkGAIgASgNIoABCgpDb3JlTGltaXRzEhIKCm1lbW9yeV9taWIYASABKAQSEAoIZGlza19taWIYAiABKAQSHQoVdXBsb2FkX2tpYl9wZXJfc2Vjb25kGAMgASgEEhIKCmNwdV93ZWlnaHQYBCABKA0SGQoRY3B1X21heF9taWxsaWNwdXMYBSABKA0iywEKElJlcG9ydENvcmVzUmVxdWVzdBITCgtpbnN0YW5jZV9pZBgBIAEoCRIYChBkZXNpcmVkX3JldmlzaW9uGAIgASgEEi4KBWNvcmVzGAMgAygLMh8uY2h1bmsubWFuYWdlbWVudC52MS5Db3JlUmVwb3J0EjkKC2VuZm9yY2VtZW50GAQgASgOMiQuY2h1bmsubWFuYWdlbWVudC52MS5DZWxsRW5mb3JjZW1lbnQSGwoTZW5mb3JjZW1lbnRfbWVzc2FnZRgFIAEoCSKVAgoKQ29yZVJlcG9ydBIWCg5lbnZpcm9ubWVudF9pZBgBIAEoCRItCgVzdGF0ZRgCIAEoDjIeLmNodW5rLm1hbmFnZW1lbnQudjEuQ29yZVN0YXRlEjAKCWxhc3RfZXhpdBgDIAEoCzIdLmNodW5rLm1hbmFnZW1lbnQudjEuQ29yZUV4aXQSEAoIZmFpbHVyZXMYBCABKA0SFgoOcmVzaWRlbnRfYnl0ZXMYBSABKAQSEgoKY3B1X21pY3JvcxgGIAEoBBISCgpkaXNrX2J5dGVzGAcgASgEEhgKEHVwbG9hZF9sYWdfYnl0ZXMYCCABKAQSDwoHbWVzc2FnZRgJIAEoCRIRCglzbG90X3BvcnQYCiABKA0ipQEKCENvcmVFeGl0EigKBHRpbWUYASABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhEKBGNvZGUYAiABKAVIAIgBARITCgZzaWduYWwYAyABKAVIAYgBARIzCgZyZWFzb24YBCABKA4yIy5jaHVuay5tYW5hZ2VtZW50LnYxLkNvcmVFeGl0UmVhc29uQgcKBV9jb2RlQgkKB19zaWduYWwiFQoTUmVwb3J0Q29yZXNSZXNwb25zZSL2AwoEQ2VsbBIKCgJpZBgBIAEoCRIUCgxtYWNoaW5lX25hbWUYAiABKAkSLQoFc3RhdGUYAyABKA4yHi5jaHVuay5tYW5hZ2VtZW50LnYxLkNlbGxTdGF0ZRISCgptZW1vcnlfbWliGAQgASgNEhcKD2ZyZWVfbWVtb3J5X21pYhgFIAEoDRIQCghkaXNrX21pYhgGIAEoDRISCgpkaXNrX2J5dGVzGAcgASgEEhYKDmFzc2lnbmVkX2NvcmVzGAggASgNEhMKC2F3YWtlX2NvcmVzGAkgASgNEg0KBWltYWdlGAogASgJEg8KB3ZlcnNpb24YCyABKAkSDwoHYWRkcmVzcxgMIAEoCRI5CgtlbmZvcmNlbWVudBgNIAEoDjIkLmNodW5rLm1hbmFnZW1lbnQudjEuQ2VsbEVuZm9yY2VtZW50EhsKE2VuZm9yY2VtZW50X21lc3NhZ2UYDiABKAkSLwoLcmVwb3J0X3RpbWUYDyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjIKDmRyYWluX2RlYWRsaW5lGBAgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIvCgtjcmVhdGVfdGltZRgRIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAikAEKDkNlbGxDb3JlU3RhdHVzEhYKDmVudmlyb25tZW50X2lkGAEgASgJEhAKCGFzc2lnbmVkGAIgASgIEg8KB3J1bm5pbmcYAyABKAgSEgoKbWVtb3J5X21pYhgEIAEoDRIvCgZyZXBvcnQYBSABKAsyHy5jaHVuay5tYW5hZ2VtZW50LnYxLkNvcmVSZXBvcnQiEgoQTGlzdENlbGxzUmVxdWVzdCI9ChFMaXN0Q2VsbHNSZXNwb25zZRIoCgVjZWxscxgBIAMoCzIZLmNodW5rLm1hbmFnZW1lbnQudjEuQ2VsbCIhCg5HZXRDZWxsUmVxdWVzdBIPCgdjZWxsX2lkGAEgASgJIm4KD0dldENlbGxSZXNwb25zZRInCgRjZWxsGAEgASgLMhkuY2h1bmsubWFuYWdlbWVudC52MS5DZWxsEjIKBWNvcmVzGAIgAygLMiMuY2h1bmsubWFuYWdlbWVudC52MS5DZWxsQ29yZVN0YXR1cyIjChBEcmFpbkNlbGxSZXF1ZXN0Eg8KB2NlbGxfaWQYASABKAkiPAoRRHJhaW5DZWxsUmVzcG9uc2USJwoEY2VsbBgBIAEoCzIZLmNodW5rLm1hbmFnZW1lbnQudjEuQ2VsbCpuCg9DZWxsRW5mb3JjZW1lbnQSIAocQ0VMTF9FTkZPUkNFTUVOVF9VTlNQRUNJRklFRBAAEhsKF0NFTExfRU5GT1JDRU1FTlRfQ0dST1VQEAESHAoYQ0VMTF9FTkZPUkNFTUVOVF9QT0xMSU5HEAIquAEKCUNvcmVTdGF0ZRIaChZDT1JFX1NUQVRFX1VOU1BFQ0lGSUVEEAASFgoSQ09SRV9TVEFURV9SVU5OSU5HEAESFwoTQ09SRV9TVEFURV9TVE9QUElORxACEhYKEkNPUkVfU1RBVEVfU1RPUFBFRBADEhYKEkNPUkVfU1RBVEVfQkFDS09GRhAEEhUKEUNPUkVfU1RBVEVfRkFJTEVEEAUSFwoTQ09SRV9TVEFURV9SRU1PVklORxAGKsMBCg5Db3JlRXhpdFJlYXNvbhIgChxDT1JFX0VYSVRfUkVBU09OX1VOU1BFQ0lGSUVEEAASHAoYQ09SRV9FWElUX1JFQVNPTl9TVE9QUEVEEAESHAoYQ09SRV9FWElUX1JFQVNPTl9DUkFTSEVEEAISGwoXQ09SRV9FWElUX1JFQVNPTl9NRU1PUlkQAxIZChVDT1JFX0VYSVRfUkVBU09OX0RJU0sQBBIbChdDT1JFX0VYSVRfUkVBU09OX0tJTExFRBAFKlcKCUNlbGxTdGF0ZRIaChZDRUxMX1NUQVRFX1VOU1BFQ0lGSUVEEAASFQoRQ0VMTF9TVEFURV9BQ1RJVkUQARIXChNDRUxMX1NUQVRFX0RSQUlOSU5HEAIy2gEKC0NlbGxTZXJ2aWNlEmkKBkF0dGFjaBItLmNodW5rLm1hbmFnZW1lbnQudjEuQ2VsbFNlcnZpY2VBdHRhY2hSZXF1ZXN0Gi4uY2h1bmsubWFuYWdlbWVudC52MS5DZWxsU2VydmljZUF0dGFjaFJlc3BvbnNlMAESYAoLUmVwb3J0Q29yZXMSJy5jaHVuay5tYW5hZ2VtZW50LnYxLlJlcG9ydENvcmVzUmVxdWVzdBooLmNodW5rLm1hbmFnZW1lbnQudjEuUmVwb3J0Q29yZXNSZXNwb25zZTKgAgoQQ2VsbEFkbWluU2VydmljZRJaCglMaXN0Q2VsbHMSJS5jaHVuay5tYW5hZ2VtZW50LnYxLkxpc3RDZWxsc1JlcXVlc3QaJi5jaHVuay5tYW5hZ2VtZW50LnYxLkxpc3RDZWxsc1Jlc3BvbnNlElQKB0dldENlbGwSIy5jaHVuay5tYW5hZ2VtZW50LnYxLkdldENlbGxSZXF1ZXN0GiQuY2h1bmsubWFuYWdlbWVudC52MS5HZXRDZWxsUmVzcG9uc2USWgoJRHJhaW5DZWxsEiUuY2h1bmsubWFuYWdlbWVudC52MS5EcmFpbkNlbGxSZXF1ZXN0GiYuY2h1bmsubWFuYWdlbWVudC52MS5EcmFpbkNlbGxSZXNwb25zZWIGcHJvdG8z",
   [file_google_protobuf_timestamp],
 );
 
@@ -352,6 +352,14 @@ export type CoreReport = Message<"chunk.management.v1.CoreReport"> & {
    * @generated from field: string message = 9;
    */
   message: string;
+
+  /**
+   * The slot port the core's process listens at; zero while it has no
+   * process. Management reuses a port only once no process holds it.
+   *
+   * @generated from field: uint32 slot_port = 10;
+   */
+  slotPort: number;
 };
 
 /**
@@ -407,6 +415,288 @@ export type ReportCoresResponse = Message<"chunk.management.v1.ReportCoresRespon
 export const ReportCoresResponseSchema: GenMessage<ReportCoresResponse> /*@__PURE__*/ = messageDesc(
   file_chunk_management_v1_cell,
   8,
+);
+
+/**
+ * @generated from message chunk.management.v1.Cell
+ */
+export type Cell = Message<"chunk.management.v1.Cell"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * The provider machine's name.
+   *
+   * @generated from field: string machine_name = 2;
+   */
+  machineName: string;
+
+  /**
+   * @generated from field: chunk.management.v1.CellState state = 3;
+   */
+  state: CellState;
+
+  /**
+   * What awake cores' memory limits may add up to.
+   *
+   * @generated from field: uint32 memory_mib = 4;
+   */
+  memoryMib: number;
+
+  /**
+   * memory_mib less the limits of the cores it runs or should run.
+   *
+   * @generated from field: uint32 free_memory_mib = 5;
+   */
+  freeMemoryMib: number;
+
+  /**
+   * How much its cores' state directories may take before sleeping cores'
+   * local stores are evicted, least recently used first.
+   *
+   * @generated from field: uint32 disk_mib = 6;
+   */
+  diskMib: number;
+
+  /**
+   * What its cores' state directories take, as last reported.
+   *
+   * @generated from field: uint64 disk_bytes = 7;
+   */
+  diskBytes: bigint;
+
+  /**
+   * Environments assigned to it, and how many of those are awake.
+   *
+   * @generated from field: uint32 assigned_cores = 8;
+   */
+  assignedCores: number;
+
+  /**
+   * @generated from field: uint32 awake_cores = 9;
+   */
+  awakeCores: number;
+
+  /**
+   * The environment image it was created with.
+   *
+   * @generated from field: string image = 10;
+   */
+  image: string;
+
+  /**
+   * What its agent last said: its version, address and enforcement.
+   *
+   * @generated from field: string version = 11;
+   */
+  version: string;
+
+  /**
+   * @generated from field: string address = 12;
+   */
+  address: string;
+
+  /**
+   * @generated from field: chunk.management.v1.CellEnforcement enforcement = 13;
+   */
+  enforcement: CellEnforcement;
+
+  /**
+   * @generated from field: string enforcement_message = 14;
+   */
+  enforcementMessage: string;
+
+  /**
+   * Unset until its agent reports.
+   *
+   * @generated from field: google.protobuf.Timestamp report_time = 15;
+   */
+  reportTime?: Timestamp | undefined;
+
+  /**
+   * Set once the reconciler sees the cell draining: when its remaining awake
+   * cores are restarted elsewhere.
+   *
+   * @generated from field: google.protobuf.Timestamp drain_deadline = 16;
+   */
+  drainDeadline?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp create_time = 17;
+   */
+  createTime?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message chunk.management.v1.Cell.
+ * Use `create(CellSchema)` to create a new message.
+ */
+export const CellSchema: GenMessage<Cell> /*@__PURE__*/ = messageDesc(file_chunk_management_v1_cell, 9);
+
+/**
+ * One core a cell holds or should hold.
+ *
+ * @generated from message chunk.management.v1.CellCoreStatus
+ */
+export type CellCoreStatus = Message<"chunk.management.v1.CellCoreStatus"> & {
+  /**
+   * @generated from field: string environment_id = 1;
+   */
+  environmentId: string;
+
+  /**
+   * Whether management assigns the core to the cell; a core the cell still
+   * reports after leaving it is not assigned.
+   *
+   * @generated from field: bool assigned = 2;
+   */
+  assigned: boolean;
+
+  /**
+   * Whether the core should run there.
+   *
+   * @generated from field: bool running = 3;
+   */
+  running: boolean;
+
+  /**
+   * @generated from field: uint32 memory_mib = 4;
+   */
+  memoryMib: number;
+
+  /**
+   * What the agent last reported; unset when it reported nothing for it.
+   *
+   * @generated from field: chunk.management.v1.CoreReport report = 5;
+   */
+  report?: CoreReport | undefined;
+};
+
+/**
+ * Describes the message chunk.management.v1.CellCoreStatus.
+ * Use `create(CellCoreStatusSchema)` to create a new message.
+ */
+export const CellCoreStatusSchema: GenMessage<CellCoreStatus> /*@__PURE__*/ = messageDesc(
+  file_chunk_management_v1_cell,
+  10,
+);
+
+/**
+ * @generated from message chunk.management.v1.ListCellsRequest
+ */
+export type ListCellsRequest = Message<"chunk.management.v1.ListCellsRequest"> & {};
+
+/**
+ * Describes the message chunk.management.v1.ListCellsRequest.
+ * Use `create(ListCellsRequestSchema)` to create a new message.
+ */
+export const ListCellsRequestSchema: GenMessage<ListCellsRequest> /*@__PURE__*/ = messageDesc(
+  file_chunk_management_v1_cell,
+  11,
+);
+
+/**
+ * @generated from message chunk.management.v1.ListCellsResponse
+ */
+export type ListCellsResponse = Message<"chunk.management.v1.ListCellsResponse"> & {
+  /**
+   * @generated from field: repeated chunk.management.v1.Cell cells = 1;
+   */
+  cells: Cell[];
+};
+
+/**
+ * Describes the message chunk.management.v1.ListCellsResponse.
+ * Use `create(ListCellsResponseSchema)` to create a new message.
+ */
+export const ListCellsResponseSchema: GenMessage<ListCellsResponse> /*@__PURE__*/ = messageDesc(
+  file_chunk_management_v1_cell,
+  12,
+);
+
+/**
+ * @generated from message chunk.management.v1.GetCellRequest
+ */
+export type GetCellRequest = Message<"chunk.management.v1.GetCellRequest"> & {
+  /**
+   * @generated from field: string cell_id = 1;
+   */
+  cellId: string;
+};
+
+/**
+ * Describes the message chunk.management.v1.GetCellRequest.
+ * Use `create(GetCellRequestSchema)` to create a new message.
+ */
+export const GetCellRequestSchema: GenMessage<GetCellRequest> /*@__PURE__*/ = messageDesc(
+  file_chunk_management_v1_cell,
+  13,
+);
+
+/**
+ * @generated from message chunk.management.v1.GetCellResponse
+ */
+export type GetCellResponse = Message<"chunk.management.v1.GetCellResponse"> & {
+  /**
+   * @generated from field: chunk.management.v1.Cell cell = 1;
+   */
+  cell?: Cell | undefined;
+
+  /**
+   * By environment ID.
+   *
+   * @generated from field: repeated chunk.management.v1.CellCoreStatus cores = 2;
+   */
+  cores: CellCoreStatus[];
+};
+
+/**
+ * Describes the message chunk.management.v1.GetCellResponse.
+ * Use `create(GetCellResponseSchema)` to create a new message.
+ */
+export const GetCellResponseSchema: GenMessage<GetCellResponse> /*@__PURE__*/ = messageDesc(
+  file_chunk_management_v1_cell,
+  14,
+);
+
+/**
+ * @generated from message chunk.management.v1.DrainCellRequest
+ */
+export type DrainCellRequest = Message<"chunk.management.v1.DrainCellRequest"> & {
+  /**
+   * @generated from field: string cell_id = 1;
+   */
+  cellId: string;
+};
+
+/**
+ * Describes the message chunk.management.v1.DrainCellRequest.
+ * Use `create(DrainCellRequestSchema)` to create a new message.
+ */
+export const DrainCellRequestSchema: GenMessage<DrainCellRequest> /*@__PURE__*/ = messageDesc(
+  file_chunk_management_v1_cell,
+  15,
+);
+
+/**
+ * @generated from message chunk.management.v1.DrainCellResponse
+ */
+export type DrainCellResponse = Message<"chunk.management.v1.DrainCellResponse"> & {
+  /**
+   * @generated from field: chunk.management.v1.Cell cell = 1;
+   */
+  cell?: Cell | undefined;
+};
+
+/**
+ * Describes the message chunk.management.v1.DrainCellResponse.
+ * Use `create(DrainCellResponseSchema)` to create a new message.
+ */
+export const DrainCellResponseSchema: GenMessage<DrainCellResponse> /*@__PURE__*/ = messageDesc(
+  file_chunk_management_v1_cell,
+  16,
 );
 
 /**
@@ -547,6 +837,35 @@ export enum CoreExitReason {
 export const CoreExitReasonSchema: GenEnum<CoreExitReason> /*@__PURE__*/ = enumDesc(file_chunk_management_v1_cell, 2);
 
 /**
+ * @generated from enum chunk.management.v1.CellState
+ */
+export enum CellState {
+  /**
+   * @generated from enum value: CELL_STATE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Takes new cores.
+   *
+   * @generated from enum value: CELL_STATE_ACTIVE = 1;
+   */
+  ACTIVE = 1,
+
+  /**
+   * Takes none, and is destroyed once empty.
+   *
+   * @generated from enum value: CELL_STATE_DRAINING = 2;
+   */
+  DRAINING = 2,
+}
+
+/**
+ * Describes the enum chunk.management.v1.CellState.
+ */
+export const CellStateSchema: GenEnum<CellState> /*@__PURE__*/ = enumDesc(file_chunk_management_v1_cell, 3);
+
+/**
  * Called by cells with the cell's token; the token decides which cell each
  * call concerns. A cell is one machine that runs the cores management assigns
  * it, one `chunk-environment` process each. Each core still attaches to
@@ -586,3 +905,49 @@ export const CellService: GenService<{
     output: typeof ReportCoresResponseSchema;
   };
 }> /*@__PURE__*/ = serviceDesc(file_chunk_management_v1_cell, 0);
+
+/**
+ * The cells that run environments' cores, for operators. Only a caller that
+ * reaches every project, such as the operator's token, may call it; others
+ * get PERMISSION_DENIED.
+ *
+ * @generated from service chunk.management.v1.CellAdminService
+ */
+export const CellAdminService: GenService<{
+  /**
+   * Lists every cell, oldest first.
+   *
+   * @generated from rpc chunk.management.v1.CellAdminService.ListCells
+   */
+  listCells: {
+    methodKind: "unary";
+    input: typeof ListCellsRequestSchema;
+    output: typeof ListCellsResponseSchema;
+  };
+  /**
+   * A cell and the cores it holds.
+   *
+   * @generated from rpc chunk.management.v1.CellAdminService.GetCell
+   */
+  getCell: {
+    methodKind: "unary";
+    input: typeof GetCellRequestSchema;
+    output: typeof GetCellResponseSchema;
+  };
+  /**
+   * Marks a cell draining, as management also does to the emptiest of several
+   * idle cells and to cells on an older environment image. A draining cell
+   * takes no new cores. Its sleeping cores leave it at once, its awake cores at
+   * their next sleep, and the rest are restarted elsewhere at the drain
+   * deadline; once empty, the cell is destroyed. Without a log store cores
+   * can't leave their cell, so it is destroyed only once no environment is
+   * left on it. Idempotent: draining a draining cell keeps its deadline.
+   *
+   * @generated from rpc chunk.management.v1.CellAdminService.DrainCell
+   */
+  drainCell: {
+    methodKind: "unary";
+    input: typeof DrainCellRequestSchema;
+    output: typeof DrainCellResponseSchema;
+  };
+}> /*@__PURE__*/ = serviceDesc(file_chunk_management_v1_cell, 1);

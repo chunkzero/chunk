@@ -21,6 +21,7 @@ import { assetRoutes } from "./assets/routes.ts";
 import { assetService } from "./assets/service.ts";
 import { authService, type SignInOption } from "./auth/service.ts";
 import { tokenAuthenticator } from "./auth/tokens.ts";
+import { cellAdminService } from "./cells/admin.ts";
 import { cellService } from "./cells/service.ts";
 import { dashboardHandler } from "./dashboard.ts";
 import { deploymentService } from "./deployments/service.ts";
@@ -30,7 +31,7 @@ import { environmentService } from "./environments/service.ts";
 import { gatewayService } from "./gateway/service.ts";
 import { AssetService } from "./gen/chunk/management/v1/assets_pb.ts";
 import { AuthService } from "./gen/chunk/management/v1/auth_pb.ts";
-import { CellService } from "./gen/chunk/management/v1/cell_pb.ts";
+import { CellAdminService, CellService } from "./gen/chunk/management/v1/cell_pb.ts";
 import { DeploymentService } from "./gen/chunk/management/v1/deployments_pb.ts";
 import { DomainService } from "./gen/chunk/management/v1/domains_pb.ts";
 import { EnvironmentService } from "./gen/chunk/management/v1/environment_pb.ts";
@@ -91,6 +92,7 @@ export function createHandler(
     .service(EnvironmentService, environmentService(deps))
     .service(GatewayService, gatewayService(deps))
     .service(CellService, cellService(deps))
+    .service(CellAdminService, cellAdminService(deps))
     .service(LogService, logService(deps));
   const builtIn = new Set(router.handlers.map((handler) => handler.service.typeName));
   options.extend?.(router);

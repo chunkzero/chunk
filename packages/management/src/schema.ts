@@ -124,8 +124,14 @@ export const cells = pgTable(
     /** What awake cores' limits may add up to. */
     memory_mib: integer().notNull(),
     cpus: integer().notNull(),
-    /** `active` takes new cores; `draining` takes none. */
+    /** What its cores' state directories may take before sleepers' local stores are evicted. */
+    disk_mib: integer().notNull(),
+    /** The environment image it was created with; a cell on another drains. */
+    image: text().notNull(),
+    /** `active` takes new cores; `draining` takes none, and is destroyed once empty. */
     state: text().$type<CellStatus>().notNull().default("active"),
+    /** Set while draining: when its remaining awake cores are restarted elsewhere. */
+    drain_deadline: time(),
     /** The agent's token, sealed, saved before the machine is created; and its SHA-256, which authenticates the agent. */
     token: bytea().notNull(),
     token_hash: bytea().notNull().unique(),
@@ -170,6 +176,10 @@ export const cellCores = pgTable(
     message: text().notNull(),
     exit_reason: smallint().$type<CoreExitReason>().notNull(),
     exit_time: time(),
+    /** The exit code of the process's latest exit; null when it was killed or has not exited. */
+    exit_code: integer(),
+    /** The port the core's process listens at; 0 without a process. */
+    slot_port: integer().notNull().default(0),
   },
   (t) => [primaryKey({ columns: [t.cell_id, t.environment_id] }), index("cell_cores_environment").on(t.environment_id)],
 );
@@ -246,6 +256,8 @@ export const environments = pgTable(
     slot_uid: integer(),
     /** Whether core should run on its cell; false while the environment sleeps. */
     core_running: boolean().notNull().default(false),
+    /** When core last stopped running, which orders sleepers' local stores for eviction. */
+    core_stop_time: time(),
     /** Counts core's starts, so its cell replaces the process at each one, even having missed the stop before it. */
     core_start: int8()
       .notNull()

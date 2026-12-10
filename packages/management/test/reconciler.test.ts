@@ -89,6 +89,9 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
       // Room for every environment these tests run on one cell.
       cellMemoryMib: 1 << 20,
       cellsMax: 1000,
+      cellDiskMib: 32_768,
+      cellHeadroomPercent: 0,
+      cellDrainSeconds: 3600,
       corePort: 7070,
       ...reconcilerLimits,
     };
@@ -131,7 +134,9 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
       projectId,
       environmentId,
       cellId,
-      cellName: cellMachineName(cellId),
+      cellName:
+        (await h.sql<{ machine_name: string }[]>`select machine_name from cells where id = ${cellId}`)[0]
+          ?.machine_name ?? "",
       endpoint: coreEndpoint("10.0.1.1", placed?.slot_port ?? 0),
       coreRunning,
       token,
@@ -188,6 +193,7 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
   test("core runs on a cell with its own token and slot, beside the cell's function runner", async () => {
     const env = await running();
     expect(await env.coreRunning()).toBe(true);
+    expect(env.cellName).toMatch(/^chunk-cell-[0-9a-f]{8}-\d+$/);
     const cell = machines.get(env.cellName);
     expect(cell?.machine.state).toBe("running");
     const [row] = await h.sql<{ token: Uint8Array; runner_endpoint: string; memory_mib: number }[]>`
@@ -550,7 +556,7 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
 
   test("a cell machine and volume no longer recorded are swept, and recorded cells are kept", async () => {
     const env = await running();
-    const name = cellMachineName("cell_gone");
+    const name = cellMachineName("gone", 999n);
     await provider.create(cellSpec(options, { id: "cell_gone", machine_name: name }, "token"));
     expect(volumes.has(name)).toBe(true);
     await pass();

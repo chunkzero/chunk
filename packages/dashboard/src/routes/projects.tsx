@@ -1,5 +1,6 @@
 import { Add01Icon } from "@hugeicons/core-free-icons";
 import * as stylex from "@stylexjs/stylex";
+import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { ConfirmDialog } from "../components/confirm-dialog.tsx";
@@ -14,12 +15,17 @@ import { Select } from "../components/ui/select.tsx";
 import type { Owner } from "../gen/chunk/management/v1/auth_pb.ts";
 import { api, errorMessage, refresh, useRequestId } from "../lib/client.ts";
 import { timeAgo } from "../lib/format.ts";
-import { usePrincipal, useProjects } from "../lib/queries.ts";
+import { useCells, usePrincipal, useProjects } from "../lib/queries.ts";
 import { colors, fontSizes, lineHeights, radii, space } from "../tokens.stylex.ts";
 
 const styles = stylex.create({
   heading: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: space.s4 },
-  title: { fontSize: fontSizes.xl, lineHeight: lineHeights.xl, fontWeight: 600, letterSpacing: "-0.025em" },
+  title: { flex: 1, fontSize: fontSizes.xl, lineHeight: lineHeights.xl, fontWeight: 600, letterSpacing: "-0.025em" },
+  cells: {
+    fontSize: fontSizes.sm,
+    lineHeight: lineHeights.sm,
+    color: { default: colors.mutedForeground, ":hover": colors.foreground },
+  },
   list: {
     overflow: "hidden",
     borderWidth: "1px",
@@ -35,6 +41,7 @@ const styles = stylex.create({
 
 export function Projects() {
   const projects = useProjects();
+  const cells = useCells();
   // Owners matter only to callers who can choose between several.
   const principal = usePrincipal();
   const owners = principal.data?.owners ?? [];
@@ -45,6 +52,12 @@ export function Projects() {
     <Page>
       <div {...stylex.props(styles.heading)}>
         <h1 {...stylex.props(styles.title)}>Projects</h1>
+        {/* Only callers that reach every project see the install's cells. */}
+        {cells.isSuccess && (
+          <Link to="/cells" {...stylex.props(styles.cells)}>
+            Cells
+          </Link>
+        )}
         <Button
           size="sm"
           variant="outline"

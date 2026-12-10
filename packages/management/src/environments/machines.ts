@@ -15,8 +15,14 @@ export interface MachineOptions {
   managementUrl: string;
   /** Each new cell's memory; its cores may take all of it but `cellReserveMib`. */
   cellMemoryMib: number;
-  /** How many cells the reconciler creates at most. */
+  /** What each new cell's cores' state directories may take before sleepers' local stores are evicted. */
+  cellDiskMib: number;
+  /** How many active cells the reconciler keeps at most; draining ones come on top until destroyed. */
   cellsMax: number;
+  /** The share of the active cells' memory, in percent, kept free beyond the largest core's limit. */
+  cellHeadroomPercent: number;
+  /** How long a draining cell's awake cores may stay before they are restarted elsewhere. */
+  cellDrainSeconds: number;
   /** The first slot port on each cell; each core listens at its own port from here. */
   corePort: number;
 }
@@ -35,9 +41,9 @@ function namePrefix(environmentId: string): string {
   return `chunk-${environmentId.replaceAll("_", "-")}`;
 }
 
-/** A cell's machine name, from its ID. */
-export function cellMachineName(cellId: string): string {
-  return `chunk-${cellId.replaceAll("_", "-")}`;
+/** A cell's machine name, from its install's ID and its own number: readable, and never used again. */
+export function cellMachineName(installId: string, seq: bigint): string {
+  return `chunk-cell-${installId.slice(0, 8)}-${seq}`;
 }
 
 /** Stable per request, so a replacement machine takes the name of the one it replaces. */

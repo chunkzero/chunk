@@ -38,7 +38,10 @@ bun src/main.ts
 | `CHUNK_MACHINE_NETWORK`                | `chunk`                       | The container network machines join; created when missing.                                               |
 | `CHUNK_MACHINE_MANAGEMENT_URL`         | `$CHUNK_PUBLIC_URL`           | How machines reach this service, including release downloads.                                            |
 | `CHUNK_CELL_MEMORY_MIB`                | `4096`                        | Memory for each cell; its awake cores' limits share all but 256 MiB. One CPU per 2 GiB, at least one.    |
-| `CHUNK_CELLS_MAX`                      | `1` with Docker               | How many cells the reconciler creates; unbounded with an install's own provider.                         |
+| `CHUNK_CELL_DISK_MIB`                  | `32768`                       | What each cell's cores' state directories may take; past 90%, sleepers' local stores are evicted.        |
+| `CHUNK_CELLS_MAX`                      | `1` with Docker               | How many active cells the reconciler keeps; unbounded with an install's own provider.                    |
+| `CHUNK_CELL_HEADROOM_PERCENT`          | `10`                          | Free memory kept on active cells beyond the largest core's limit, as a share of their memory.            |
+| `CHUNK_CELL_DRAIN_SECONDS`             | `3600`                        | How long a draining cell's awake cores may stay before they are restarted on another cell.               |
 | `CHUNK_CORE_PORT`                      | `7070`                        | The first slot port on each cell; each core listens at its own port from there.                          |
 | `CHUNK_MACHINE_SUSPEND_AFTER_SECONDS`  | unset                         | Seconds idle before an environment sleeps; it wakes when a player logs in. Never if unset.               |
 | `CHUNK_RECONCILE_CONCURRENCY`          | `8`                           | How many environments the reconciler works on at once.                                                   |
@@ -62,6 +65,8 @@ clients don't work. `GET /healthz` answers `ok`.
 | `AuthService`                                                                                         | The operator's tokens; `StartLogin` and `PollLogin` need none        |
 | `EnvironmentService`                                                                                  | Each environment's core, with the token management gives its machine |
 | `GatewayService`                                                                                      | Gateways, with `CHUNK_GATEWAY_TOKEN`                                 |
+| `CellService`                                                                                         | Each cell's `chunk-cell` agent, with the token management gives it   |
+| `CellAdminService`                                                                                    | The operator's tokens that reach every project                       |
 
 The operator signs in to the dashboard with a token. More tokens, optionally limited to one project or given an expiry,
 come from `AuthService.CreateToken`, or from a device-style login: `StartLogin` returns a URL whose `/login` page the
@@ -149,13 +154,14 @@ Each environment has limits (256 MiB of memory, 2 GiB of disk and 4 MiB/s of log
 cell's awake cores never adds up to more than the cell has. A core is placed when it wakes: on its home cell, which
 holds its local store, when that has room; otherwise, with a log store to restore from, on the cell with the least room
 that fits it; otherwise on a new cell, up to `CHUNK_CELLS_MAX`. Without a log store a core never leaves its cell. A
-sleeping core takes no memory, and an awake one never moves. Each core gets a slot on its cell, a port from
-`CHUNK_CORE_PORT` and a uid, its token, its limits, and `CHUNK_MACHINE_SUSPEND_AFTER_SECONDS` as
-`CHUNK_SUSPEND_AFTER_SECONDS`. JVM machines never call management: they get `CHUNK_CORE_ENDPOINT` (the cell's address
-and the core's port), `CHUNK_ENVIRONMENT_ID`, the `CHUNK_JVM_CREDENTIAL` core minted for them, and the request's
-`CHUNK_RELEASE_ID`, `CHUNK_APP_ID` and `CHUNK_MACHINE_PROFILE`, which the JVM runner checks core's launch against.
-Credentials are stored sealed and never returned. Traffic between machines is plaintext, so they must share a private,
-encrypted network.
+sleeping core takes no memory, and an awake one moves only when its cell's drain deadline passes. A core leaves a cell
+only once its process there has exited, so it never runs twice, and a slot port stays taken while the cell reports a
+process at it. Each core gets a slot on its cell, a port from `CHUNK_CORE_PORT` and a uid, its token, its limits, and
+`CHUNK_MACHINE_SUSPEND_AFTER_SECONDS` as `CHUNK_SUSPEND_AFTER_SECONDS`. JVM machines never call management: they get
+`CHUNK_CORE_ENDPOINT` (the cell's address and the core's port), `CHUNK_ENVIRONMENT_ID`, the `CHUNK_JVM_CREDENTIAL` core
+minted for them, and the request's `CHUNK_RELEASE_ID`, `CHUNK_APP_ID` and `CHUNK_MACHINE_PROFILE`, which the JVM runner
+checks core's launch against. Credentials are stored sealed and never returned. Traffic between machines is plaintext,
+so they must share a private, encrypted network.
 
 Cores run their backend functions on a [function runner](../../crates/chunk-runner/README.md): the environment image's
 `chunk-runner` command. The reconciler asks the provider to make sure a runner is running beside each cell, and the
@@ -170,9 +176,10 @@ memory and no CPU limit, and the reconciler's sweep leaves it alone.
 Every container and named volume the provider creates carries `chunk.install`, `chunk.environment`, `chunk.request` and
 `chunk.workload` labels (the function runner only `chunk.install` and `chunk.workload`) (anonymous volumes an image
 declares, such as the JVM runner's cache, go with their container), and the provider refuses to touch anything under a
-name it uses that lacks this install's labels. A cell is one container, `chunk-cell-<cell ID>`, with a named volume for
-its cores' local stores, and restarts with the engine. A JVM machine boots at most once: if it exits or disappears, its
-request fails and core asks for new capacity. A released request never gets a running machine.
+name it uses that lacks this install's labels. A cell is one container,
+`chunk-cell-<first 8 characters of the install ID>-<cell number>`, with a named volume for its cores' local stores, and
+restarts with the engine. A JVM machine boots at most once: if it exits or disappears, its request fails and core asks
+for new capacity. A released request never gets a running machine.
 
 When core reports that it may be suspended, the reconciler suspends the environment's JVM machines (the Docker provider
 pauses them) and takes core out of its cell's running set, so the agent stops it. An accepted `GatewayService.Wake` or a
@@ -183,6 +190,25 @@ leader fences the old one's writes. The leader works on up to `CHUNK_RECONCILE_C
 operation per environment, and tears down released machines alongside those operations, so an environment going to sleep
 never waits on its own releases. It gives up on a provider call after its timeout and observes the machines again on the
 next pass.
+
+**Scaling and draining.** Each pass the reconciler keeps the active cells' free memory at least the largest core's limit
+plus `CHUNK_CELL_HEADROOM_PERCENT` of their memory, recording a new cell when it falls short, up to `CHUNK_CELLS_MAX`
+active cells. Draining cells come on top until they are destroyed. A draining cell takes no new cores. With a log store
+its sleeping cores leave it at once and wake cold elsewhere, its awake cores leave at their next sleep, and at its
+deadline, `CHUNK_CELL_DRAIN_SECONDS` after the reconciler first sees it draining, the rest are stopped and started on
+another cell. Once no environment is on it and its processes are gone, the cell and its volume are destroyed. A cell
+drains when the operator asks (`CellAdminService.DrainCell`, or Drain on the dashboard's Cells page), when it is the
+emptiest of several idle cells and the rest keep their headroom without it, and when it runs another image than
+`CHUNK_ENVIRONMENT_IMAGE`, so changing the image replaces every cell. Without a log store nothing can leave a cell: a
+draining cell keeps its environments, which still wake there, and goes only once none is left, and an image change
+doesn't drain cells.
+
+**Disk.** When the state directories a cell's agent reports add up to more than 90% of `CHUNK_CELL_DISK_MIB`, the
+reconciler takes sleeping cores off the cell, least recently stopped first, until they fit again; the agent deletes
+their local stores, and their next wake restores from the log store. Without a log store nothing is evicted.
+
+**Silent cells.** A cell whose agent hasn't reported for a minute isn't waited on: deleting an environment on it goes
+ahead, and a draining one is destroyed with whatever it still runs.
 
 **Providers.** The package exports `start(config, extensions)` from `src/index.ts`. An install can plug in its own
 provider (`Provider` in `src/providers/provider.ts`, including `ensureRunner`, which places function runners), extra

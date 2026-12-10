@@ -124,6 +124,7 @@ impl Slot {
             disk_bytes: self.disk_bytes,
             upload_lag_bytes: self.upload_lag_bytes,
             message: self.message.clone(),
+            slot_port: self.process.as_ref().map_or(0, |running| running.core.slot.unwrap_or_default().port),
         }
     }
 }

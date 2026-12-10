@@ -34,6 +34,8 @@ services:
       CHUNK_GATEWAY_PORT: ${CHUNK_PLAYER_PORT:-25565}
       CHUNK_ENVIRONMENT_IMAGE: ${CHUNK_ENVIRONMENT_IMAGE:-chunk-environment:0.1.0}
       CHUNK_JVM_IMAGE: ${CHUNK_JVM_IMAGE:-chunk-jvm:{java}}
+      # One cell runs every environment's core; its awake cores' memory limits share all but 256 MiB of it.
+      CHUNK_CELL_MEMORY_MIB: ${CHUNK_CELL_MEMORY_MIB:-4096}
       DOCKER_HOST: unix:///var/run/docker.sock
       CHUNK_MACHINE_NETWORK: chunk
       CHUNK_MACHINE_MANAGEMENT_URL: http://management:8080
