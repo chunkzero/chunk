@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 
-import { touchCell } from "../cells/placement.ts";
+import { touchCell } from "../cells/store.ts";
 import { notify } from "../changes.ts";
 import type { Database, Db } from "../db.ts";
 import { CapacityState } from "../gen/chunk/management/v1/environment_pb.ts";

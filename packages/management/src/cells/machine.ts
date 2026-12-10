@@ -5,7 +5,7 @@ import type { Deps } from "../deps.ts";
 import { cellSpec, type MachineOptions, runnerSpec } from "../environments/machines.ts";
 import type { Provider } from "../providers/provider.ts";
 import { cells } from "../schema.ts";
-import { cellTokenContext, touchCell } from "./placement.ts";
+import { cellTokenContext, touchCell } from "./store.ts";
 
 /** What keeping a cell works with: the reconciler's provider, bounded, and its leader-fenced transactions. */
 export interface CellRun {

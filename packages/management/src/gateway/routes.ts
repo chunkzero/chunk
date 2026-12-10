@@ -4,7 +4,7 @@ import { isIP } from "node:net";
 import { create } from "@bufbuild/protobuf";
 import { sql } from "drizzle-orm";
 
-import { coreTokenContext } from "../cells/placement.ts";
+import { coreTokenContext } from "../cells/store.ts";
 import type { Keys } from "../crypto.ts";
 import { type Db, fetchRows } from "../db.ts";
 import { coreEndpoint } from "../environments/machines.ts";

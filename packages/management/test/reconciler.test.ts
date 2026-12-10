@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
 import { Code } from "@connectrpc/connect";
 
-import { cellTokenContext, coreTokenContext } from "../src/cells/placement.ts";
+import { cellTokenContext, coreTokenContext } from "../src/cells/store.ts";
 import { notify } from "../src/changes.ts";
 import { capacityCredentialContext, type CapacityRow } from "../src/environments/capacity.ts";
 import {
@@ -1293,19 +1293,23 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
       expect(machine()?.state).toBe("running");
       expect(await state()).toBe(CapacityState.READY);
 
-      // Seen running right before an idle suspension.
+      // Seen running right before an idle suspension, which may then be resumed.
       await resumeLate();
       await report(1n, true);
       await pass();
       expect(machine()?.state).toBe("suspended");
-      await report(2n, false);
-      await pass();
     } finally {
       hooks.start = undefined;
     }
-    expect(machine()?.state).toBe("running");
-    expect(await state()).toBe(CapacityState.READY);
+    const [row] = await h.sql<{ resuming: boolean; state: number }[]>`
+      select resuming, state from capacity_requests
+      where environment_id = ${env.environmentId} and request_id = 'late-resume'`;
+    expect(row).toEqual({ resuming: false, state: CapacityState.READY });
     expect(boots.get(name)).toBe(1);
+    // Woken, core is a new process, which the stopped one's machines can't join.
+    await report(2n, false);
+    await pass();
+    expect(await state()).toBe(CapacityState.RELEASING);
     env.close();
   });
 

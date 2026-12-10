@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Code } from "@connectrpc/connect";
 
 import { ensureGatewayToken } from "../src/auth/tokens.ts";
-import { coreTokenContext } from "../src/cells/placement.ts";
+import { coreTokenContext } from "../src/cells/store.ts";
 import { randomToken } from "../src/crypto.ts";
 import { reconcile, type ReconcilerOptions, takeLeadership } from "../src/environments/reconciler.ts";
 import { gatewayCredential } from "../src/gateway/routes.ts";

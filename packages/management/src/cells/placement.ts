@@ -1,14 +1,16 @@
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 
 import { issueEnvironmentToken } from "../auth/tokens.ts";
 import { notify } from "../changes.ts";
 import { type Keys, newId, randomToken, sha256 } from "../crypto.ts";
 import { type Db, fetchRows } from "../db.ts";
 import { cellMachineName, cellReserveMib } from "../environments/machines.ts";
+import { releasable, releasedState } from "../environments/store.ts";
 import { CoreState } from "../gen/chunk/management/v1/cell_pb.ts";
 import { EnvironmentState } from "../gen/chunk/management/v1/projects_pb.ts";
 import { cpusFor } from "../providers/provider.ts";
-import { cells, environments } from "../schema.ts";
+import { capacityRequests, cells, environments } from "../schema.ts";
+import { cellTokenContext, coreTokenContext, touchCell } from "./store.ts";
 
 /** Serializes placements, so two cores never take the same room. */
 const placementLock = 0x63656c6c;
@@ -29,26 +31,6 @@ export interface Room {
   id: string;
   seq: bigint;
   free_mib: number;
-}
-
-/** Binds a sealed cell token to its cell. */
-export function cellTokenContext(cellId: string): string {
-  return `cell-token/${cellId}`;
-}
-
-/** Binds a sealed core token to its environment. */
-export function coreTokenContext(environmentId: string): string {
-  return `core-token/${environmentId}`;
-}
-
-/** Advances the cell's desired revision, so its agent receives the new set. */
-export async function touchCell(db: Db, cellId: string | null): Promise<void> {
-  if (!cellId) return;
-  await db
-    .update(cells)
-    .set({ revision: sql`${cells.revision} + 1` })
-    .where(eq(cells.id, cellId));
-  await notify(db, { kind: "cell", cellId });
 }
 
 /**
@@ -164,8 +146,8 @@ async function addCell(tx: Db, keys: Keys, needMib: number, options: PlacementOp
 /**
  * Runs environment `environmentId`'s core on cell `cellId`, its cell, once that still has room for it. A core that
  * wasn't running starts as a new process, so the lease `lease` of the one before is closed to further reports and its
- * serving dropped, and the environment is starting until the new core reports that it serves. Returns whether the core
- * runs.
+ * serving dropped, its capacity is released, and the environment is starting until the new core reports that it
+ * serves. Returns whether the core runs.
  */
 export async function startCore(tx: Db, environmentId: string, cellId: string, lease: bigint): Promise<boolean> {
   await tx.execute(sql`select pg_advisory_xact_lock(${placementLock})`);
@@ -176,6 +158,7 @@ export async function startCore(tx: Db, environmentId: string, cellId: string, l
       cell_id: environments.cell_id,
       core_running: environments.core_running,
       memory_mib: environments.memory_mib,
+      owner_instance_id: environments.owner_instance_id,
     })
     .from(environments)
     .where(thisEnvironment)
@@ -186,6 +169,19 @@ export async function startCore(tx: Db, environmentId: string, cellId: string, l
   if (!room || room.free_mib < environment.memory_mib) return false;
   await tx.update(environments).set({ core_running: true }).where(thisEnvironment);
   await closeLease(tx, environmentId, lease);
+  // The stopped core's JVM machines can't join its successor, which would release them once it attaches.
+  if (environment.owner_instance_id) {
+    await tx
+      .update(capacityRequests)
+      .set({ state: releasedState })
+      .where(
+        and(
+          eq(capacityRequests.environment_id, environmentId),
+          eq(capacityRequests.owner_instance_id, environment.owner_instance_id),
+          inArray(capacityRequests.state, releasable),
+        ),
+      );
+  }
   await touchCell(tx, cellId);
   return true;
 }

@@ -6,7 +6,7 @@ import { runnerCredential } from "../environments/runner.ts";
 import { type CellServiceAttachResponse, CellServiceAttachResponseSchema } from "../gen/chunk/management/v1/cell_pb.ts";
 import { EnvironmentState } from "../gen/chunk/management/v1/projects_pb.ts";
 import { cells, environments } from "../schema.ts";
-import { coreTokenContext } from "./placement.ts";
+import { coreTokenContext } from "./store.ts";
 
 /**
  * Cell `cellId`'s desired cores, read from one snapshot: every environment assigned to it but those being deleted, each
