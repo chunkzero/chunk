@@ -144,7 +144,7 @@ export type CellCore = Message<"chunk.management.v1.CellCore"> & {
    * The core's other environment variables, such as
    * CHUNK_SUSPEND_AFTER_SECONDS. The agent sets the variables this message
    * names itself, and CHUNK_STATE, CHUNK_CORE_BIND, CHUNK_CONTROL_BIND,
-   * CHUNK_PRIVATE_ADDRESS, CHUNK_MANAGEMENT_URL and TOKIO_WORKER_THREADS;
+   * CHUNK_PRIVATE_ADDRESS, CHUNK_MANAGEMENT_URL, TOKIO_WORKER_THREADS and PATH;
    * entries here with those names are ignored.
    *
    * @generated from field: map<string, string> env = 8;
@@ -338,7 +338,8 @@ export type CoreReport = Message<"chunk.management.v1.CoreReport"> & {
   uploadLagBytes: bigint;
 
   /**
-   * Why the core can't run, for CORE_STATE_FAILED.
+   * Why the core isn't running as desired: why it failed, or why its last
+   * start didn't.
    *
    * @generated from field: string message = 9;
    */
@@ -468,7 +469,7 @@ export enum CoreState {
 
   /**
    * Not started until its desired core changes: its directory passed its disk
-   * limit, or it can't start.
+   * limit, or its slot is invalid or taken by another core.
    *
    * @generated from enum value: CORE_STATE_FAILED = 5;
    */
