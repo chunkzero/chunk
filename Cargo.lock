@@ -546,6 +546,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "chunk-cell"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chunk-management",
+ "chunk-service",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "prost",
+ "prost-types",
+ "rustix",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tracing",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "chunk-cli"
 version = "0.1.0"
 dependencies = [

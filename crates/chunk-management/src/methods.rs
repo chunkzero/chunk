@@ -112,6 +112,9 @@ unary! {
     /// Reports the server-list statuses a gateway answered, which it answers pings with while the environment sleeps.
     report_gateway_status: "GatewayService" / "ReportStatus"
         (GatewayServiceReportStatusRequest) -> GatewayServiceReportStatusResponse;
+
+    /// Reports every core a cell holds, best effort.
+    report_cores: "CellService" / "ReportCores" (ReportCoresRequest) -> ReportCoresResponse;
 }
 
 server_stream! {
@@ -119,6 +122,8 @@ server_stream! {
     attach: "EnvironmentService" / "Attach" (AttachRequest) -> AttachResponse;
     /// Streams one gateway's routing table: every route first, then changes.
     watch_routes: "GatewayService" / "WatchRoutes" (WatchRoutesRequest) -> WatchRoutesResponse;
+    /// Registers a cell's agent and streams the cores it runs.
+    attach_cell: "CellService" / "Attach" (CellServiceAttachRequest) -> CellServiceAttachResponse;
     /// Streams an environment's stored log entries, then new ones when following.
     read_logs: "LogService" / "ReadLogs" (ReadLogsRequest) -> ReadLogsResponse;
 }

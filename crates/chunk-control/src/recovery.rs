@@ -124,8 +124,9 @@ impl Control {
         let state = self.state()?;
         // Only a host missing now is an orphan; one removed later, after its capacity was released, is not.
         let orphan = !state.hosts.contains_key(id);
-        // The log has no capacity record for a host a restore lost, so only the host can confirm its JVM exited.
-        if state.hosts.get(id).map_or_else(|| self.host.stopped(id), |host| host.capacity == Capacity::Released) {
+        // The host's confirmation that its JVM exited resolves it before control commits the release, and is the only
+        // evidence for a host whose row a restore lost.
+        if self.host.stopped(id) || state.hosts.get(id).is_some_and(|host| host.capacity == Capacity::Released) {
             return Ok(true);
         }
         let Some(runtime) = self.host.connection(id) else {
@@ -214,7 +215,7 @@ impl Control {
 
     /// Stops the JVM that outlived control on `id` for `reason` by releasing its host, recording a host row a restore
     /// lost as [`Self::retire_orphan`] does. The capacity executor retries the release until the host confirms the JVM
-    /// exited, and recovery resolves the host only once its capacity is released.
+    /// exited, and recovery resolves the host only once the host confirms it.
     pub(crate) fn stop_recovered(&self, id: &str, identity: &JvmIdentity, reason: &str) -> Result<()> {
         self.update(|state| {
             state.hosts.entry(id.into()).or_insert_with(|| orphan(identity));

@@ -58,6 +58,14 @@ pub trait Launcher: Send + Sync {
     /// # Errors
     /// Reports a stop that may not have happened; core tries again.
     async fn release(&self, id: &str) -> io::Result<bool>;
+    /// Hosts whose machine this launcher may have started and not yet released, by its own records outside control's
+    /// state. Before control opens, core releases each one control records no launch for, as after a restore of
+    /// control's state lost it.
+    /// # Errors
+    /// Reports records that can't be read; core then doesn't start.
+    async fn launched(&self) -> io::Result<BTreeSet<String>> {
+        Ok(BTreeSet::new())
+    }
 }
 
 /// What a launcher needs to start a host's machine.
@@ -412,6 +420,18 @@ impl RunnerHost {
             }
         }
         result
+    }
+
+    /// Stops each machine the launcher may have started whose launch control doesn't record in `recorded`.
+    /// # Errors
+    /// Reports unreadable launcher records, or a machine that may still run.
+    pub async fn stop_unrecorded(&self, recorded: &BTreeSet<String>) -> io::Result<()> {
+        let mut unknown = self.config.launcher.launched().await?;
+        unknown.retain(|id| !recorded.contains(id));
+        if !unknown.is_empty() {
+            tracing::warn!(hosts = unknown.len(), "stopping machines control records no launch for");
+        }
+        self.stop_recorded(unknown).await
     }
 
     /// Stops the machines an earlier core launched for `hosts`, as before a fresh start drops their launch records.

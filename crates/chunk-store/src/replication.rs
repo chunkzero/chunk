@@ -327,6 +327,12 @@ impl ReplicationProgress {
         state.lag > state.lag_limit
     }
 
+    /// Committed log bytes not yet uploaded.
+    #[must_use]
+    pub fn lag(&self) -> u64 {
+        self.0.lock().lag
+    }
+
     /// Whether every transaction committed so far is in object storage. A fenced store's never are.
     #[must_use]
     pub fn flushed(&self) -> bool {

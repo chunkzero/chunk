@@ -148,6 +148,7 @@ async fn a_managed_core_runs_its_jvm_in_the_chunk_jvm_image() {
             exec podman rm -f -t 20 --ignore "{prefix}$CHUNK_HOST_ID" >/dev/null"#,
             logs = logs.display()
         )),
+        records: harness.directory.path().join("launches"),
     };
     let core = Core::start_with_launcher(config, RunnerConfig::new(Arc::new(launcher))).await.unwrap();
     let lease = watch::Sender::new(crate::managed::Lease::Waiting);

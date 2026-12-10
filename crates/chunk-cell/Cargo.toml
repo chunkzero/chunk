@@ -1,0 +1,32 @@
+[package]
+name = "chunk-cell"
+description = "Cell agent that runs the environment cores management assigns a machine, one process each"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+chunk-management = { path = "../chunk-management" }
+chunk-service = { path = "../chunk-service" }
+prost-types = "0.14.4"
+rustix = { version = "1", features = ["process", "param"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "macros", "net", "process", "sync", "time"] }
+tokio-util = "0.7"
+tracing = "0.1"
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+bytes = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+prost = "0.14.3"
+tempfile = "3"
+tokio-stream = "0.1"
+
+[lints]
+workspace = true
