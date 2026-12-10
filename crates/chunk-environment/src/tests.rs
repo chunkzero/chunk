@@ -236,7 +236,7 @@ async fn failed_gateway_bind_releases_core() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn core_binds_its_network_listener_only_when_configured_and_mints_stable_gateway_credentials() {
+async fn core_binds_its_network_listener_only_when_configured_and_derives_stable_gateway_credentials() {
     for bind in [None, Some("127.0.0.1:0".parse().unwrap())] {
         let directory = tempfile::tempdir().unwrap();
         let mut config = core_config(directory.path());
@@ -245,14 +245,13 @@ async fn core_binds_its_network_listener_only_when_configured_and_mints_stable_g
         assert_eq!(core.network_address().is_some(), bind.is_some());
         let credential = core.gateway_credential("remote").unwrap();
         assert_eq!(core.gateway_credential("remote").unwrap(), credential);
-        core.revoke_gateway("remote").unwrap();
-        assert!(core.gateway_credential("remote").is_err());
+        assert!(core.gateway_credential("re/mote").is_err());
         core.stop(|| {}).await.unwrap();
     }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn gateway_credentials_and_their_revocation_survive_a_restart() {
+async fn gateway_credentials_hold_across_a_restart() {
     let directory = tempfile::tempdir().unwrap();
     let start = || {
         let mut config = core_config(directory.path());
@@ -260,25 +259,19 @@ async fn gateway_credentials_and_their_revocation_survive_a_restart() {
         Core::start(config, || {})
     };
     let core = start().await.unwrap();
-    let active = core.gateway_credential("active").unwrap();
-    let revoked = core.gateway_credential("revoked").unwrap();
-    core.revoke_gateway("revoked").unwrap();
+    let credential = core.gateway_credential("remote").unwrap();
     core.stop(|| {}).await.unwrap();
 
     let core = start().await.unwrap();
     let mut client = CoreClient::connect(format!("http://{}", core.network_address().unwrap())).await.unwrap();
-    let gateway = |id: &str| gateway_topic(id);
-    let mut updates = client.subscribe(authorized(gateway("active"), &active)).await.unwrap().into_inner();
+    let mut updates = client.subscribe(authorized(gateway_topic("remote"), &credential)).await.unwrap().into_inner();
     assert!(updates.message().await.unwrap().unwrap().error.is_none());
-    let refused = client.subscribe(authorized(gateway("revoked"), &revoked)).await.unwrap_err();
-    assert_eq!(refused.code(), tonic::Code::Unauthenticated);
-    assert!(core.gateway_credential("revoked").is_err());
     drop(updates);
     core.stop(|| {}).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_gateway_machine_follows_the_current_deployment_until_its_credential_is_revoked() {
+async fn a_gateway_machine_follows_the_current_deployment_until_stopped() {
     let directory = tempfile::tempdir().unwrap();
     let mut config = core_config(directory.path());
     config.core_bind = Some("127.0.0.1:0".parse().unwrap());
@@ -316,15 +309,14 @@ async fn a_gateway_machine_follows_the_current_deployment_until_its_credential_i
     core.control().unwrap().activate_release(release("next"), chunk_control::DrainPolicy::default()).unwrap();
     until_motd(address, Some("Serving next")).await;
 
-    core.revoke_gateway("remote").unwrap();
+    stop.cancel();
     tokio::time::timeout(Duration::from_secs(30), running).await.unwrap().unwrap().unwrap();
-    assert!(!stop.is_cancelled());
     assert_eq!(motd(address).await, None);
     core.stop(|| {}).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_gateway_machine_follows_core_across_restarts_until_core_rejects_its_credential() {
+async fn a_gateway_machine_follows_core_across_restarts() {
     let directory = tempfile::tempdir().unwrap();
     let start = |core_bind| {
         let mut config = core_config(directory.path());
@@ -339,7 +331,8 @@ async fn a_gateway_machine_follows_core_across_restarts_until_core_rejects_its_c
         credential: core.gateway_credential("remote").unwrap(),
         environment: "test".into(),
     };
-    let (running, mut addresses) = gateway_machine(remote, CancellationToken::new());
+    let stop = CancellationToken::new();
+    let (running, mut addresses) = gateway_machine(remote, stop.clone());
     let address = listening(&mut addresses).await;
     until_motd(address, Some("Serving test")).await;
 
@@ -350,15 +343,8 @@ async fn a_gateway_machine_follows_core_across_restarts_until_core_rejects_its_c
     core.control().unwrap().activate_release(release("next"), chunk_control::DrainPolicy::default()).unwrap();
     until_motd(address, Some("Serving next")).await;
 
-    // Core revokes the credential while the gateway can't reach it, so it rejects the gateway's next subscription.
-    core.stop(|| {}).await.unwrap();
-    let core = start(None).await.unwrap();
-    core.revoke_gateway("remote").unwrap();
-    core.stop(|| {}).await.unwrap();
-    let core = start(network).await.unwrap();
-    let error = tokio::time::timeout(Duration::from_secs(30), running).await.unwrap().unwrap().unwrap_err();
-    assert!(error.to_string().contains("rejected the gateway credential"), "{error}");
-    assert_eq!(motd(address).await, None);
+    stop.cancel();
+    tokio::time::timeout(Duration::from_secs(30), running).await.unwrap().unwrap().unwrap();
     core.stop(|| {}).await.unwrap();
 }
 
@@ -390,7 +376,7 @@ async fn all_in_one_serves_backend_and_control_until_stopped() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_restarted_core_keeps_its_gateway_id() {
+async fn a_restarted_core_keeps_its_gateway_id_and_credential() {
     let directory = tempfile::tempdir().unwrap();
     let mut gateways = Vec::new();
     for _ in 0..2 {
@@ -400,7 +386,7 @@ async fn a_restarted_core_keeps_its_gateway_id() {
         core.stop(|| {}).await.unwrap();
     }
     assert_eq!(gateways[0].id, gateways[1].id);
-    assert_ne!(gateways[0].credential, gateways[1].credential);
+    assert_eq!(gateways[0].credential, gateways[1].credential);
 }
 
 #[cfg(unix)]

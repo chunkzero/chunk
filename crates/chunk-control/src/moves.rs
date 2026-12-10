@@ -89,7 +89,7 @@ impl Control {
         if reason.is_empty() || reason.len() > 4096 {
             return Err(Error::Invalid("invalid move failure reason"));
         }
-        self.cancel_with_failure(claim, Some(reason)).await
+        self.cancel_with_failure(claim, Some(reason), None).await
     }
 
     pub(crate) fn cancel_intent(&self, request: &ClaimRequest, failure: Option<String>) -> Result<bool> {

@@ -36,18 +36,19 @@ const ARGUMENT_BYTES: usize = 1024 * 1024;
 /// overdraws it, and calls are refused only once the budget is all but full: this is under 1% of its 128 MiB floor.
 const CALL_ROOM: usize = 1024 * 1024;
 
-pub(crate) use auth::{Gateways, Issuer};
+pub(crate) use auth::Issuer;
+pub(crate) use liveness::Liveness;
 
-/// Serves `chunk.sync.v1.Core` beside control, running app functions on `backend`. The in-process gateway presents
-/// the credential `gateways` minted for it, and gateway machines theirs, which an [`Issuer`] for `environment` and
-/// `environment_token` derives. The CLI presents control's credential from a loopback peer, management the operator
-/// credential, and each JVM its process or machine credential. Remote runners download release archives from
+/// Serves `chunk.sync.v1.Core` beside control, running app functions on `backend`. Gateways present the credentials an
+/// [`Issuer`] for `environment` and `environment_token` derives, and `liveness` follows them, releasing each whose lease
+/// runs out. The CLI presents control's credential from a loopback peer, management the operator credential, and each
+/// JVM its process or machine credential. Remote runners download release archives from
 /// `archives` and asset blobs from `assets`, use and upload the AOT caches in `aot`, and launch JVMs with
 /// `environment_name`. JVMs on this machine may serve players at `private_address`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn services(
     backend: Backend,
-    gateways: Arc<Gateways>,
+    liveness: Arc<Liveness>,
     archives: Arc<super::Archives>,
     aot: Arc<super::AotCaches>,
     assets: chunk_build::assets::Store,
@@ -58,14 +59,15 @@ pub(crate) fn services(
 ) -> chunk_control::server::Services {
     Box::new(move |control, token, stop, operations| {
         backend.serve_moves(Arc::new(moves::ActionMoves(Arc::downgrade(control))));
+        drop(tokio::spawn(liveness::lease(liveness.clone(), Arc::downgrade(control), stop.clone())));
         let service = SyncService {
             credentials: Arc::new(auth::Credentials {
-                gateways: gateways.clone(),
                 cli: token.to_owned(),
                 issuer: Issuer::new(&environment, environment_token.as_deref(), token),
                 control: control.clone(),
             }),
             control: control.clone(),
+            liveness: liveness.clone(),
             epoch: backend.system().epoch().0,
             app: app::App::new(backend),
             streams: streams::StreamKey::new(),
@@ -89,6 +91,8 @@ pub(crate) fn services(
 pub(crate) struct SyncService {
     credentials: Arc<auth::Credentials>,
     control: Arc<Control>,
+    /// What each gateway last reported, and their leases.
+    liveness: Arc<Liveness>,
     app: app::App,
     streams: streams::StreamKey,
     fences: streams::Fences,

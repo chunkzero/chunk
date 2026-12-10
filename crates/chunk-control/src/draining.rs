@@ -1,6 +1,7 @@
 //! Releases another one replaced. Such a release places no new sessions, while its existing sessions keep running. A
 //! draining one retires once none of its sessions has players, or once its deadline passes. Within the reconnect
-//! grace, a player who left one of its sessions logs in to that session again, unless its session type opted out.
+//! grace, a player who left one of its sessions logs in to that session again, unless its session type opted out, as
+//! does a player whose gateway handed them off to another gateway, from a session of any release.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -9,10 +10,11 @@ use std::{
 
 use crate::{
     Control, Error, Generation, Result,
-    state::{self, Capacity, Claim, Phase, ReleaseDrain, ReleaseState, State},
+    state::{self, Capacity, Claim, Phase, ReleaseDrain, ReleaseState, State, Withdrawal},
 };
 
-/// How long after leaving a session of a draining release a player who logs in again returns to it.
+/// How long after leaving a session of a draining release, or being handed off from any session, a player who logs in
+/// again returns to it.
 pub const RECONNECT_GRACE: Duration = Duration::from_secs(120);
 
 /// How long a draining release stays without players before it retires, so players on their way in arrive first.
@@ -152,8 +154,8 @@ impl Control {
     }
 }
 
-/// The session of a draining release that `player`, logging in, returns to: the one their latest activated claim left within
-/// the reconnect grace, while it still runs, takes reconnects and has room.
+/// The session that `player`, logging in, returns to: the one their latest activated claim left within the reconnect grace,
+/// as [`returns`] allows, while it still runs, takes reconnects and has room.
 pub(crate) fn rejoin(state: &State, player: &str, unavailable: &BTreeSet<String>) -> Option<String> {
     let (operation, _) = state
         .claims
@@ -174,8 +176,8 @@ pub(crate) fn reconnectable(state: &State, now: u64) -> BTreeSet<String> {
 }
 
 /// The session a player may still return to from the claim `operation`: their latest activated claim, released within the
-/// reconnect grace from a running session of a draining release, before its maximum age, whose session type takes
-/// reconnects.
+/// reconnect grace from a running session whose session type takes reconnects, of a draining release before its maximum
+/// age, or of any release when its gateway handed the player off.
 fn returns<'a>(state: &'a State, latest: &BTreeMap<&str, &str>, operation: &str, now: u64) -> Option<&'a str> {
     let claim = state.claims.get(operation)?;
     let grace = u64::try_from(RECONNECT_GRACE.as_millis()).unwrap_or(u64::MAX);
@@ -188,10 +190,13 @@ fn returns<'a>(state: &'a State, latest: &BTreeMap<&str, &str>, operation: &str,
     let session = state.sessions.get(&claim.session).filter(|session| !session.finished && !session.retired)?;
     let host = state.hosts.get(&session.host).filter(|host| !host.retired && host.capacity == Capacity::Ready)?;
     let release = state.releases.get(&host.release).filter(|release| !release.retired)?;
-    let drain = release.drain.as_ref().filter(|_| state.current.as_ref() != Some(&host.release))?;
+    let open = match release.drain.as_ref().filter(|_| state.current.as_ref() != Some(&host.release)) {
+        Some(drain) => drain.reconnects_until.is_none_or(|at| now < at),
+        None => claim.withdrawal == Some(Withdrawal::Handoff),
+    };
     let (app, implementation) = session.session_type.split_once('/')?;
     let reconnect = release.release.apps.get(app)?.sessions.get(implementation)?.reconnect;
-    (reconnect && drain.reconnects_until.is_none_or(|at| now < at)).then_some(claim.session.as_str())
+    (open && reconnect).then_some(claim.session.as_str())
 }
 
 /// Each player's latest activated claim, by generation.

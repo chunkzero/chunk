@@ -50,7 +50,7 @@ pub(super) fn open(service: &SyncService, principal: Principal, request: &Subscr
         .map(|position| Generation { epoch: position.epoch, revision: position.revision });
     let positions = service.control.subscribe();
     let (topic, first) = Topic::open(&service.control, id, after).map_err(|failure| errors::control(&failure))?;
-    let live = service.credentials.gateways.liveness.open(id);
+    let live = service.liveness.open(id);
     Ok(Gateway {
         topic,
         first: Update { stream, ..first },
@@ -63,8 +63,8 @@ pub(super) fn open(service: &SyncService, principal: Principal, request: &Subscr
 }
 
 impl Gateway {
-    /// Sends the first update, then one for each control commit, until the client leaves, core stops, the credential
-    /// lapses, as when it's revoked, or a newer stream supersedes this one.
+    /// Sends the first update, then one for each control commit, until the client leaves, core stops, the grant lapses,
+    /// or a newer stream supersedes this one.
     pub async fn run(self, sender: Sender, stop: CancellationToken) {
         let Self { mut topic, first, control, mut positions, grant, fenced, live: _live } = self;
         if !send(&grant, &sender, first) {

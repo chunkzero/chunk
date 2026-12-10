@@ -7,14 +7,15 @@ use super::{
     decode, errors,
 };
 use chunk_control::{
-    ALREADY_OWNED, DESTINATION_RETIRED, Error as Failure, Generation, ROSTER_WAITING, ROUTE_AGAIN, StoredClaim,
+    ALREADY_OWNED, DESTINATION_RETIRED, DISPLACING, Error as Failure, Generation, ROSTER_WAITING, ROUTE_AGAIN,
+    StoredClaim,
 };
 use chunk_proto::{
     control::v1 as control,
     sync::v1::{
         AbandonMoveArguments, ActivateResult, CallRequest, ClaimArguments, ClaimAssignment, ClaimRefusal, ClaimResult,
         DepartResult, Error, GatewayLogin, Position, ReconnectArguments, ReservationResult, SessionDemand,
-        WithdrawResult, claim_result::Outcome, error::Code,
+        WithdrawArguments, WithdrawResult, claim_result::Outcome, error::Code,
     },
 };
 use prost::Message;
@@ -54,18 +55,20 @@ pub(super) async fn call(
 ) -> Result<Vec<u8>, Error> {
     let operation = request.operation_id.as_str();
     let arguments = request.arguments.as_slice();
-    if matches!(method, Method::Activate | Method::Withdraw | Method::Depart | Method::Reservation)
-        && !arguments.is_empty()
-    {
+    if matches!(method, Method::Activate | Method::Depart | Method::Reservation) && !arguments.is_empty() {
         return Err(errors::invalid("the method takes no arguments"));
     }
     let result = match method {
         Method::Claim => claim(service, gateway, operation, decode(arguments)?).await?.encode_to_vec(),
         Method::Activate => activate(service, gateway, operation).await?.encode_to_vec(),
-        Method::Withdraw => withdraw(service, gateway, operation, None).await?.encode_to_vec(),
+        Method::Withdraw => {
+            let WithdrawArguments { handoff } = decode(arguments)?;
+            let ending = if handoff { Ending::Handoff } else { Ending::Withdraw };
+            withdraw(service, gateway, operation, ending).await?.encode_to_vec()
+        }
         Method::AbandonMove => {
             let AbandonMoveArguments { reason } = decode(arguments)?;
-            withdraw(service, gateway, operation, Some(reason)).await?.encode_to_vec()
+            withdraw(service, gateway, operation, Ending::Abandon(reason)).await?.encode_to_vec()
         }
         Method::Depart => depart(service, gateway, operation).await?.encode_to_vec(),
         Method::Reservation => reservation(service, gateway, operation)?.encode_to_vec(),
@@ -111,6 +114,7 @@ async fn claim(
             Outcome::Refusal(ClaimRefusal::DestinationRetired.into())
         }
         Err(Failure::Invalid(ALREADY_OWNED)) => Outcome::Refusal(ClaimRefusal::AlreadyConnected.into()),
+        Err(Failure::Invalid(DISPLACING)) => Outcome::Refusal(ClaimRefusal::Displacing.into()),
         Err(failure) => return Err(errors::operation(&failure)),
     };
     Ok(ClaimResult { outcome: Some(outcome) })
@@ -128,22 +132,31 @@ async fn activate(service: &SyncService, gateway: &str, operation: &str) -> Resu
     }
 }
 
-/// Withdraws the claim or queued move, or with a `reason`, records why its move was abandoned and leaves the
-/// withdrawal to control.
+/// How a gateway ends a claim or queued move.
+enum Ending {
+    Withdraw,
+    /// Withdraws the claim for a handoff to another gateway.
+    Handoff,
+    /// Records why its move was abandoned and leaves the withdrawal to control.
+    Abandon(String),
+}
+
+/// Ends the claim or queued move under `operation` as `ending` says.
 async fn withdraw(
     service: &SyncService,
     gateway: &str,
     operation: &str,
-    reason: Option<String>,
+    ending: Ending,
 ) -> Result<WithdrawResult, Error> {
     let Some(stored) = held(service, gateway, operation)? else {
         return Ok(WithdrawResult { unknown: true });
     };
     let control = service.control.clone();
     let withdrawn = service.operations.admit(async move {
-        match reason {
-            Some(reason) => control.abandon_move(stored.request, reason).await,
-            None => control.cancel(stored.request).await,
+        match ending {
+            Ending::Withdraw => control.cancel(stored.request).await,
+            Ending::Handoff => control.hand_off(stored.request).await,
+            Ending::Abandon(reason) => control.abandon_move(stored.request, reason).await,
         }
     });
     withdrawn.await.map_err(|failure| errors::operation(&failure))?;

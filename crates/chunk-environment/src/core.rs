@@ -87,11 +87,11 @@ pub struct Core {
     /// Runs control's hosts on machines a launcher starts, in place of local JVMs.
     runner: Option<Arc<runner::RunnerHost>>,
     authority: Option<chunk_control::server::Ready>,
-    /// Every gateway's credential, which the sync protocol authenticates.
-    gateways: Arc<sync::Gateways>,
+    /// What every gateway last reported, and their leases.
+    liveness: Arc<sync::Liveness>,
     /// The credential of the gateway serving in this process.
     gateway: Option<GatewayCredential>,
-    /// Derives gateway machines' credentials.
+    /// Derives gateway and JVM machines' credentials.
     issuer: Option<sync::Issuer>,
     /// The archives of the releases loaded from management.
     archives: Arc<Archives>,
@@ -103,8 +103,8 @@ pub struct Core {
 }
 
 impl Core {
-    /// Mints the in-process gateway's credential for the gateway ID recorded in the state directory, starts the
-    /// backend, calls `on_backend` once it serves, then starts control. On error, everything started is stopped.
+    /// Starts the backend, calls `on_backend` once it serves, then starts control and derives the in-process gateway's
+    /// credential for the gateway ID recorded in the state directory. On error, everything started is stopped.
     /// # Errors
     /// Reports an unreadable gateway ID, and backend and control startup errors.
     pub async fn start(config: CoreConfig, on_backend: impl FnOnce()) -> io::Result<Self> {
@@ -136,11 +136,15 @@ impl Core {
         let aot = Some(Arc::new(AotCaches::new(config.state.join("aot"))));
         let mut core = Self { private_address: config.private_address, aot, assets: config.assets.clone(), ..self };
         let id = gateway_id(&config.state)?;
-        core.gateway = Some(GatewayCredential { credential: core.gateways.mint(&id), id });
         let mut started = core.start_backend(&config).await;
         if started.is_ok() {
             on_backend();
             started = core.start_control(&config).await;
+        }
+        if started.is_ok() {
+            started = core
+                .gateway_credential(&id)
+                .map(|credential| core.gateway = Some(GatewayCredential { credential, id }));
         }
         if let Err(error) = started {
             if let Err(error) = core.stop(|| {}).await {
@@ -294,7 +298,7 @@ impl Core {
             fresh: config.fresh,
             services: Some(sync::services(
                 backend,
-                self.gateways.clone(),
+                self.liveness.clone(),
                 self.archives.clone(),
                 aot,
                 chunk_build::assets::Store::new(&config.assets),
@@ -340,14 +344,14 @@ impl Core {
     }
 
     /// Whether a gateway may hold connections: one reports some, or core hasn't heard from it lately, including one
-    /// whose stream ended that neither came back nor was revoked.
+    /// whose stream ended within its lease.
     pub(crate) fn gateways_active(&self) -> bool {
-        self.gateways.liveness.active()
+        self.liveness.active()
     }
 
     /// The player connections gateways last reported.
     pub(crate) fn gateway_connections(&self) -> u64 {
-        self.gateways.liveness.connections()
+        self.liveness.connections()
     }
 
     /// This machine's configured address on the environment's private network.
@@ -393,24 +397,16 @@ impl Core {
         self.authority.as_ref().and_then(|authority| authority.network)
     }
 
-    /// Gateway `id`'s machine credential, which authenticates it as that gateway until [`Self::revoke_gateway`].
-    /// Minting it again returns the same credential.
+    /// Gateway `id`'s machine credential, which management derives the same way, and which always authenticates it as
+    /// that gateway.
     /// # Errors
-    /// Reports a stopped control or store, and rejects an invalid or revoked ID.
+    /// Reports a stopped control, and rejects an ID that isn't 1 to 128 visible ASCII characters without `/`.
     pub fn gateway_credential(&self, id: &str) -> io::Result<String> {
         let issuer = self.issuer.as_ref().ok_or_else(|| io::Error::other("control is not running"))?;
-        self.control()?.add_machine(id, chunk_control::MachineKind::Gateway).map_err(io::Error::other)?;
+        if id.is_empty() || id.len() > 128 || !id.bytes().all(|byte| byte.is_ascii_graphic() && byte != b'/') {
+            return Err(io::Error::other("invalid gateway ID"));
+        }
         Ok(issuer.machine(chunk_control::MachineKind::Gateway, id))
-    }
-
-    /// Revokes gateway `id`'s machine credential for good, which ends the streams it opened with `STOPPED`. Core then
-    /// takes the gateway's machine to be gone, so it no longer keeps core awake: revoke it once the machine stopped.
-    /// # Errors
-    /// Reports a stopped control or store, and rejects an unknown gateway.
-    pub fn revoke_gateway(&self, id: &str) -> io::Result<()> {
-        self.control()?.revoke_machine(id, chunk_control::MachineKind::Gateway).map_err(io::Error::other)?;
-        self.gateways.liveness.release(id);
-        Ok(())
     }
 
     /// Core's endpoint and the in-process gateway's credential, with the backend deployment it routes players

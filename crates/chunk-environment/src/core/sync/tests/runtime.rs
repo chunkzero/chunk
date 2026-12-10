@@ -113,8 +113,17 @@ pub async fn with_jvm() -> (Fixture, Running) {
 
 /// Like [`with_jvm`], running `release` instead.
 pub async fn with_release(release: chunk_control::Release) -> (Fixture, Running) {
+    start(release, Arc::default()).await
+}
+
+/// Like [`with_jvm`], with core releasing a gateway once it has had no live stream for `lease`.
+pub async fn with_lease(lease: Duration) -> (Fixture, Running) {
+    start(release(), Arc::new(super::Liveness::new(lease))).await
+}
+
+async fn start(release: chunk_control::Release, liveness: Arc<super::Liveness>) -> (Fixture, Running) {
     let launches = Launches::default();
-    let fixture = Fixture::with_host(Arc::new(launches.clone())).await;
+    let fixture = Fixture::with_liveness(tempfile::tempdir().unwrap(), Arc::new(launches.clone()), liveness).await;
     fixture.control.activate_release(release, chunk_control::DrainPolicy::default()).unwrap();
     let (client, control) = (fixture.client.clone(), fixture.control.clone());
     let jvm = Arc::new(OnceLock::new());

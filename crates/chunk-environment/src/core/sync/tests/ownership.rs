@@ -85,8 +85,8 @@ async fn a_gateway_process_owns_its_topic_until_another_takes_it_over() {
 async fn only_the_owning_process_s_stream_decides_whether_its_gateway_keeps_core_awake() {
     let mut fixture = Fixture::start().await;
     let (gateway, cli) = (fixture.gateway.clone(), fixture.cli.clone());
-    let liveness = |fixture: &Fixture| fixture.gateways.liveness.active();
-    let active = |connections| ActiveArguments { connections };
+    let liveness = |fixture: &Fixture| fixture.liveness.active();
+    let active = |connections| ActiveArguments { connections, leaving: false };
     let (mut first, a) = subscribe(&fixture, "a", None).await;
     // A live stream core hasn't heard from yet counts as active; heard holding no connections, it doesn't.
     assert!(liveness(&fixture));
@@ -127,21 +127,112 @@ async fn only_the_owning_process_s_stream_decides_whether_its_gateway_keeps_core
     fixture.stop().await;
 }
 
-/// The phase of gateway `proxy`'s claim `operation`, as control shows it.
-fn phase(control: &Control, operation: &str) -> Option<ClaimPhase> {
-    let (_, snapshot) = chunk_control::gateway::Topic::open(control, "proxy", None).unwrap();
+/// Gateway `gateway`'s claim `operation`, as its topic shows it.
+fn claim(control: &Control, gateway: &str, operation: &str) -> Option<GatewayClaim> {
+    let (_, snapshot) = chunk_control::gateway::Topic::open(control, gateway, None).unwrap();
     let entry = snapshot.upserts.into_iter().find(|entry| entry.key == operation)?;
     let Some(State::Value(value)) = entry.state else { panic!("a claim without a value") };
-    Some(GatewayClaim::decode(&value[..]).unwrap().phase())
+    Some(GatewayClaim::decode(&value[..]).unwrap())
 }
 
-async fn reach(control: &Control, operation: &str, wanted: ClaimPhase) {
+/// The phase of gateway `proxy`'s claim `operation`, as control shows it.
+fn phase(control: &Control, operation: &str) -> Option<ClaimPhase> {
+    claim(control, "proxy", operation).map(|claim| claim.phase())
+}
+
+/// Waits up to ten seconds for `condition`.
+async fn eventually(mut condition: impl FnMut() -> bool) {
     let reached = async {
-        while phase(control, operation) != Some(wanted) {
+        while !condition() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     };
     tokio::time::timeout(Duration::from_secs(10), reached).await.unwrap();
+}
+
+async fn reach(control: &Control, operation: &str, wanted: ClaimPhase) {
+    eventually(|| phase(control, operation) == Some(wanted)).await;
+}
+
+/// Serves gateway `id` with `credential` in front of `fixture`'s core until the returned token is cancelled.
+async fn serve(
+    fixture: &Fixture,
+    id: &str,
+    credential: String,
+) -> (chunk_proxy::Retarget, CancellationToken, tokio::task::JoinHandle<io::Result<()>>) {
+    let gateway = chunk_proxy::GatewayCredential { id: id.into(), credential };
+    let target = chunk_proxy::PlatformTarget { core: fixture.endpoint.clone(), gateway, deployment: "test".into() };
+    let config = chunk_proxy::Config { platform: Some(target), ..chunk_proxy::Config::default() };
+    let proxy = chunk_proxy::Proxy::bind("127.0.0.1:0".parse().unwrap(), config).await.unwrap();
+    let retarget = proxy.retarget().unwrap();
+    let stop = CancellationToken::new();
+    let stopped = stop.clone();
+    let running = tokio::spawn(proxy.run(async move {
+        stopped.cancelled().await;
+        Ok(())
+    }));
+    (retarget, stop, running)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_newer_login_through_another_gateway_displaces_the_older_one() {
+    let (fixture, jvm) = with_jvm().await;
+    let control = &fixture.control;
+    let (older_proxy, older_stop, older_running) = serve(&fixture, "proxy", fixture.gateway.clone()).await;
+    let (newer_proxy, newer_stop, newer_running) =
+        serve(&fixture, "other", gateway_credential(&fixture.cli, "other")).await;
+    let hold = |proxy| {
+        let held = chunk_proxy::testing::hold(proxy, runtime::PLAYER, "player", runtime::gateway_demand("lobby"));
+        async { tokio::time::timeout(Duration::from_secs(30), held).await.unwrap().unwrap() }
+    };
+    let older = hold(&older_proxy).await;
+    jvm.stall_withdrawals();
+
+    // The newer login waits while the older gateway sees its claim withdrawing for it.
+    let newer = hold(&newer_proxy);
+    tokio::pin!(newer);
+    let displaced = eventually(|| claim(control, "proxy", &older).is_some_and(|claim| claim.displaced));
+    tokio::select! {
+        newer = &mut newer => panic!("claimed {newer} before the older login was released"),
+        () = displaced => {}
+    }
+    assert_eq!(phase(control, &older), Some(ClaimPhase::Withdrawing));
+
+    // Once the JVM dropped the older login, the newer one takes the player over.
+    jvm.close(&older).await;
+    let newer = newer.await;
+    assert_eq!(phase(control, &older), None);
+    assert_eq!(claim(control, "other", &newer).map(|claim| claim.phase()), Some(ClaimPhase::Arrived));
+
+    for (stop, running) in [(older_stop, older_running), (newer_stop, newer_running)] {
+        stop.cancel();
+        running.await.unwrap().unwrap();
+    }
+    fixture.stop().await;
+    jvm.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_gateway_without_a_live_stream_is_released_once_its_lease_runs_out() {
+    let lease = Duration::from_secs(1);
+    let (fixture, jvm) = runtime::with_lease(lease).await;
+    let control = &fixture.control;
+    let (updates, _) = subscribe(&fixture, "a", None).await;
+    control.claim(runtime::login()).await.unwrap();
+    drop(updates);
+    let ended = std::time::Instant::now();
+
+    // Within its lease, the gateway may still hold its players: it counts, and keeps its claim.
+    assert!(fixture.liveness.active());
+    eventually(|| phase(control, "login") != Some(ClaimPhase::Reserved)).await;
+    assert!(ended.elapsed() >= lease, "released after {:?}", ended.elapsed());
+    eventually(|| phase(control, "login").is_none() && !fixture.liveness.active()).await;
+
+    // Following its topic again, it finds the claim released.
+    let (_updates, snapshot) = subscribe(&fixture, "b", None).await;
+    assert!(snapshot.snapshot && snapshot.upserts.is_empty());
+    fixture.stop().await;
+    jvm.abort();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

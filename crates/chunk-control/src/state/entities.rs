@@ -346,6 +346,21 @@ impl From<Phase> for ClaimPhase {
     }
 }
 
+/// Why a claim was withdrawn, where that matters after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Withdrawal {
+    /// A newer login of its player took them over, so its gateway disconnects them.
+    Displaced,
+    /// Its gateway handed the player off to another gateway, so they may return to its session within the reconnect
+    /// grace.
+    Handoff,
+}
+
+impl Withdrawal {
+    pub const NAMES: [&str; 2] = ["displaced", "handoff"];
+}
+
 /// Who holds a claim: the gateway that admitted its player, or the seating core reserved it in.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Holder {
@@ -386,6 +401,9 @@ pub(crate) struct Claim {
     pub roster: Option<String>,
     /// Whether control began withdrawing the claim while its session still ran.
     pub canceled: bool,
+    /// Why its gateway's player left, when that changes what follows the withdrawal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withdrawal: Option<Withdrawal>,
     /// Whether its seating's preparation finished, so that each seat has its assignment or ended without one. Always
     /// false for a gateway's claim.
     pub settled: bool,

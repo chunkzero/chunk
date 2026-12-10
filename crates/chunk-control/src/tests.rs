@@ -374,7 +374,6 @@ async fn moves_keep_membership_and_fence_unknown_source_outcomes_before_activati
     assert_eq!(control.inspect(&source).unwrap().phase, ClaimPhase::Released as i32);
     let between = control.move_player(MoveRequest { operation_id: "between".into(), ..command.clone() });
     assert!(matches!(between, Err(Error::Refused(chunk_contract::MoveRefusal::Stale))), "{between:?}");
-    assert!(control.claim(request("new-login", &uuid)).await.is_err());
     control.activate(activation).await.unwrap();
     fixture.arrive(&control, "move").await;
     assert_eq!(control.inspect(&destination).unwrap().phase, ClaimPhase::Arrived as i32);
@@ -384,6 +383,8 @@ async fn moves_keep_membership_and_fence_unknown_source_outcomes_before_activati
     assert!(owner.pending.is_none());
     assert_eq!(control.move_player(command).unwrap(), destination);
     assert_eq!(fixture.runtime.bindings.lock().unwrap().len(), 2);
+    let login = control.claim(request("new-login", &uuid)).await;
+    assert!(matches!(login, Err(Error::Invalid(crate::DISPLACING))), "{login:?}");
     fixture.close().await;
 }
 

@@ -15,10 +15,12 @@ use select::select_session;
 pub(crate) use select::{admit_move, select_room};
 
 impl Control {
-    /// Reserves capacity durably, coalesces demand, and prepares a non-active delivery.
+    /// Reserves capacity durably, coalesces demand, and prepares a non-active delivery. A login whose player another
+    /// gateway claim owns withdraws that claim and reserves nothing until it's released.
     /// # Errors
-    /// Rejects duplicate membership, changed operations, unknown session types and unresolved hosts, and with
-    /// [`crate::DESTINATION_RETIRED`] a reservation whose session retired. Reports `Busy` until recovery has fenced
+    /// Rejects such a login with [`crate::DISPLACING`], one whose player holds a seat with [`crate::ALREADY_OWNED`],
+    /// changed operations, unknown session types and unresolved hosts, and with [`crate::DESTINATION_RETIRED`] a
+    /// reservation whose session retired. Reports `Busy` until recovery has fenced
     /// surviving JVMs, even for a restored claim: the log may have lost its cancellation.
     pub async fn claim(&self, request: ClaimRequest) -> Result<Assignment> {
         self.claim_approved(request, "").await
@@ -41,14 +43,18 @@ impl Control {
         }
         self.admit()?;
         let unavailable = self.unavailable()?;
-        let inserted = self.update(|state| {
+        let reserved = self.update(|state| {
             if self.draining.load(std::sync::atomic::Ordering::Acquire) {
                 return Err(Error::Invalid("control draining"));
             }
             reserve(state, &request, approved, &unavailable)
         })?;
-        if inserted && request.source.is_none() {
-            self.logins.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        match reserved {
+            Reserved::Inserted if request.source.is_none() => {
+                self.logins.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            Reserved::Displacing => return Err(Error::Invalid(crate::DISPLACING)),
+            Reserved::Inserted | Reserved::Existing => {}
         }
         self.wake_capacity();
         let _guard = operation.lock().await;
@@ -253,16 +259,30 @@ pub(crate) fn validate(request: &ClaimRequest) -> Result<()> {
     Ok(())
 }
 
-/// Reserves `request`'s claim unless it already has one, and returns whether it did. A login that names a reconnect
-/// session takes it only while it still takes the player back, and otherwise is rejected as unavailable.
+/// What reserving a claim did.
+enum Reserved {
+    Inserted,
+    /// The claim already existed.
+    Existing,
+    /// The login's player is still owned by older claims, which are withdrawing.
+    Displacing,
+}
+
+/// Reserves `request`'s claim unless it already has one. A login first displaces its player's older claims. A login
+/// that names a reconnect session takes it only while it still takes the player back, and otherwise is rejected as
+/// unavailable.
 fn reserve(
     state: &mut State,
     request: &ClaimRequest,
     approved: &str,
     unavailable: &std::collections::BTreeSet<String>,
-) -> Result<bool> {
+) -> Result<Reserved> {
     if reserved(state, request)? {
-        return Ok(false);
+        return Ok(Reserved::Existing);
+    }
+    let player = &request.identity.as_ref().ok_or(Error::Invalid("identity"))?.player_id;
+    if request.source.is_none() && crate::displacement::displace(state, player)? {
+        return Ok(Reserved::Displacing);
     }
     let owner = owner(state, request)?;
     let session = if request.source.is_none() && !request.reconnect_session.is_empty() {
@@ -274,7 +294,7 @@ fn reserve(
         select_session(state, &name, &release, demand, unavailable)?
     };
     insert_claim(state, request, owner, session, None)?;
-    Ok(true)
+    Ok(Reserved::Inserted)
 }
 
 /// Whether `request` already has its claim. Rejects changed claims and canceled or changed moves.
@@ -358,6 +378,7 @@ pub(crate) fn insert_claim(
             roster,
             canceled: false,
             settled: false,
+            withdrawal: None,
         },
     );
     Ok(())

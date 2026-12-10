@@ -36,6 +36,9 @@ message GatewayClaim {
   GatewayMove pending_move = 3;
   // The connection its login named, as in GatewayLogin; a move's claim keeps its source's.
   string connection_id = 4;
+  // A newer login of the player is taking them over, so the claim is withdrawing. The gateway disconnects the player,
+  // telling them they logged in from another location.
+  bool displaced = 5;
 }
 
 // Where an open claim is in its lifecycle.
@@ -86,15 +89,20 @@ message GatewayDeployment {
 // ActiveArguments and no operation ID, deployment or caller, and it returns nothing. Like the methods below, it names
 // the gateway's current stream in `CallRequest.stream` and fails with STOPPED once that stream is superseded or if it
 // names another. Core counts a gateway as active, which keeps the environment from being suspended, while its latest
-// report counts connections, and while its latest report is over about three seconds old or hasn't come yet. A
-// gateway whose stream ended stays active, since it may still hold players, until a new stream of the same gateway
-// reports or its machine credential is revoked; revoke a gateway's credential once its machine has stopped.
+// report counts connections, and while its latest report is over about three seconds old or hasn't come yet.
+//
+// Lease. A gateway whose stream ended stays active, since it may still hold players, for 30 seconds. Core then
+// releases it: it withdraws every claim the gateway holds and stops counting it as active. A gateway that follows its
+// topic again afterwards finds those claims released, and closes their players. A report with `leaving` releases the
+// gateway at once.
 
 // Arguments of `chunk:active`.
 message ActiveArguments {
   // The connections the gateway holds, server-list pings and logins still authenticating included; at least 1 when
   // one came and went since core last took a report.
   uint32 connections = 1;
+  // The gateway stops serving the environment, holding no connections or claims, so core releases it now.
+  bool leaving = 2;
 }
 
 // Methods a gateway calls to admit players and move them, with its own credential only; core takes the gateway's ID
@@ -107,7 +115,7 @@ message ActiveArguments {
 // OPERATION_MISMATCH. A result's position is control's state after the call, which the gateway's topic reaches.
 // - `chunk:claim` takes ClaimArguments and returns ClaimResult.
 // - `chunk:activate` takes no arguments and returns ActivateResult.
-// - `chunk:withdraw` takes no arguments and returns WithdrawResult.
+// - `chunk:withdraw` takes WithdrawArguments and returns WithdrawResult.
 // - `chunk:abandon_move` takes AbandonMoveArguments and returns WithdrawResult.
 // - `chunk:depart` takes no arguments and returns DepartResult.
 // - `chunk:reservation` takes no arguments and returns ReservationResult.
@@ -195,11 +203,15 @@ enum ClaimRefusal {
   // The deployment the claim was admitted in no longer accepts it. Admit it again in the current deployment, routing a
   // login again, and claim again under the same operation ID.
   CLAIM_REFUSAL_ROUTE_AGAIN = 1;
-  // The player already holds a claim, such as through another connection.
+  // The player holds a seat, or for a seating, already holds a claim.
   CLAIM_REFUSAL_ALREADY_CONNECTED = 2;
   // The login's session retired before control prepared it, and control ended the claim. Route the login again under a
   // new operation ID.
   CLAIM_REFUSAL_DESTINATION_RETIRED = 3;
+  // The player's older login, through this gateway or another, still holds a claim. The newest login wins: control
+  // withdrew the older claims, and their gateways disconnect the player. Claim again under the same operation ID, with
+  // backoff, until they're released.
+  CLAIM_REFUSAL_DISPLACING = 4;
 }
 
 // The result of `chunk:activate`.
@@ -209,6 +221,13 @@ message ActivateResult {
   // The claim's session retired before admitting the player, so the claim only ends. Withdraw it; its player, who
   // holds no other claim once a move fenced its source, can then log in again.
   bool retired = 2;
+}
+
+// Arguments of `chunk:withdraw`.
+message WithdrawArguments {
+  // The gateway hands the player off to another gateway, as when it drains. Within control's reconnect grace, the
+  // player's next login returns to the claim's session, if its session type takes reconnects.
+  bool handoff = 1;
 }
 
 // Arguments of `chunk:abandon_move`.

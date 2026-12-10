@@ -25,7 +25,7 @@ pub(super) struct Arrived {
 pub(super) struct Gateway {
     client: CoreClient<Channel>,
     credential: String,
-    stream: String,
+    pub(super) stream: String,
 }
 
 async fn arrived() -> Arrived {
@@ -57,7 +57,8 @@ impl Arrived {
 
     /// Another gateway, and its `gateway/<id>` stream.
     async fn other(&self) -> (Gateway, Streaming<Update>) {
-        let (updates, other) = Gateway::follow_own(&self.fixture, self.fixture.gateways.mint("other"), "other").await;
+        let (updates, other) =
+            Gateway::follow_own(&self.fixture, gateway_credential(&self.fixture.cli, "other"), "other").await;
         (other, updates)
     }
 

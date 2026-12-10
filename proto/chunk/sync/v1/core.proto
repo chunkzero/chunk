@@ -60,8 +60,11 @@
 //
 // Auth. Every request carries `authorization: Bearer <credential>` metadata. Core derives the credential's class
 // (gateway, jvm or cli) and identity from it, and checks each method, topic, deployment and caller against them;
-// request fields are never authority. Core mints the credential of each gateway and JVM machine, scoped to one
-// environment and to that machine's identity, and it holds until core revokes it. A JVM machine credential authorizes
+// request fields are never authority. A machine credential is scoped to one environment and to that machine's identity:
+// `machine/v1/<environment>/<kind>/<id>/<MAC>`, the MAC the lowercase hex HMAC-SHA256 of everything before it, keyed
+// with SHA-256 of the environment token management issued, or else with control's credential. A gateway's holds
+// whenever its MAC does, so management derives it without core. Core mints each JVM machine's, which holds until core
+// revokes it. A JVM machine credential authorizes
 // only its own host: that host's `jvm/<host>` topic, its JVM's calls, and its release through `chunk:launch` and
 // `chunk:archive`. A JVM core starts on its own machine presents a credential core issued for that process instead,
 // which can't call `chunk:launch` or `chunk:archive`. `cli` is the operator class, and only it may use the operator

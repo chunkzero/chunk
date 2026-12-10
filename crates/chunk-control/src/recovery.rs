@@ -332,5 +332,6 @@ fn tombstone(status: &JvmDeliveryStatus) -> Claim {
         roster: None,
         canceled: false,
         settled: false,
+        withdrawal: None,
     }
 }

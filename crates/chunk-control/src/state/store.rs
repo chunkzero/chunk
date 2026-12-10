@@ -4,7 +4,7 @@ use imbl::{OrdMap, ordmap::DiffItem};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
-use super::{Capacity, Generation, MachineKind, Meta, OperatorMethod, Phase, State, entities::Stamp};
+use super::{Capacity, Generation, MachineKind, Meta, OperatorMethod, Phase, State, Withdrawal, entities::Stamp};
 use crate::{Error, Result};
 
 pub(crate) const CLAIMS: &str = "chunk_claims";
@@ -260,6 +260,7 @@ fn schema() -> DatabaseSchema {
             "assignment?": string, "activated": boolean, "created_at_ms": integer, "assigned_at_ms?": integer,
             "released_at_ms?": integer,
             "roster?": string, "canceled": boolean, "settled": boolean, "seating?": string,
+            "withdrawal?": {"type": "enum", "values": Withdrawal::NAMES},
         },
         MOVES: {
             "request": string, "canceled": boolean, "sequence": integer,
