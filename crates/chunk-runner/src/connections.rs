@@ -33,6 +33,9 @@ pub(crate) fn incoming(
             Ok(io) => io,
             Err(error) => return Some(Err(error)),
         };
+        if let Err(error) = io.set_nodelay(true) {
+            tracing::debug!(%error, "cannot disable Nagle's algorithm on a connection");
+        }
         let Ok(permit) = permits.clone().try_acquire_owned() else {
             tracing::debug!("too many connections; closing a new one");
             return None;

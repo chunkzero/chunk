@@ -6,8 +6,7 @@ use chunk_service::{optional, required};
 /// `CHUNK_RUNNER_INSTANCES`, `CHUNK_RUNNER_INSTANCES_PER_ENVIRONMENT`, `CHUNK_RUNNER_RUNNING`,
 /// `CHUNK_RUNNER_STREAMS_PER_ENVIRONMENT`,
 /// `CHUNK_RUNNER_INVOCATIONS_PER_STREAM`, `CHUNK_RUNNER_MODULE_CACHE_BYTES` and `CHUNK_RUNNER_CONNECTIONS`.
-#[tokio::main]
-async fn main() -> io::Result<()> {
+fn main() -> io::Result<()> {
     chunk_service::logging();
     let key: String = required("CHUNK_RUNNER_KEY")?;
     let bind: SocketAddr = optional("CHUNK_RUNNER_BIND")?.unwrap_or(([0, 0, 0, 0], 25570).into());
@@ -33,8 +32,11 @@ async fn main() -> io::Result<()> {
     if let Some(connections) = optional("CHUNK_RUNNER_CONNECTIONS")? {
         config.connections = connections;
     }
+    let runtime = chunk_runner::runtime(&config)?;
     let runner = chunk_runner::Runner::new(config)?;
-    let listener = tokio::net::TcpListener::bind(bind).await?;
-    tracing::info!(%bind, "function runner serving");
-    chunk_service::run(|stop| async move { runner.serve(listener, stop).await }).await
+    runtime.block_on(async {
+        let listener = tokio::net::TcpListener::bind(bind).await?;
+        tracing::info!(%bind, "function runner serving");
+        chunk_service::run(|stop| async move { runner.serve(listener, stop).await }).await
+    })
 }
