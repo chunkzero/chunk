@@ -100,10 +100,11 @@ with offline test players, and removes everything it created. It refuses to run 
 
 ## Stopping
 
-Environments' machines, and the [function runner](../../crates/chunk-runner/README.md) they share, are not part of the
-Compose project: they keep running without management, and they keep the `chunk` network in use. To take the install
-down, delete every environment first. Note each environment's ID before you do, since the cleanup below finds leftovers
-by it. Delete them with the CLI you logged in with, naming the project with `--project` if you have several:
+Environments' machines, the cell that runs their cores, and the [function runner](../../crates/chunk-runner/README.md)
+beside it are not part of the Compose project: they keep running without management, and they keep the `chunk` network
+in use. To take the install down, delete every environment first. Note each environment's ID before you do, since the
+cleanup below finds leftovers by it. Delete them with the CLI you logged in with, naming the project with `--project` if
+you have several:
 
 ```sh
 chunk environments  # note every ID
@@ -114,7 +115,7 @@ Deleting destroys an environment's machines and data, so without `--yes` the CLI
 a terminal. `--wait` returns once management reports the environment gone.
 
 Once management reports them gone, stop it so it starts nothing new, remove anything a provider call still in flight
-left behind and the function runner, and take the stack down:
+left behind, the cell and the function runner, and take the stack down:
 
 ```sh
 cd deploy/compose  # from the repository root
@@ -124,7 +125,10 @@ for environment in $environments; do
   for container in $(docker ps -aq --filter "label=chunk.environment=$environment"); do docker rm -fv "$container"; done
   for volume in $(docker volume ls -q --filter "label=chunk.environment=$environment"); do docker volume rm "$volume"; done
 done
-for container in $(docker ps -aq --filter label=chunk.workload=runner); do docker rm -fv "$container"; done
+for workload in cell runner; do
+  for container in $(docker ps -aq --filter "label=chunk.workload=$workload"); do docker rm -fv "$container"; done
+done
+for volume in $(docker volume ls -q --filter label=chunk.workload=cell); do docker volume rm "$volume"; done
 docker compose down
 ```
 
