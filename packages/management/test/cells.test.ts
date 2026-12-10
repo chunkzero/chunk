@@ -181,7 +181,7 @@ describe.skipIf(!databaseUrl)("cells", () => {
       environmentToken: env.token,
       running: true,
       slot: { port, uid: 100_000 + port },
-      limits: { memoryMib: 256n, diskMib: 1024n, uploadKibPerSecond: 4096n },
+      limits: { memoryMib: 256n, diskMib: 2048n, uploadKibPerSecond: 4096n },
       functionRunner: "http://runner:25570",
       functionRunnerCredential: runnerCredential(h.keys.runnerKey, env.environmentId),
       env: { CHUNK_SUSPEND_AFTER_SECONDS: "300" },

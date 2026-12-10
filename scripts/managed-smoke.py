@@ -334,9 +334,6 @@ class Smoke:
         self.hostname = environment.get('hostname')
         if not self.hostname:
             raise Failed('the environment has no hostname; is CHUNK_GATEWAY_DOMAIN set?')
-        # examples/local's release and its JVMs' AOT caches outgrow the files quota of the default 1 GiB disk, which a
-        # core restored at the wake checks.
-        self.sql(f"UPDATE environments SET disk_mib = 2048 WHERE id = '{self.environment}'")
         release_id = self.archive.name.removesuffix('.tar.gz')
         data = self.archive.read_bytes()
         upload = self.rpc('DeploymentService/UploadRelease', {

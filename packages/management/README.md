@@ -145,7 +145,7 @@ for JVM machines with `EnvironmentService.EnsureCapacity`, which run `CHUNK_JVM_
 ([`chunk-jvm`](../../crates/chunk-jvm/README.md)). Players reach every environment through the install's gateways, which
 management doesn't run.
 
-Each environment has limits (256 MiB of memory, 1 GiB of disk and 4 MiB/s of log upload by default), and the memory of a
+Each environment has limits (256 MiB of memory, 2 GiB of disk and 4 MiB/s of log upload by default), and the memory of a
 cell's awake cores never adds up to more than the cell has. A core is placed when it wakes: on its home cell, which
 holds its local store, when that has room; otherwise, with a log store to restore from, on the cell with the least room
 that fits it; otherwise on a new cell, up to `CHUNK_CELLS_MAX`. Without a log store a core never leaves its cell. A

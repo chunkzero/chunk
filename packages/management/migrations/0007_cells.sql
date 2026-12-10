@@ -45,7 +45,7 @@ ALTER TABLE "environments" ADD COLUMN "slot_port" integer;--> statement-breakpoi
 ALTER TABLE "environments" ADD COLUMN "slot_uid" integer;--> statement-breakpoint
 ALTER TABLE "environments" ADD COLUMN "core_running" boolean DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE "environments" ADD COLUMN "memory_mib" integer DEFAULT 256 NOT NULL;--> statement-breakpoint
-ALTER TABLE "environments" ADD COLUMN "disk_mib" integer DEFAULT 1024 NOT NULL;--> statement-breakpoint
+ALTER TABLE "environments" ADD COLUMN "disk_mib" integer DEFAULT 2048 NOT NULL;--> statement-breakpoint
 ALTER TABLE "environments" ADD COLUMN "upload_kib_per_second" integer DEFAULT 4096 NOT NULL;--> statement-breakpoint
 ALTER TABLE "cell_cores" ADD CONSTRAINT "cell_cores_cell_id_cells_id_fk" FOREIGN KEY ("cell_id") REFERENCES "public"."cells"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "cell_cores_environment" ON "cell_cores" USING btree ("environment_id");--> statement-breakpoint
