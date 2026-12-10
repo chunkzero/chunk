@@ -343,9 +343,17 @@ class Smoke:
                            {'projectId': project['id'], 'releaseId': release_id})['release']
         if release['state'] != 'RELEASE_STATE_READY':
             raise Failed(f'release {release_id} is {release["state"]} after upload')
+        # examples/local has no assets, so it pins the empty revision.
+        manifest = base64.b64encode(b'{"version":1,"packs":{},"shared":{},"apps":{}}').decode()
+        assets = self.rpc('AssetService/UploadAssets', {'projectId': project['id'], 'manifest': manifest})['revision']
+        assets = self.rpc('AssetService/CompleteAssetUpload',
+                          {'projectId': project['id'], 'revisionId': assets['id']})['revision']
+        if assets['state'] != 'ASSET_REVISION_STATE_READY':
+            raise Failed(f'asset revision {assets["id"]} is {assets["state"]} after upload')
         step(f'deploying release {release_id[:12]} to {self.environment} ({self.hostname})')
         deployment = self.rpc('DeploymentService/Deploy', {
-            'requestId': str(uuid.uuid4()), 'environmentId': self.environment, 'releaseId': release_id})['deployment']
+            'requestId': str(uuid.uuid4()), 'environmentId': self.environment, 'releaseId': release_id,
+            'assetRevisionId': assets['id']})['deployment']
 
         def active():
             current = self.rpc('DeploymentService/GetDeployment', {'deploymentId': deployment['id']})['deployment']
