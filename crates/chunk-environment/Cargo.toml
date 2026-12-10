@@ -1,15 +1,11 @@
 [package]
 name = "chunk-environment"
-description = "Environment process running the core and gateway services"
+description = "Environment process running core: the backend, control and backend functions"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish = false
-
-[features]
-default = ["mc-26-2"]
-mc-26-2 = ["chunk-proxy/mc-26-2"]
 
 [dependencies]
 bytes = "1"

@@ -4,13 +4,13 @@ use anyhow::{Result, ensure};
 use clap::Parser;
 use serde::Serialize;
 
-/// Drives offline-mode Minecraft clients against a chunk gateway or edge and reports login and latency statistics.
+/// Drives offline-mode Minecraft clients against a chunk gateway and reports login and latency statistics.
 #[derive(Clone, Debug, Parser, Serialize)]
 pub struct Config {
     /// Where the bots connect, as `host:port`.
     #[arg(long)]
     pub address: String,
-    /// The hostname the handshake names; the edge routes by it. Defaults to the host part of `--address`.
+    /// The hostname the handshake names; the gateway routes by it. Defaults to the host part of `--address`.
     #[arg(long)]
     pub hostname: Option<String>,
     /// Bots to start.
@@ -25,7 +25,7 @@ pub struct Config {
     /// New connections per second during the ramp.
     #[arg(long, default_value_t = 20.0)]
     pub login_rate: f64,
-    /// Connections from this process still logging in at once; the edge refuses more than 32 per client address.
+    /// Connections from this process still logging in at once; the gateway refuses more than 32 per client address.
     #[arg(long, default_value_t = 32)]
     pub max_pending: u32,
     /// Position updates per second per bot in play; 0 stands still.

@@ -9,6 +9,8 @@ use tokio_util::sync::CancellationToken;
 use super::{Tenant, Tenants, deployment};
 use crate::{
     Route,
+    reports::Reporter,
+    routes::Machines,
     server::{
         Retarget, managed,
         platform::{Platform, PlatformTarget},
@@ -18,6 +20,9 @@ use crate::{
 pub(super) struct Link {
     /// The platform at the deployment core names.
     pub current: Retarget,
+    /// The core endpoint and credential the link was made with.
+    core: String,
+    credential: String,
     readiness: watch::Sender<Readiness>,
     stopped: CancellationToken,
 }
@@ -37,11 +42,13 @@ impl Link {
             core: core.to_owned(),
             gateway: route.gateway.clone(),
             deployment: String::new(),
-            machines: route.machines.clone(),
+            machines: Machines::following(tenant.machines()),
         };
-        let platform = Platform::new(target)?.reporting(tenants.reports.clone());
+        let platform = Platform::new(target)?.reporting(Reporter::new(tenants.reports.clone(), &tenant.environment));
         let link = Arc::new(Self {
             current: Retarget::new(platform.clone()),
+            core: core.to_owned(),
+            credential: route.gateway.credential.clone(),
             readiness: watch::Sender::default(),
             stopped: CancellationToken::new(),
         });
@@ -64,6 +71,11 @@ impl Link {
             tenant.close(false).await;
         });
         Ok(link)
+    }
+
+    /// Whether `route` still names the core and credential the link was made with.
+    pub fn serves(&self, route: &Route) -> bool {
+        route.core.as_deref() == Some(self.core.as_str()) && route.gateway.credential == self.credential
     }
 
     /// Waits until the link is ready for logins.

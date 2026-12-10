@@ -87,6 +87,7 @@ impl Environment {
             gateway: GatewayCredential { id: "gateway".into(), credential: credential(&self.name) },
             machines: MachineAddresses::Private,
             limits,
+            sleeping: crate::Sleeping::default(),
         }
     }
 

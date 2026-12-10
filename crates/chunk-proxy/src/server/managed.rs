@@ -208,7 +208,7 @@ impl Joined {
 
 /// The platform at `tenant`'s current release, waking its environment when it sleeps.
 pub(super) async fn current(tenant: &Arc<Tenant>, tenants: &Arc<Tenants>) -> io::Result<Retarget> {
-    timeout(WAKE_TIMEOUT, tenant.current(tenants, true))
+    timeout(WAKE_TIMEOUT, tenant.current(tenants, Some(crate::WakeReason::Login)))
         .await
         .map_err(|_| timed_out("environment unavailable"))??
         .ok_or_else(|| io::Error::other("environment didn't wake"))
@@ -539,8 +539,8 @@ async fn open<S>(
     if !activate(guard).await? {
         return Ok(None);
     }
-    let machines = &guard.platform.target.machines;
-    gameplay::login(authenticated, settings, &assignment.endpoint, machines, assignment.setup.clone()).await.map(Some)
+    let machines = guard.platform.target.machines.current();
+    gameplay::login(authenticated, settings, &assignment.endpoint, &machines, assignment.setup.clone()).await.map(Some)
 }
 
 /// Records admission intent, returning whether core admitted the claim: `false` means its session retired first, which

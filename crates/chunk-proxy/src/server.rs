@@ -1,3 +1,4 @@
+mod admission;
 mod authentication;
 mod claim;
 mod configuration;
@@ -10,6 +11,7 @@ mod managed;
 mod platform;
 mod proxy_header;
 mod routed;
+mod sleeping;
 mod tenants;
 mod transport;
 
@@ -20,6 +22,7 @@ pub use managed::testing;
 
 pub use drain::Drain;
 
+use admission::{Admission, Permit};
 use authentication::Authentication;
 use limits::Metered;
 use tenants::Tenants;
@@ -57,7 +60,7 @@ impl Responses {
         let unsupported_version = encode_packet(&LoginDisconnect {
             reason: McString::new(
                 serde_json::json!({
-                    "text": format!("Unsupported Minecraft version. This edge supports {supported_names}.")
+                    "text": format!("Unsupported Minecraft version. This server supports {supported_names}.")
                 })
                 .to_string(),
             )
@@ -96,9 +99,13 @@ fn invalid_config(error: chunk_protocol::Error) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, error)
 }
 
+/// Unauthenticated connections one client may hold.
+const UNAUTHENTICATED_PER_CLIENT: usize = 32;
+
 /// What every connection shares.
 struct Shared {
     config: Config,
+    admission: Admission,
     responses: Responses,
     authentication: Authentication,
     limbo: limbo::Cache,
@@ -169,7 +176,8 @@ impl Proxy {
         let listener = TcpListener::bind(address).await?;
         tracing::info!(address = %listener.local_addr()?, "Minecraft listener ready");
         let drain = Drain::default();
-        let shared = Shared { config, responses, authentication, limbo, tenants, drain, reports };
+        let admission = Admission::new(UNAUTHENTICATED_PER_CLIENT);
+        let shared = Shared { config, admission, responses, authentication, limbo, tenants, drain, reports };
         Ok(Self { listener, shared: Arc::new(shared) })
     }
 
@@ -192,7 +200,7 @@ impl Proxy {
         self.shared.tenants.clone().map(testing::Tenants)
     }
 
-    /// The statuses this gateway answered and the clients that failed authentication at it, for core to report.
+    /// The statuses this gateway answered, for management to keep.
     #[must_use]
     pub fn reports(&self) -> Arc<Reports> {
         self.shared.reports.clone()
@@ -208,9 +216,9 @@ impl Proxy {
     pub async fn run(self, shutdown: impl Future<Output = io::Result<()>>) -> io::Result<()> {
         let Self { listener, shared } = self;
         tokio::pin!(shutdown);
-        let sweep = async {
+        let maintain = async {
             match &shared.tenants {
-                Some(tenants) => tenants.sweep().await,
+                Some(tenants) => tenants.maintain().await,
                 None => std::future::pending().await,
             }
         };
@@ -219,7 +227,7 @@ impl Proxy {
             shared.drain.started().await;
             sleep(drain::DEADLINE).await;
         };
-        tokio::pin!(sweep, hand_off, drain_deadline);
+        tokio::pin!(maintain, hand_off, drain_deadline);
         let mut connections = JoinSet::new();
         let mut accept_after = Instant::now();
         let result = loop {
@@ -234,7 +242,7 @@ impl Proxy {
                     tracing::warn!(connections = connections.len(), "drain deadline reached; closing what remains");
                     break Ok(());
                 }
-                never = &mut sweep => match never {},
+                never = &mut maintain => match never {},
                 never = &mut hand_off => match never {},
                 () = shared.drain.started(), if shared.drain.ready() => tracing::info!("draining"),
                 Some(result) = connections.join_next(), if !connections.is_empty() => {
@@ -275,45 +283,44 @@ impl Proxy {
     }
 }
 
-/// Serves one player connection, through its route when the gateway has routes.
+/// Serves one player connection, through its route when the gateway has routes, once its client holds few enough
+/// unauthenticated connections.
 async fn serve(mut stream: TcpStream, peer: SocketAddr, shared: Arc<Shared>) {
     let deadline = shared.config.connection_timeout;
-    let Some(peer) = player_address(&mut stream, peer, &shared.config.trusted_edges, deadline).await else { return };
+    let Some(peer) = player_address(&mut stream, peer, &shared.config.trusted_proxies, deadline).await else { return };
+    let Some(permit) = shared.admission.admit(peer.ip()) else { return };
     let result = match &shared.tenants {
-        Some(tenants) => Box::pin(routed::serve(Metered::new(stream), &shared, tenants)).await,
-        None => unrouted(stream, &shared).await,
+        Some(tenants) => Box::pin(routed::serve(Metered::new(stream), &shared, tenants, permit)).await,
+        None => unrouted(stream, &shared, permit).await,
     };
     if let Err(error) = result {
-        if authentication::failed(&error) {
-            shared.reports.failed_auth(peer.ip());
-        }
         tracing::debug!(%peer, %error, "connection closed");
     }
 }
 
-/// The player's address: the peer's, or the one a trusted edge's PROXY header names. None once an edge connection fails
-/// or sends no header within `deadline`.
+/// The player's address: the peer's, or the one a trusted load balancer's PROXY header names. None once such a
+/// connection fails or sends no header within `deadline`.
 async fn player_address(
     stream: &mut TcpStream,
     peer: SocketAddr,
-    trusted_edges: &crate::TrustedEdges,
+    trusted: &crate::TrustedProxies,
     deadline: Duration,
 ) -> Option<SocketAddr> {
-    match timeout(deadline, proxy_header::player_address(stream, peer, trusted_edges)).await {
+    match timeout(deadline, proxy_header::player_address(stream, peer, trusted)).await {
         Ok(Ok(player)) => Some(player),
         Ok(Err(error)) => {
-            tracing::debug!(%peer, %error, "edge connection closed");
+            tracing::debug!(%peer, %error, "load balancer connection closed");
             None
         }
         Err(_) => {
-            tracing::debug!(%peer, "edge connection sent no PROXY header in time");
+            tracing::debug!(%peer, "load balancer connection sent no PROXY header in time");
             None
         }
     }
 }
 
 /// Answers with the gateway's own status, and holds logins in limbo.
-async fn unrouted(stream: TcpStream, shared: &Shared) -> io::Result<()> {
+async fn unrouted(stream: TcpStream, shared: &Shared, permit: Permit) -> io::Result<()> {
     let config = &shared.config;
     let authenticated = connection::serve(
         stream,
@@ -324,6 +331,7 @@ async fn unrouted(stream: TcpStream, shared: &Shared) -> io::Result<()> {
     )
     .await?;
     let Some(authenticated) = authenticated else { return Ok(()) };
+    drop(permit);
     let pending = std::future::pending::<io::Result<()>>();
     limbo::wait_for_destination(authenticated, pending, config.configuration_timeout, &shared.limbo).await.map(drop)
 }

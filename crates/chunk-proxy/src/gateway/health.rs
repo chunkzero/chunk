@@ -1,22 +1,23 @@
-//! The readiness endpoint: plain HTTP/1.1 on an optional address, for an operator's failover check.
+//! The readiness endpoint: plain HTTP/1.1 on its own address, for a load balancer's or operator's check.
 
-use std::{convert::Infallible, time::Duration};
+use std::{convert::Infallible, sync::Arc, time::Duration};
 
 use http_body_util::Full;
 use hyper::{Method, Request, Response, StatusCode, body::Bytes, service::service_fn};
 use hyper_util::rt::TokioIo;
 use tokio::{net::TcpListener, task::JoinSet};
 
-use crate::routes::Routes;
-
 /// A check needs one quick request.
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(2);
 /// Connections beyond this many are closed on arrival, so the listener can't starve player connections.
 const MAX_CONNECTIONS: usize = 8;
 
-/// Answers `GET /ready` on `listener` for as long as it is polled. Dropping it closes the listener and the open
-/// connections.
-pub(crate) async fn serve(listener: TcpListener, routes: Routes) {
+/// Whether the gateway takes players.
+pub(super) type Ready = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// Answers `GET /ready` on `listener`, `200` while `ready` and `503` otherwise, for as long as it is polled.
+/// Dropping it closes the listener and the open connections.
+pub(super) async fn serve(listener: TcpListener, ready: Ready) -> Infallible {
     let mut connections = JoinSet::new();
     loop {
         match listener.accept().await {
@@ -25,9 +26,9 @@ pub(crate) async fn serve(listener: TcpListener, routes: Routes) {
                 if connections.len() >= MAX_CONNECTIONS {
                     continue;
                 }
-                let routes = routes.clone();
+                let ready = ready.clone();
                 let service = service_fn(move |request: Request<_>| {
-                    let response = respond(&request, &routes);
+                    let response = respond(&request, ready());
                     async move { Ok::<_, Infallible>(response) }
                 });
                 let connection =
@@ -42,10 +43,10 @@ pub(crate) async fn serve(listener: TcpListener, routes: Routes) {
     }
 }
 
-fn respond<B>(request: &Request<B>, routes: &Routes) -> Response<Full<Bytes>> {
+fn respond<B>(request: &Request<B>, ready: bool) -> Response<Full<Bytes>> {
     let (status, body) = match (request.method(), request.uri().path()) {
-        (&Method::GET, "/ready") if routes.loaded() => (StatusCode::OK, "ready\n"),
-        (&Method::GET, "/ready") => (StatusCode::SERVICE_UNAVAILABLE, "routes not loaded\n"),
+        (&Method::GET, "/ready") if ready => (StatusCode::OK, "ready\n"),
+        (&Method::GET, "/ready") => (StatusCode::SERVICE_UNAVAILABLE, "not ready\n"),
         _ => (StatusCode::NOT_FOUND, "not found\n"),
     };
     let mut response = Response::new(Full::from(body));

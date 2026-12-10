@@ -21,7 +21,7 @@ pub(super) struct Reports {
     lost: usize,
 }
 
-/// Answers a `ReportUsage`, `ReportLogs`, `ReportMetrics` or `ReportFailedAuth` call.
+/// Answers a `ReportUsage`, `ReportLogs` or `ReportMetrics` call.
 pub(super) fn serve(management: &Management, path: &str, body: &[u8]) -> hyper::Response<Body> {
     let mut reports = management.telemetry.lock().unwrap();
     if path.ends_with("/ReportUsage") {

@@ -100,7 +100,7 @@ impl Fixture {
             core: format!("http://{}", listener.local_addr().unwrap()),
             gateway: crate::GatewayCredential { id: "proxy".into(), credential: "gateway".into() },
             deployment: "candidate".into(),
-            machines: crate::MachineAddresses::Private,
+            machines: crate::routes::Machines::fixed(crate::MachineAddresses::Private),
         })
         .unwrap();
         let hooks = Hooks { backend, prepared: Arc::default(), callers: Arc::default() };

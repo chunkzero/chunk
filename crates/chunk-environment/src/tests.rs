@@ -37,19 +37,6 @@ fn bundle(id: &str, motd: &str) -> chunk_contract::Deployment {
     deployment
 }
 
-/// A release of `deployment` in environment `test`.
-fn release(deployment: &str) -> chunk_control::Release {
-    serde_json::from_value(serde_json::json!({
-        "apps": {"lobby": {"id": "lobby", "jar": "lobby.jar", "sha256": "digest", "java_version": 25,
-            "sessions": {"default": {"machine_profile": "small", "capacity": 8}}}},
-        "deployment": {"environment": "test", "deployment": deployment}, "release_id": "digest",
-        "profiles": {"small": {"memory_mib": 512, "max_sessions": 2}},
-        "session_types": {"lobby/default": {"app": "lobby", "machine_profile": "small", "capacity": 8}},
-        "max_processes": 1, "idle_node_timeout_seconds": 0
-    }))
-    .unwrap()
-}
-
 fn core_config(directory: &Path) -> CoreConfig {
     let path = directory.join("bundle.json");
     let bundle = bundle("test", "Serving test");
@@ -78,63 +65,31 @@ fn core_config(directory: &Path) -> CoreConfig {
     }
 }
 
-fn all_in_one(core: CoreConfig, bind: SocketAddr) -> Config {
-    Config::Core { core: Box::new(core), gateway: Some(GatewayConfig::new(bind)), management: None }
-}
-
-/// Runs a gateway machine for `core` on a loopback port until `stop`, returning its task and the address its listener
-/// binds, once it does.
-fn gateway_machine(
-    core: RemoteCore,
+/// A gateway on a loopback port that sends every player on `route`, as `chunk dev` runs one.
+pub(crate) struct LocalGateway {
+    pub address: SocketAddr,
     stop: CancellationToken,
-) -> (JoinHandle<io::Result<()>>, tokio::sync::mpsc::UnboundedReceiver<SocketAddr>) {
-    let (listening, addresses) = tokio::sync::mpsc::unbounded_channel();
-    let config = GatewayConfig::new("127.0.0.1:0".parse().unwrap());
-    let running = tokio::spawn(gateway::run_remote(core, config, stop, move |address| _ = listening.send(address)));
-    (running, addresses)
+    task: JoinHandle<io::Result<()>>,
 }
 
-/// The address a gateway machine's listener binds.
-async fn listening(addresses: &mut tokio::sync::mpsc::UnboundedReceiver<SocketAddr>) -> SocketAddr {
-    tokio::time::timeout(Duration::from_secs(30), addresses.recv()).await.unwrap().unwrap()
-}
+impl LocalGateway {
+    pub(crate) async fn start(route: chunk_proxy::Route) -> Self {
+        let routes = chunk_proxy::StaticRoutes::new(chunk_proxy::RouteTable::any(route));
+        let config = chunk_proxy::Config { routes: Some(std::sync::Arc::new(routes)), ..Default::default() };
+        let proxy = chunk_proxy::Proxy::bind("127.0.0.1:0".parse().unwrap(), config).await.unwrap();
+        let address = proxy.local_addr().unwrap();
+        let stop = CancellationToken::new();
+        let shutdown = stop.clone();
+        let task = tokio::spawn(proxy.run(async move {
+            shutdown.cancelled().await;
+            Ok(())
+        }));
+        Self { address, stop, task }
+    }
 
-/// The server list message a status ping to `address` returns, or `None` while nothing there answers within 5 seconds.
-async fn motd(address: SocketAddr) -> Option<String> {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let response = tokio::time::timeout(Duration::from_secs(5), async {
-        let mut stream = tokio::net::TcpStream::connect(address).await.ok()?;
-        // A handshake for protocol 776 that asks for status, then the status request.
-        let mut handshake = vec![0x00, 0x88, 0x06, 9];
-        handshake.extend_from_slice(b"localhost");
-        handshake.extend_from_slice(&address.port().to_be_bytes());
-        handshake.push(0x01);
-        let mut packets = vec![u8::try_from(handshake.len()).unwrap()];
-        packets.extend(handshake);
-        packets.extend([0x01, 0x00]);
-        stream.write_all(&packets).await.ok()?;
-        stream.shutdown().await.ok()?;
-        let mut response = Vec::new();
-        stream.read_to_end(&mut response).await.ok()?;
-        Some(response)
-    })
-    .await
-    .ok()??;
-    let response = String::from_utf8_lossy(&response);
-    let status: serde_json::Value = serde_json::from_str(&response[response.find('{')?..]).ok()?;
-    status["description"]["text"].as_str().map(str::to_owned)
-}
-
-/// Waits until a status ping to `address` returns `expected`.
-async fn until_motd(address: SocketAddr, expected: Option<&str>) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-    loop {
-        let motd = motd(address).await;
-        if motd.as_deref() == expected {
-            return;
-        }
-        assert!(tokio::time::Instant::now() < deadline, "the gateway answers {motd:?}, not {expected:?}");
-        tokio::time::sleep(Duration::from_millis(100)).await;
+    pub(crate) async fn stop(self) {
+        self.stop.cancel();
+        self.task.await.unwrap().unwrap();
     }
 }
 
@@ -142,98 +97,6 @@ fn authorized<T>(message: T, token: &str) -> tonic::Request<T> {
     let mut request = tonic::Request::new(message);
     request.metadata_mut().insert("authorization", format!("Bearer {token}").parse().unwrap());
     request
-}
-
-#[test]
-fn services_accept_core_and_gateway() {
-    assert_eq!("gateway, core".parse::<Services>().unwrap(), Services::default());
-    let core = "core".parse::<Services>().unwrap();
-    assert!(core.contains(Service::Core) && !core.contains(Service::Gateway));
-    for rejected in ["", "core,exec", "core,jvm", "core,,gateway"] {
-        assert!(rejected.parse::<Services>().is_err(), "{rejected:?} was accepted");
-    }
-    let gateway = "gateway".parse::<Services>().unwrap();
-    assert!(gateway.contains(Service::Gateway) && !gateway.contains(Service::Core));
-}
-
-#[test]
-fn offline_logins_reach_the_gateway_only_when_enabled() {
-    // Reads the environment in a child process, since setting variables in this one needs `unsafe`.
-    const CHILD: &str = "CHUNK_OFFLINE_LOGINS_TEST_EXPECTED";
-    if let Ok(expected) = std::env::var(CHILD) {
-        let Config::Gateway { gateway, .. } = Config::from_env().unwrap() else { panic!("expected a gateway") };
-        assert_eq!(gateway.offline_logins.to_string(), expected);
-        return;
-    }
-    for (value, expected) in [(Some("1"), true), (Some("true"), false), (None, false)] {
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-        child
-            .args(["--exact", "tests::offline_logins_reach_the_gateway_only_when_enabled"])
-            .env(CHILD, expected.to_string())
-            .env("CHUNK_SERVICES", "gateway")
-            .env("CHUNK_ENVIRONMENT_ID", "test")
-            .env("CHUNK_CORE_ENDPOINT", "http://127.0.0.1:7070")
-            .env("CHUNK_GATEWAY_CREDENTIAL", "credential")
-            .env_remove("CHUNK_OFFLINE_LOGINS")
-            .stdout(std::process::Stdio::null());
-        if let Some(value) = value {
-            child.env("CHUNK_OFFLINE_LOGINS", value);
-        }
-        assert!(child.status().unwrap().success(), "CHUNK_OFFLINE_LOGINS={value:?}");
-    }
-}
-
-#[test]
-fn gateway_connection_timeout_defaults_and_rejects_zero_or_excessive_values() {
-    // Reads the environment in a child process, since setting variables in this one needs `unsafe`.
-    const CHILD: &str = "CHUNK_CONNECTION_TIMEOUT_TEST_EXPECTED";
-    if let Ok(expected) = std::env::var(CHILD) {
-        let timeout = Config::from_env().map(|config| {
-            let Config::Gateway { gateway, .. } = config else { panic!("expected a gateway") };
-            gateway.connection_timeout.as_secs().to_string()
-        });
-        assert_eq!(timeout.ok().unwrap_or_else(|| "rejected".into()), expected);
-        return;
-    }
-    for (connection, expected) in [
-        (None, "10"),
-        (Some("3600"), "3600"),
-        (Some("0"), "rejected"),
-        (Some("3601"), "rejected"),
-        (Some("ten"), "rejected"),
-    ] {
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-        child
-            .args(["--exact", "tests::gateway_connection_timeout_defaults_and_rejects_zero_or_excessive_values"])
-            .env(CHILD, expected)
-            .env("CHUNK_SERVICES", "gateway")
-            .env("CHUNK_ENVIRONMENT_ID", "test")
-            .env("CHUNK_CORE_ENDPOINT", "http://127.0.0.1:7070")
-            .env("CHUNK_GATEWAY_CREDENTIAL", "credential")
-            .env_remove("CHUNK_CONNECTION_TIMEOUT_SECONDS")
-            .stdout(std::process::Stdio::null());
-        if let Some(connection) = connection {
-            child.env("CHUNK_CONNECTION_TIMEOUT_SECONDS", connection);
-        }
-        assert!(child.status().unwrap().success(), "{connection:?}");
-    }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn failed_gateway_bind_releases_core() {
-    let directory = tempfile::tempdir().unwrap();
-    let occupied = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    for _ in 0..2 {
-        let core = core_config(directory.path());
-        let control = core.control_record.clone();
-        let config = all_in_one(core, occupied.local_addr().unwrap());
-        let error = tokio::time::timeout(Duration::from_secs(30), run(config, CancellationToken::new()))
-            .await
-            .unwrap()
-            .unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
-        assert!(!control.exists());
-    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -272,89 +135,12 @@ async fn gateway_credentials_hold_across_a_restart() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_gateway_machine_follows_the_current_deployment_until_stopped() {
-    let directory = tempfile::tempdir().unwrap();
-    let mut config = core_config(directory.path());
-    config.core_bind = Some("127.0.0.1:0".parse().unwrap());
-    let core = Core::start(config, || {}).await.unwrap();
-    let credential = core.gateway_credential("remote").unwrap();
-    let remote = |environment: &str| RemoteCore {
-        endpoint: format!("http://{}", core.network_address().unwrap()),
-        credential: credential.clone(),
-        environment: environment.into(),
-    };
-    assert_eq!(remote("test").gateway().unwrap().id, "remote");
-    let foreign =
-        Config::Gateway { gateway: GatewayConfig::new("127.0.0.1:0".parse().unwrap()), core: remote("other") };
-    let error = run(foreign, CancellationToken::new()).await.unwrap_err();
-    assert!(error.to_string().contains("belongs to environment \"test\""), "{error}");
-
-    // Core grants the credential its own gateway's topic only.
-    let mut client = CoreClient::connect(format!("http://{}", core.network_address().unwrap())).await.unwrap();
-    for (id, granted) in [("remote", true), ("other", false)] {
-        let topic = gateway_topic(id);
-        let mut updates = client.subscribe(authorized(topic, &credential)).await.unwrap().into_inner();
-        let first = tokio::time::timeout(Duration::from_secs(30), updates.message()).await.unwrap();
-        assert_eq!(first.unwrap().unwrap().error.is_none(), granted);
-    }
-
-    let stop = CancellationToken::new();
-    let (running, mut addresses) = gateway_machine(remote("test"), stop.clone());
-    // No release is current, so the gateway serves nothing of the environment's yet.
-    let address = listening(&mut addresses).await;
-    assert_ne!(motd(address).await.as_deref(), Some("Serving test"));
-    core.control().unwrap().activate_release(release("test"), chunk_control::DrainPolicy::default()).unwrap();
-    until_motd(address, Some("Serving test")).await;
-    core.deploy(bundle("next", "Serving next")).await.unwrap();
-    core.control().unwrap().activate_release(release("next"), chunk_control::DrainPolicy::default()).unwrap();
-    until_motd(address, Some("Serving next")).await;
-
-    stop.cancel();
-    tokio::time::timeout(Duration::from_secs(30), running).await.unwrap().unwrap().unwrap();
-    assert_eq!(motd(address).await, None);
-    core.stop(|| {}).await.unwrap();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_gateway_machine_follows_core_across_restarts() {
-    let directory = tempfile::tempdir().unwrap();
-    let start = |core_bind| {
-        let mut config = core_config(directory.path());
-        config.core_bind = core_bind;
-        Core::start(config, || {})
-    };
-    let core = start(Some("127.0.0.1:0".parse().unwrap())).await.unwrap();
-    let network = core.network_address();
-    core.control().unwrap().activate_release(release("test"), chunk_control::DrainPolicy::default()).unwrap();
-    let remote = RemoteCore {
-        endpoint: format!("http://{}", network.unwrap()),
-        credential: core.gateway_credential("remote").unwrap(),
-        environment: "test".into(),
-    };
-    let stop = CancellationToken::new();
-    let (running, mut addresses) = gateway_machine(remote, stop.clone());
-    let address = listening(&mut addresses).await;
-    until_motd(address, Some("Serving test")).await;
-
-    // Once core is back at the same address, the gateway follows it again.
-    core.stop(|| {}).await.unwrap();
-    let core = start(network).await.unwrap();
-    core.deploy(bundle("next", "Serving next")).await.unwrap();
-    core.control().unwrap().activate_release(release("next"), chunk_control::DrainPolicy::default()).unwrap();
-    until_motd(address, Some("Serving next")).await;
-
-    stop.cancel();
-    tokio::time::timeout(Duration::from_secs(30), running).await.unwrap().unwrap().unwrap();
-    core.stop(|| {}).await.unwrap();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn all_in_one_serves_backend_and_control_until_stopped() {
+async fn core_serves_backend_and_control_until_stopped() {
     let directory = tempfile::tempdir().unwrap();
     let core = core_config(directory.path());
     let (state, control_record) = (core.state.clone(), core.control_record.clone());
     let stop = CancellationToken::new();
-    let running = tokio::spawn(run(all_in_one(core, "127.0.0.1:0".parse().unwrap()), stop.clone()));
+    let running = tokio::spawn(run(Config { core: Box::new(core), management: None }, stop.clone()));
     tokio::time::timeout(Duration::from_secs(30), async {
         while !control_record.exists() {
             tokio::time::sleep(Duration::from_millis(20)).await;

@@ -25,6 +25,19 @@ pub struct Route {
     pub machines: MachineAddresses,
     /// Replaces the gateway's default limits for the environment.
     pub limits: Option<Limits>,
+    /// What pings get while the environment has no core.
+    pub sleeping: Sleeping,
+}
+
+/// How an environment without core answers pings.
+#[derive(Clone, Debug, Default)]
+pub struct Sleeping {
+    /// Whether it sleeps, rather than starts or stops.
+    pub asleep: bool,
+    /// Whether a ping wakes it.
+    pub wake_on_ping: bool,
+    /// The status JSON a gateway answered for this hostname while it was awake.
+    pub status: Option<Arc<str>>,
 }
 
 impl fmt::Debug for Route {
@@ -37,8 +50,30 @@ impl fmt::Debug for Route {
     }
 }
 
+/// The machine addresses of an environment's route as it is now, which follow later changes to the route.
+#[cfg(feature = "mc-26-2")]
+#[derive(Clone)]
+pub(crate) struct Machines(watch::Receiver<MachineAddresses>);
+
+#[cfg(feature = "mc-26-2")]
+impl Machines {
+    /// Addresses that never change.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn fixed(addresses: MachineAddresses) -> Self {
+        Self(watch::channel(addresses).1)
+    }
+
+    pub(crate) fn following(addresses: watch::Receiver<MachineAddresses>) -> Self {
+        Self(addresses)
+    }
+
+    pub(crate) fn current(&self) -> MachineAddresses {
+        self.0.borrow().clone()
+    }
+}
+
 /// The addresses a gateway may dial for an environment's sessions. Every one is private, whatever the list says.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum MachineAddresses {
     /// Any private address, for an environment whose machines this gateway doesn't know.
     #[default]
@@ -121,15 +156,31 @@ impl RouteTable {
     }
 }
 
-/// `host` as clients' handshakes name it, without the suffixes mod loaders append, a trailing dot, or case.
+/// `host` as clients' handshakes name it, without the suffixes mod loaders and forwarding setups append, a port, a
+/// trailing dot, or case.
 #[must_use]
 pub fn normalize(host: &str) -> String {
     let host = host.split('\0').next().unwrap_or_default();
+    let host = match host.rsplit_once(':') {
+        Some((name, port)) if !name.contains(':') && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => {
+            name
+        }
+        _ => host,
+    };
     host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase()
 }
 
 /// A future a [`RouteSource`] returns.
 pub type Pending<'a> = Pin<Box<dyn Future<Output = io::Result<()>> + Send + 'a>>;
+
+/// Why a sleeping environment is woken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WakeReason {
+    /// A player the gateway authenticated logs in.
+    Login,
+    /// A server-list ping, for an environment whose pings wake it.
+    Ping,
+}
 
 /// Where a gateway's routes come from.
 pub trait RouteSource: Send + Sync {
@@ -137,7 +188,7 @@ pub trait RouteSource: Send + Sync {
     fn routes(&self) -> watch::Receiver<RouteTable>;
 
     /// Asks for sleeping `environment` to wake. Its route lists core once it serves.
-    fn wake(&self, environment: &str) -> Pending<'_>;
+    fn wake(&self, environment: &str, reason: WakeReason) -> Pending<'_>;
 }
 
 /// Routes that never change, of environments that never sleep.
@@ -150,12 +201,19 @@ impl StaticRoutes {
     }
 }
 
+#[cfg(all(test, feature = "mc-26-2"))]
+impl StaticRoutes {
+    pub(crate) fn replace(&self, table: RouteTable) {
+        self.0.send_replace(table);
+    }
+}
+
 impl RouteSource for StaticRoutes {
     fn routes(&self) -> watch::Receiver<RouteTable> {
         self.0.subscribe()
     }
 
-    fn wake(&self, _: &str) -> Pending<'_> {
+    fn wake(&self, _: &str, _: WakeReason) -> Pending<'_> {
         Box::pin(std::future::ready(Err(io::Error::new(io::ErrorKind::Unsupported, "static routes never sleep"))))
     }
 }
@@ -171,6 +229,20 @@ mod tests {
             gateway: GatewayCredential { id: "gateway".into(), credential: String::new() },
             machines: MachineAddresses::Private,
             limits: None,
+            sleeping: Sleeping::default(),
+        }
+    }
+
+    #[test]
+    fn normalises_hostnames() {
+        for (address, hostname) in [
+            ("Play.Example.COM.", "play.example.com"),
+            ("play.example.com:25565", "play.example.com"),
+            ("PLAY.example.com\x00203.0.113.7\x00uuid", "play.example.com"),
+            ("play.example.com.:25565\0FML2\0", "play.example.com"),
+            ("2001:db8::1", "2001:db8::1"),
+        ] {
+            assert_eq!(normalize(address), hostname, "{address:?}");
         }
     }
 

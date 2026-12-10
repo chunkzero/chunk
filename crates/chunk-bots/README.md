@@ -1,8 +1,8 @@
 # chunk-bots
 
-Load bots: real Minecraft 26.2 clients, many per process, for load runs against a gateway or an edge. Each bot logs in
-offline, so the target must admit offline logins (`chunk dev --offline-logins`, `CHUNK_OFFLINE_LOGINS=1` on a gateway,
-or `CHUNK_MACHINE_OFFLINE_LOGINS=1` on management). It never authenticates with Mojang and never encrypts.
+Load bots: real Minecraft 26.2 clients, many per process, for load runs against a gateway. Each bot logs in
+offline, so the target must admit offline logins (`chunk dev --offline-logins`, or `CHUNK_OFFLINE_LOGINS=1` on a
+gateway). It never authenticates with Mojang and never encrypts.
 
 ```sh
 cargo build --release -p chunk-bots
@@ -14,7 +14,7 @@ target/release/chunk-bots --address play.example.com:25565 --bots 1000 --first 1
 
 ## What a bot does
 
-1. Connects at the ramp's `--login-rate`, with at most `--max-pending` (default 32, the edge's per-address limit)
+1. Connects at the ramp's `--login-rate`, with at most `--max-pending` (default 32, the gateway's per-address limit)
    connections still logging in, and sends a handshake naming `--hostname` and a login as `<prefix><index>`.
 2. Follows compression, acknowledges the login, sends client information, answers known packs, keepalives, pings and the
    code of conduct, and acknowledges the end of configuration, as the gateway and Minestom expect of a client.

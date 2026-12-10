@@ -1,4 +1,4 @@
-//! Core's status reports to management, which route players to the gateway addresses they carry.
+//! Core's status reports to management, which lists core in its gateways' routes while a report says core serves.
 
 use super::{Interrupted, deadline};
 use chunk_management::{Client, v1};
@@ -6,16 +6,10 @@ use std::{
     io,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket},
     pin::Pin,
-    sync::{
-        Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, SystemTime},
 };
-use tokio::{
-    sync::OnceCell,
-    time::{Instant, MissedTickBehavior},
-};
+use tokio::time::{Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 
 /// How often core reports while nothing changes.
@@ -34,14 +28,12 @@ pub(super) struct Observed {
     pub lease: u64,
     /// The desired revision the report reflects.
     pub revision: u64,
-    /// Where edges reach this core's gateway, as `ip:port`.
-    pub gateway_addresses: Vec<String>,
+    /// Whether core routes players: a deployment is active.
+    pub serving: bool,
     pub online_players: u32,
     /// Logins control has admitted since this core started, which only ever grows.
     pub logins: u64,
     pub ready_to_suspend: bool,
-    /// The status the gateway last answered for each hostname, which edges answer pings with while core sleeps.
-    pub pings: Vec<v1::PingStatus>,
     /// Every deployment resident in the backend, including one loading, which management keeps the assets of. `None`
     /// when this observation couldn't read them.
     pub resident_deployments: Option<Vec<String>>,
@@ -49,14 +41,14 @@ pub(super) struct Observed {
 
 impl Observed {
     fn said(&self) -> Said {
-        Said { gateway_addresses: self.gateway_addresses.clone(), ready_to_suspend: self.ready_to_suspend }
+        Said { serving: self.serving, ready_to_suspend: self.ready_to_suspend }
     }
 }
 
 /// What a change is reported at once for.
 #[derive(Clone, PartialEq, Eq)]
 struct Said {
-    gateway_addresses: Vec<String>,
+    serving: bool,
     ready_to_suspend: bool,
 }
 
@@ -74,8 +66,6 @@ pub(super) struct Reporter {
 #[derive(Default)]
 struct Sent {
     lease: u64,
-    /// The gateway addresses of the latest report management accepted, under this lease or an earlier one.
-    addresses: Vec<String>,
     sequence: u64,
     /// What the latest report started said.
     latest: Option<Said>,
@@ -119,13 +109,12 @@ impl Sent {
         self.accepted.as_ref().is_none_or(|accepted| accepted.at.elapsed() >= INTERVAL)
     }
 
-    /// Records how report `sequence`, sent `at`, ended: accepted with its gateway addresses, or not.
-    fn finished(&mut self, sequence: u64, at: Instant, accepted: Option<Vec<String>>) {
+    /// Records how report `sequence`, sent `at`, ended: accepted or not.
+    fn finished(&mut self, sequence: u64, at: Instant, accepted: bool) {
         let later = self.accepted.as_ref().is_none_or(|accepted| sequence > accepted.sequence);
-        if let Some(addresses) = accepted {
+        if accepted {
             if later {
                 self.accepted = Some(Accepted { sequence, at });
-                self.addresses = addresses;
             }
             if self.failed.as_ref().is_some_and(|failed| failed.sequence <= sequence) {
                 self.failed = None;
@@ -174,8 +163,7 @@ impl Reporter {
                 return Ok(false);
             }
             if observed.lease > sent.lease {
-                *sent =
-                    Sent { lease: observed.lease, addresses: std::mem::take(&mut sent.addresses), ..Sent::default() };
+                *sent = Sent { lease: observed.lease, ..Sent::default() };
             }
             sent.sequence += 1;
             let sequence = sent.sequence;
@@ -188,10 +176,9 @@ impl Reporter {
             }
             let request = v1::ReportStatusRequest {
                 observe_time: Some(SystemTime::now().into()),
-                gateway_addresses: observed.gateway_addresses,
+                serving: observed.serving,
                 online_players: observed.online_players,
                 logins: observed.logins,
-                pings: observed.pings,
                 resident_deployments_known: observed.resident_deployments.is_some(),
                 resident_deployment_ids: observed.resident_deployments.unwrap_or_default(),
                 deployment: deployment.or_else(|| sent.progress.as_ref().map(|(_, progress)| progress.clone())),
@@ -206,18 +193,13 @@ impl Reporter {
         let result = deadline(REPORT_TIMEOUT, self.client.report_status(&request)).await;
         let mut sent = lock(&self.sent);
         if request.lease == sent.lease {
-            sent.finished(request.sequence, sent_at, result.is_ok().then_some(request.gateway_addresses));
+            sent.finished(request.sequence, sent_at, result.is_ok());
         }
         result.map(|_| true)
     }
 
-    /// The gateway addresses of the latest report management accepted.
-    pub(super) fn accepted_addresses(&self) -> Vec<String> {
-        lock(&self.sent).addresses.clone()
-    }
-
-    /// Reports what `observe` finds every [`INTERVAL`], and within [`OBSERVE`] once its gateway addresses or readiness
-    /// to suspend change. A change doesn't wait for a report in flight: it cancels that one and is sent under the next
+    /// Reports what `observe` finds every [`INTERVAL`], and within [`OBSERVE`] once whether core serves or its
+    /// readiness to suspend change. A change doesn't wait for a report in flight: it cancels that one and is sent under the next
     /// sequence. After a failed report, whose outcome is unknown, it reports again after a backoff of one to four
     /// seconds until one is accepted. `observe` finds nothing while core must not report. Observations run beside the
     /// report in flight, so a slow one never holds up that report's timeout. Returns once management fences a lease
@@ -268,67 +250,26 @@ fn lock(sent: &Mutex<Sent>) -> MutexGuard<'_, Sent> {
     sent.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// This machine's private address, where edges reach its gateway: the configured one, or else the local address of a
-/// route towards management.
-pub(super) struct PrivateAddress {
-    configured: Option<IpAddr>,
-    management_url: String,
-    /// Where management is reached, once looked up.
-    pub(super) management: OnceCell<SocketAddr>,
-    warned: AtomicBool,
-}
-
-impl PrivateAddress {
-    pub(super) fn new(configured: Option<IpAddr>, management_url: &str) -> Self {
-        Self {
-            configured,
-            management_url: management_url.to_owned(),
-            management: OnceCell::new(),
-            warned: AtomicBool::new(false),
-        }
+/// This machine's address on the environment's private network, where gateways reach core and runners reach it: the
+/// local address of a route towards management, which must be private.
+/// # Errors
+/// Reports a management URL that doesn't resolve, no route towards it, and a local address that isn't private.
+pub(crate) async fn private_address(management_url: &str) -> io::Result<IpAddr> {
+    let management = resolve(management_url).await?;
+    let unspecified = match management {
+        SocketAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+        SocketAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+    };
+    let socket = UdpSocket::bind((unspecified, 0))?;
+    socket.connect(management)?;
+    let address = socket.local_addr()?.ip().to_canonical();
+    if !chunk_service::net::private(address) {
+        return Err(io::Error::other(format!(
+            "this machine's address towards management, {address}, is not private; set CHUNK_PRIVATE_ADDRESS"
+        )));
     }
-
-    /// Where edges reach a gateway listening on `bound`. One listening on every interface is reached at this
-    /// machine's private address, if it accepts that address's family: `0.0.0.0` accepts IPv4 only, and `[::]` is
-    /// taken to accept IPv6 only, since whether it also accepts IPv4 depends on the host. Why no such address is found
-    /// is warned about once.
-    pub(super) async fn gateway(&self, bound: SocketAddr) -> Option<SocketAddr> {
-        let listener = bound.ip().to_canonical();
-        if !listener.is_unspecified() {
-            return Some(SocketAddr::new(listener, bound.port()));
-        }
-        let found = match self.configured {
-            Some(address) => Ok(address),
-            None => self.route().await,
-        };
-        let problem = match found.map(|address| address.to_canonical()) {
-            Ok(address) if address.is_ipv4() != listener.is_ipv4() => {
-                format!("the gateway listening on {listener} does not accept {address}")
-            }
-            Ok(address) if chunk_service::net::private(address) => return Some(SocketAddr::new(address, bound.port())),
-            Ok(address) => format!("{address} is not private"),
-            Err(error) => error.to_string(),
-        };
-        if !self.warned.swap(true, Ordering::Relaxed) {
-            tracing::warn!(
-                problem,
-                "this machine's private address is unknown, so no gateway is reported; set CHUNK_PRIVATE_ADDRESS"
-            );
-        }
-        None
-    }
-
-    /// The local address of a UDP socket connected towards management, which sends nothing.
-    async fn route(&self) -> io::Result<IpAddr> {
-        let management = *self.management.get_or_try_init(|| resolve(&self.management_url)).await?;
-        let unspecified = match management {
-            SocketAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
-            SocketAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
-        };
-        let socket = UdpSocket::bind((unspecified, 0))?;
-        socket.connect(management)?;
-        Ok(socket.local_addr()?.ip())
-    }
+    tracing::info!(%address, "found this machine's private address");
+    Ok(address)
 }
 
 async fn resolve(url: &str) -> io::Result<SocketAddr> {

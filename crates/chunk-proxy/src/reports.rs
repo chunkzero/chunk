@@ -1,74 +1,82 @@
-//! What a gateway leaves for core to report to management: the latest server-list status for each hostname, which
-//! edges answer pings with while the environment sleeps, and clients that failed authentication, which may then not
-//! wake it.
+//! The server-list statuses a gateway answered, for management to keep: gateways answer an environment's pings with
+//! them while it sleeps.
 // Without a protocol version there is no gateway to record anything.
 #![cfg_attr(not(feature = "mc-26-2"), allow(dead_code))]
 
 use std::{
     collections::HashMap,
-    net::IpAddr,
-    sync::{Mutex, MutexGuard, PoisonError},
-    time::SystemTime,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-/// Hostnames kept, and the size of the status kept for each; together well within what management accepts.
-const MAX_PINGS: usize = 16;
+use serde_json::{Value, json};
+
+/// The largest status kept.
 const MAX_STATUS_BYTES: usize = 16 * 1024;
-/// Failed clients kept until taken.
-const MAX_FAILURES: usize = 1000;
+/// Statuses waiting to be taken, and statuses remembered as reported, before more are dropped or forgotten.
+const MAX_PENDING: usize = 1024;
+const MAX_REPORTED: usize = 4096;
 
 #[derive(Default)]
 pub struct Reports(Mutex<State>);
 
 #[derive(Default)]
 struct State {
-    /// Status JSON by normalised hostname, and when each was set, in the order `set` counts.
-    pings: HashMap<String, (u64, String)>,
-    set: u64,
-    /// When each client last failed authentication.
-    failures: HashMap<IpAddr, SystemTime>,
+    /// Statuses not yet taken, by environment and hostname.
+    pending: HashMap<(String, String), String>,
+    /// The last status taken or pending for each environment and hostname, so an unchanged one isn't reported again.
+    reported: HashMap<(String, String), String>,
+}
+
+/// The status a gateway answered for one of an environment's hostnames.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Status {
+    pub environment: String,
+    /// Normalised.
+    pub hostname: String,
+    /// The status JSON as a sleeping environment shows it: no one online and no player sample.
+    pub json: String,
 }
 
 impl Reports {
-    /// The latest status answered for each hostname, as `(hostname, status JSON)`.
+    /// Takes the statuses that changed since the last call.
     #[must_use]
-    pub fn pings(&self) -> Vec<(String, String)> {
-        let mut pings: Vec<_> =
-            self.lock().pings.iter().map(|(host, (_, status))| (host.clone(), status.clone())).collect();
-        pings.sort_unstable();
-        pings
+    pub fn take(&self) -> Vec<Status> {
+        let mut statuses: Vec<_> = self
+            .lock()
+            .pending
+            .drain()
+            .map(|((environment, hostname), json)| Status { environment, hostname, json })
+            .collect();
+        statuses.sort_unstable_by(|a, b| (&a.environment, &a.hostname).cmp(&(&b.environment, &b.hostname)));
+        statuses
     }
 
-    /// Takes the clients that failed authentication since the last call, with when each last failed.
-    #[must_use]
-    pub fn take_failed_auth(&self) -> Vec<(IpAddr, SystemTime)> {
-        self.lock().failures.drain().collect()
+    /// Forgets that `statuses` were reported, as when management didn't take them, so they are reported again.
+    pub fn forget(&self, statuses: &[Status]) {
+        let mut state = self.lock();
+        for status in statuses {
+            state.reported.remove(&(status.environment.clone(), status.hostname.clone()));
+        }
     }
 
-    /// Keeps `status` as the one answered for `host`, forgetting the hostname set longest ago once too many are kept.
-    pub(crate) fn ping(&self, host: &str, status: &str) {
+    /// Keeps `status`, answered for `environment`'s `host`, unless it is unchanged or too large.
+    pub(crate) fn ping(&self, environment: &str, host: &str, status: &str) {
         let host = crate::normalize(host);
-        if host.is_empty() || status.len() > MAX_STATUS_BYTES {
+        let Some(status) = asleep(status).filter(|status| !host.is_empty() && status.len() <= MAX_STATUS_BYTES) else {
+            return;
+        };
+        let key = (environment.to_owned(), host);
+        let mut state = self.lock();
+        if state.reported.get(&key) == Some(&status)
+            || (state.pending.len() >= MAX_PENDING && !state.pending.contains_key(&key))
+        {
             return;
         }
-        let mut state = self.lock();
-        state.set += 1;
-        let set = state.set;
-        state.pings.insert(host, (set, status.into()));
-        if state.pings.len() > MAX_PINGS
-            && let Some(oldest) = state.pings.iter().min_by_key(|(_, (set, _))| *set).map(|(host, _)| host.clone())
-        {
-            state.pings.remove(&oldest);
+        if state.reported.len() >= MAX_REPORTED {
+            state.reported.clear();
         }
-    }
-
-    /// Records that `client` failed authentication just now, unless too many others are waiting to be taken.
-    pub(crate) fn failed_auth(&self, client: IpAddr) {
-        let client = client.to_canonical();
-        let mut state = self.lock();
-        if state.failures.len() < MAX_FAILURES || state.failures.contains_key(&client) {
-            state.failures.insert(client, SystemTime::now());
-        }
+        state.reported.insert(key.clone(), status.clone());
+        state.pending.insert(key, status);
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -76,31 +84,55 @@ impl Reports {
     }
 }
 
+/// Where the statuses answered for one environment are kept.
+#[derive(Clone, Default)]
+pub(crate) struct Reporter {
+    reports: Arc<Reports>,
+    environment: Arc<str>,
+}
+
+impl Reporter {
+    pub(crate) fn new(reports: Arc<Reports>, environment: &str) -> Self {
+        Self { reports, environment: environment.into() }
+    }
+
+    /// Keeps `status`, answered for `host`.
+    pub(crate) fn ping(&self, host: &str, status: &str) {
+        self.reports.ping(&self.environment, host, status);
+    }
+}
+
+/// `status` with no one online and no player sample, or `None` unless it is a JSON object.
+pub(crate) fn asleep(status: &str) -> Option<String> {
+    let mut status = serde_json::from_str::<Value>(status).ok()?;
+    let players = status.as_object_mut()?.entry("players").or_insert_with(|| json!({ "max": 0 }));
+    let players = players.as_object_mut()?;
+    players.insert("online".into(), 0.into());
+    players.remove("sample");
+    Some(status.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn keeps_the_latest_status_per_hostname_within_bounds() {
+    fn hands_out_each_changed_status_once_in_its_sleeping_form() {
         let reports = Reports::default();
-        reports.ping("Play.Example.com.\0FML3\0", "{\"a\":1}");
-        reports.ping("play.example.com", "{\"a\":2}");
-        reports.ping("big.example.com", &"x".repeat(MAX_STATUS_BYTES + 1));
-        assert_eq!(reports.pings(), [("play.example.com".into(), "{\"a\":2}".into())]);
-        for index in 0..MAX_PINGS {
-            reports.ping(&format!("{index}.example.com"), "{}");
-        }
-        assert_eq!(reports.pings().len(), MAX_PINGS);
-        assert!(reports.pings().iter().all(|(host, _)| host != "play.example.com"), "the oldest goes");
-    }
+        let online = json!({ "players": { "max": 20, "online": 3, "sample": [] }, "description": "Lobby" });
+        reports.ping("env_a", "Play.Example.com.\0FML3\0", &online.to_string());
+        reports.ping("env_a", "big.example.com", &format!("{{\"x\":\"{}\"}}", "x".repeat(MAX_STATUS_BYTES)));
+        let taken = reports.take();
+        assert_eq!(taken.len(), 1);
+        assert_eq!((taken[0].environment.as_str(), taken[0].hostname.as_str()), ("env_a", "play.example.com"));
+        let json: Value = serde_json::from_str(&taken[0].json).unwrap();
+        assert_eq!(json["players"], json!({ "max": 20, "online": 0 }));
 
-    #[test]
-    fn hands_over_failed_clients_once() {
-        let reports = Reports::default();
-        reports.failed_auth("::ffff:203.0.113.7".parse().unwrap());
-        reports.failed_auth("203.0.113.7".parse().unwrap());
-        let failed: Vec<_> = reports.take_failed_auth().into_iter().map(|(client, _)| client).collect();
-        assert_eq!(failed, ["203.0.113.7".parse::<IpAddr>().unwrap()]);
-        assert!(reports.take_failed_auth().is_empty());
+        let more_online = json!({ "players": { "max": 20, "online": 5 }, "description": "Lobby" });
+        reports.ping("env_a", "play.example.com", &more_online.to_string());
+        assert!(reports.take().is_empty(), "unchanged once asleep");
+        reports.forget(&taken);
+        reports.ping("env_a", "play.example.com", &more_online.to_string());
+        assert_eq!(reports.take().len(), 1, "reported again once forgotten");
     }
 }

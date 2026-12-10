@@ -121,7 +121,7 @@ async fn an_idle_tenant_closes_and_tells_its_core_this_gateway_is_leaving() {
     });
     {
         let entered = tenants.enter(&route).unwrap();
-        assert!(entered.tenant.status(&tenants, "a").await.unwrap().is_some());
+        assert!(entered.tenant.status(&tenants, "a", false, far()).await.unwrap().is_some());
         a.until(|seen| seen.actives.iter().any(|active| active.connections == 1)).await;
     }
     a.until(|seen| seen.actives.iter().any(|active| active.leaving)).await;
@@ -129,6 +129,37 @@ async fn an_idle_tenant_closes_and_tells_its_core_this_gateway_is_leaving() {
     let last = a.seen(|seen| seen.actives.last().copied()).unwrap();
     assert!(last.leaving && last.connections == 0, "{last:?}");
     sweeping.abort();
+}
+
+fn far() -> tokio::time::Instant {
+    tokio::time::Instant::now() + Duration::from_secs(10)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tenant_whose_route_names_another_core_closes_and_links_anew() {
+    let (a, b) = (Environment::start("a").await, Environment::start("b").await);
+    let route = a.route(None);
+    let routes = Arc::new(StaticRoutes::new(RouteTable::any(route.clone())));
+    let tenants = Tenants::idling(routes.clone(), Duration::from_secs(60));
+    let maintaining = tokio::spawn({
+        let tenants = tenants.clone();
+        async move { tenants.maintain().await }
+    });
+    let first = tenants.enter(&route).unwrap();
+    assert!(first.tenant.status(&tenants, "a", false, far()).await.unwrap().is_some());
+
+    // The environment's core moved to `b`'s, with the credential it takes.
+    let moved = crate::Route { environment: "a".into(), ..b.route(None) };
+    routes.replace(RouteTable::any(moved.clone()));
+    tokio::time::timeout(Duration::from_secs(10), first.tenant.closed()).await.expect("the old tenant closed");
+    let old = first.tenant.clone();
+    drop(first);
+    a.until(|seen| seen.actives.iter().any(|active| active.leaving)).await;
+    let second = tenants.enter(&moved).unwrap();
+    assert!(!Arc::ptr_eq(&old, &second.tenant));
+    assert!(second.tenant.status(&tenants, "a", false, far()).await.unwrap().is_some());
+    b.until(|seen| !seen.actives.is_empty()).await;
+    maintaining.abort();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

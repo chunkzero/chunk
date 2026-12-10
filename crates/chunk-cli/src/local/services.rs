@@ -1,16 +1,48 @@
 use super::{Reporter, Settings, Staged, report::Destination};
 use chunk_build::Release;
 use chunk_contract::ControlConnection;
-use chunk_environment::{Core, CoreConfig, Gateway, GatewayConfig};
+use chunk_environment::{Core, CoreConfig};
 use chunk_proto::sync::v1::{MovePlayerArguments, MovePlayerResult, Node, OperatorPlayer, SessionDemand};
 use std::{collections::BTreeMap, convert::Infallible, io, sync::Arc, time::Duration};
-use tokio::sync::watch;
+use tokio::{sync::watch, task::JoinHandle};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 /// The backend, control and proxy that outlive every release.
 pub(super) struct Shared {
     core: Core,
-    gateway: Option<Gateway>,
+    proxy: Option<Proxy>,
+}
+
+/// The gateway on the player port, which sends every player to this core.
+struct Proxy {
+    stop: CancellationToken,
+    task: JoinHandle<io::Result<()>>,
+}
+
+impl Proxy {
+    async fn start(settings: &Settings, route: chunk_proxy::Route) -> io::Result<Self> {
+        let defaults = chunk_proxy::Config::default();
+        let routes = chunk_proxy::StaticRoutes::new(chunk_proxy::RouteTable::any(route));
+        let config = chunk_proxy::Config {
+            routes: Some(Arc::new(routes)),
+            offline_logins: settings.offline_logins,
+            connection_timeout: settings.connection_timeout.unwrap_or(defaults.connection_timeout),
+            ..defaults
+        };
+        let proxy = chunk_proxy::Proxy::bind(settings.bind, config).await?;
+        let stop = CancellationToken::new();
+        let shutdown = stop.clone();
+        let task = tokio::spawn(proxy.run(async move {
+            shutdown.cancelled().await;
+            Ok(())
+        }));
+        Ok(Self { stop, task })
+    }
+
+    async fn stop(self) -> io::Result<()> {
+        self.stop.cancel();
+        self.task.await.map_err(io::Error::other)?
+    }
 }
 
 impl Shared {
@@ -44,7 +76,7 @@ impl Shared {
 
     /// Whether the backend or proxy stopped.
     pub fn failed(&self) -> bool {
-        self.core.failed() || self.gateway.as_ref().is_some_and(Gateway::failed)
+        self.core.failed() || self.proxy.as_ref().is_some_and(|proxy| proxy.task.is_finished())
     }
 
     pub fn control_failed(&self) -> bool {
@@ -53,8 +85,8 @@ impl Shared {
 
     /// Closes player connections first so releases can stop without new arrivals.
     pub async fn stop_proxy(&mut self) -> io::Result<()> {
-        match self.gateway.take() {
-            Some(gateway) => gateway.stop().await.inspect_err(|error| tracing::error!(%error, "proxy shutdown failed")),
+        match self.proxy.take() {
+            Some(proxy) => proxy.stop().await.inspect_err(|error| tracing::error!(%error, "proxy shutdown failed")),
             None => Ok(()),
         }
     }
@@ -134,7 +166,7 @@ pub(super) async fn start(settings: &Settings, staged: Staged, reporter: &Report
         reporter.running("Control", settings.control_bind);
     })
     .await?;
-    let mut shared = Shared { core, gateway: None };
+    let mut shared = Shared { core, proxy: None };
     let version = Version::new(staged);
     if let Err(error) = shared.activate(&version) {
         return Err(abandon(error, shared, reporter).await);
@@ -143,20 +175,12 @@ pub(super) async fn start(settings: &Settings, staged: Staged, reporter: &Report
         reporter.done("Control", &connection.endpoint);
     }
     reporter.running("Proxy", settings.bind);
-    let gateway = match shared.core.route() {
-        Ok(route) => {
-            let defaults = GatewayConfig::new(settings.bind);
-            let config = GatewayConfig {
-                offline_logins: settings.offline_logins,
-                connection_timeout: settings.connection_timeout.unwrap_or(defaults.connection_timeout),
-                ..defaults
-            };
-            Gateway::start(config, route).await
-        }
+    let proxy = match shared.core.route() {
+        Ok(route) => Proxy::start(settings, route).await,
         Err(error) => Err(error),
     };
-    match gateway {
-        Ok(gateway) => shared.gateway = Some(gateway),
+    match proxy {
+        Ok(proxy) => shared.proxy = Some(proxy),
         Err(error) => return Err(abandon(error, shared, reporter).await),
     }
     reporter.done("Proxy", settings.bind);

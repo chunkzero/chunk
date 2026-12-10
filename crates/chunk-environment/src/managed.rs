@@ -4,7 +4,6 @@
 mod activation;
 mod alarm;
 mod assets;
-mod failed_auth;
 mod idle;
 mod launcher;
 mod log_store;
@@ -16,21 +15,21 @@ mod status;
 mod telemetry;
 mod usage;
 
-use crate::{Core, CoreConfig, Gateway, GatewayConfig};
+use crate::{Core, CoreConfig};
 use activation::{Activation, Records};
 use chunk_control::DrainPolicy;
 use chunk_management::{Client, Code, v1};
 pub(crate) use launcher::{Lease, ManagementLauncher};
 pub(crate) use log_store::renewing;
 use log_store::{LogStore, Renewal, Renewer};
+pub(crate) use status::private_address;
 use std::{
     collections::BTreeSet,
     io,
-    net::SocketAddr,
     path::{Path, PathBuf},
     pin::Pin,
     sync::{
-        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -47,7 +46,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_MESSAGE_BYTES: usize = 1024;
 /// How long core waits for one signal of whether it may be suspended before it counts that signal as unknown.
 const READ_WAIT: Duration = Duration::from_millis(500);
-/// How long one observation of core's status may take, gateway address discovery included.
+/// How long one observation of core's status may take.
 const OBSERVE_WAIT: Duration = Duration::from_secs(1);
 
 pub struct ManagementConfig {
@@ -89,17 +88,12 @@ pub(crate) struct Managed<'a> {
     /// Where the activation management has not yet accepted is recorded.
     activation: PathBuf,
     core: &'a Core,
-    gateway: &'a OnceLock<Gateway>,
-    /// The gateway to start once a deployment is active.
-    gateway_config: Option<GatewayConfig>,
     deployments: Mutex<Deployments>,
     /// The backend retirements in flight.
     retirements: retire::Retirements,
     reporter: status::Reporter,
     alarm: alarm::Alarm,
     idle: idle::Idle,
-    /// Where edges reach the gateway.
-    private_address: status::PrivateAddress,
     /// Renewed from each desired state of the core attach.
     log_store: Arc<LogStore>,
     /// Renews `log_store`'s credentials from an attach that takes no lease until the core attach first answers.
@@ -111,8 +105,7 @@ pub(crate) struct Managed<'a> {
     /// Whether core started with a fork's restore, so its database may hold the deployments of the environment it
     /// was restored from.
     forked: bool,
-    /// Cancelled once core shuts down. From then on no deployment activates, no gateway starts and no status is
-    /// reported periodically, while attaches still publish their leases.
+    /// Cancelled once core shuts down. From then on no deployment activates and no status is reported periodically, while attaches still publish their leases.
     stopping: CancellationToken,
 }
 
@@ -209,8 +202,6 @@ impl<'a> Managed<'a> {
         registration: Registration,
         state: &Path,
         core: &'a Core,
-        gateway: &'a OnceLock<Gateway>,
-        gateway_config: Option<GatewayConfig>,
     ) -> Self {
         let (client, stopping) = (management.client(), CancellationToken::new());
         let telemetry =
@@ -219,7 +210,6 @@ impl<'a> Managed<'a> {
             reporter: status::Reporter::new(client.clone(), stopping.clone()),
             alarm: alarm::Alarm::new(client.clone()),
             idle: idle::Idle::new(management.suspend_after),
-            private_address: status::PrivateAddress::new(core.private_address(), &management.url),
             client,
             lease,
             attaching: AtomicBool::new(false),
@@ -236,8 +226,6 @@ impl<'a> Managed<'a> {
             asset_loads_finished: Arc::default(),
             activation: state.join("managed.json"),
             core,
-            gateway,
-            gateway_config,
             deployments: Mutex::default(),
             retirements: retire::Retirements::default(),
             stopping,
@@ -300,7 +288,6 @@ impl<'a> Managed<'a> {
             error = self.follow(&restored) => error,
             never = self.reclaim() => match never {},
             never = self.hand_off_alarms() => match never {},
-            never = self.report_failed_auth() => match never {},
             never = self.report_metrics() => match never {},
             never = self.count_usage() => match never {},
             never = self.telemetry.keep_shipping() => match never {},
@@ -507,8 +494,8 @@ impl<'a> Managed<'a> {
             known
         } else if self.resumes(&desired, &cancel).await {
             let started = Instant::now();
-            self.route(deployment).await.map_err(Interrupted::Fatal)?;
-            tracing::info!(deployment, route_ms = millis(started), "current deployment resumed");
+            self.route(deployment);
+            tracing::info!(deployment, resume_ms = millis(started), "current deployment resumed");
             (v1::DeploymentState::Active, String::new())
         } else {
             let started = Instant::now();
@@ -516,9 +503,8 @@ impl<'a> Managed<'a> {
             match self.deploy(&desired, &cancel).await {
                 Ok(false) => return Ok(()),
                 Ok(true) => {
-                    let (deploy_ms, routing) = (millis(started), Instant::now());
-                    self.route(deployment).await.map_err(Interrupted::Fatal)?;
-                    tracing::info!(deployment, deploy_ms, route_ms = millis(routing), "deployment activated");
+                    self.route(deployment);
+                    tracing::info!(deployment, deploy_ms = millis(started), "deployment activated");
                     (v1::DeploymentState::Active, String::new())
                 }
                 Err(error) => {
@@ -630,24 +616,11 @@ impl<'a> Managed<'a> {
         Ok(true)
     }
 
-    /// Serves `deployment`, starting the gateway for the first one unless core is stopping. The gateway follows core's
-    /// current deployment itself.
-    async fn route(&self, deployment: &str) -> io::Result<()> {
-        if self.gateway.get().is_none()
-            && let Some(config) = &self.gateway_config
-        {
-            let route = self.core.route()?;
-            tokio::select! {
-                biased;
-                () = self.stopping.cancelled() => {}
-                started = Gateway::start(config.clone(), route) => {
-                    _ = self.gateway.set(started?);
-                }
-            }
-        }
+    /// Serves `deployment`: from now on, status reports say core routes players, so management lists core in its
+    /// gateways' routes. Gateways follow core's current deployment themselves.
+    fn route(&self, deployment: &str) {
         lock(&self.deployments).serving = Some(deployment.into());
         self.telemetry.lines().serving(deployment);
-        Ok(())
     }
 
     /// Reports status under `desired`'s lease unless core is stopping. Once management accepts an activation, the
@@ -685,8 +658,7 @@ impl<'a> Managed<'a> {
     }
 
     /// Core's status under `lease` and `revision`. An observation that takes longer than [`OBSERVE_WAIT`] says core
-    /// may not be suspended, which starts the grace period over, and repeats the gateway addresses management last
-    /// accepted rather than any it hasn't verified.
+    /// may not be suspended, which starts the grace period over.
     async fn observe(&self, lease: u64, revision: u64) -> status::Observed {
         if let Ok(observed) = tokio::time::timeout(OBSERVE_WAIT, self.observe_now(lease, revision)).await {
             return observed;
@@ -696,23 +668,16 @@ impl<'a> Managed<'a> {
         status::Observed {
             lease,
             revision,
-            gateway_addresses: self.reporter.accepted_addresses(),
+            serving: self.serving(),
             online_players: 0,
             logins: self.logins(),
             ready_to_suspend: false,
-            pings: self.pings(),
             resident_deployments: None,
         }
     }
 
     async fn observe_now(&self, lease: u64, revision: u64) -> status::Observed {
-        let address = async {
-            let gateway = self.gateway.get()?;
-            self.private_address.gateway(gateway.address()).await
-        };
-        let (address, ready_to_suspend, resident) =
-            tokio::join!(address, self.ready_to_suspend(revision), self.resident_deployments());
-        let gateway_addresses = address.as_ref().map(SocketAddr::to_string).into_iter().collect();
+        let (ready_to_suspend, resident) = tokio::join!(self.ready_to_suspend(revision), self.resident_deployments());
         let online_players = self.online_players().unwrap_or_else(|error| {
             tracing::warn!(%error, "online players unknown");
             0
@@ -720,11 +685,10 @@ impl<'a> Managed<'a> {
         status::Observed {
             lease,
             revision,
-            gateway_addresses,
+            serving: self.serving(),
             online_players,
             logins: self.logins(),
             ready_to_suspend,
-            pings: self.pings(),
             resident_deployments: resident,
         }
     }
@@ -747,11 +711,9 @@ impl<'a> Managed<'a> {
         self.core.control().map_or(0, |control| control.logins())
     }
 
-    /// The status the gateway last answered for each hostname.
-    fn pings(&self) -> Vec<v1::PingStatus> {
-        let Some(gateway) = self.gateway.get() else { return Vec::new() };
-        let pings = gateway.reports().pings().into_iter();
-        pings.map(|(hostname, status_json)| v1::PingStatus { hostname, status_json }).collect()
+    /// Whether core routes players: a deployment is active.
+    fn serving(&self) -> bool {
+        lock(&self.deployments).serving.is_some()
     }
 
     /// Whether management may suspend core under desired `revision`, as the proto's contract has it: no players remain,

@@ -1,4 +1,4 @@
-# The edge image. Build from the repository root: `just edge-image`.
+# The gateway image. Build from the repository root: `just gateway-image`.
 ARG RUST_VERSION=1.98.1
 
 FROM docker.io/library/rust:${RUST_VERSION}-trixie AS build
@@ -13,19 +13,19 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target,sharing=locked \
     find crates proto -type f -exec touch {} + \
-    && cargo build --release --locked -p chunk-edge \
-    && cp target/release/chunk-edge /usr/local/bin/
+    && cargo build --release --locked -p chunk-proxy --bin chunk-gateway \
+    && cp target/release/chunk-gateway /usr/local/bin/
 
 FROM gcr.io/distroless/cc-debian13:nonroot
 ARG VERSION
 ARG REVISION
-LABEL org.opencontainers.image.title="chunk-edge" \
-      org.opencontainers.image.description="Edge that routes players' Minecraft connections by hostname to environment gateways" \
+LABEL org.opencontainers.image.title="chunk-gateway" \
+      org.opencontainers.image.description="Gateway that routes players' Minecraft connections by hostname to each environment's sessions" \
       org.opencontainers.image.source="https://github.com/chunkzero/chunk" \
       org.opencontainers.image.licenses="FSL-1.1-MIT" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
-COPY --from=build /usr/local/bin/chunk-edge /usr/local/bin/chunk-edge
+COPY --from=build /usr/local/bin/chunk-gateway /usr/local/bin/chunk-gateway
 # The player port.
 EXPOSE 25565
-ENTRYPOINT ["/usr/local/bin/chunk-edge"]
+ENTRYPOINT ["/usr/local/bin/chunk-gateway"]

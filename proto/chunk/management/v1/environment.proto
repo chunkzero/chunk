@@ -26,8 +26,8 @@ service EnvironmentService {
   // owner's stream ends with FAILED_PRECONDITION. A core that receives it
   // must stop serving.
   rpc Attach(AttachRequest) returns (stream AttachResponse);
-  // Reports what the environment serves: ready gateways, players, deployment
-  // progress and the server-list statuses edges cache while it sleeps. Called
+  // Reports what the environment serves: whether it serves players, players
+  // and deployment progress. Called
   // by core periodically, on change, and before suspending. Fenced by lease.
   // Under one lease, a report whose sequence is not greater than the last
   // accepted one is ignored. Wall-clock time never orders reports.
@@ -51,9 +51,7 @@ service EnvironmentService {
   // app_id or credential fails with ALREADY_EXISTS; the lease is not part of
   // that match. A failed request stays failed; retry with a new request_id. A
   // JVM request is one machine lifetime: a JVM machine that exits fails its
-  // request and is never replaced under it. GATEWAY machines are stateless
-  // and are replaced under the same request, with the same credential. Fenced
-  // by lease.
+  // request and is never replaced under it. Fenced by lease.
   rpc EnsureCapacity(EnsureCapacityRequest) returns (EnsureCapacityResponse);
   // Returns the capacity granted under an EnsureCapacity request_id. The
   // response is RELEASING until the machine is gone, then RELEASED; repeat the
@@ -69,11 +67,6 @@ service EnvironmentService {
   // Ships a batch of metric samples. Best effort: a lost batch need not be
   // resent.
   rpc ReportMetrics(ReportMetricsRequest) returns (ReportMetricsResponse);
-  // Reports client addresses that failed Minecraft authentication at a
-  // gateway. For an expiring period those addresses (IPv6 by prefix) cannot
-  // wake environments through EdgeService.Wake. It never affects connections
-  // to an awake environment.
-  rpc ReportFailedAuth(ReportFailedAuthRequest) returns (ReportFailedAuthResponse);
 }
 
 message AttachRequest {
@@ -187,13 +180,9 @@ message Restore {
 message ReportStatusRequest {
   // When core observed this status. Informational; it never orders reports.
   google.protobuf.Timestamp observe_time = 1;
-  // Gateways ready for players, as host:port reachable from edges. The
-  // management plane only routes to addresses on machines it provisioned for
-  // this environment.
-  repeated string gateway_addresses = 2;
+  reserved 2, 4;
+  reserved "gateway_addresses", "pings";
   uint32 online_players = 3;
-  // The latest `server.ping` hook result for each hostname.
-  repeated PingStatus pings = 4;
   // Progress of the deployment from the latest desired state. It may instead
   // report ACTIVE for a previously desired deployment the environment
   // switched to whose ACTIVE the management plane has not accepted yet,
@@ -231,12 +220,10 @@ message ReportStatusRequest {
   // the assets of every deployment of the environment, as it does after a new
   // lease until a report reads the set.
   bool resident_deployments_known = 12;
-}
-
-message PingStatus {
-  string hostname = 1;
-  // The Minecraft status response JSON.
-  string status_json = 2;
+  // Core routes players: a deployment is active and gateways may log players
+  // in. The management plane runs a starting environment once a report says
+  // so, and lists core's endpoint in its routes only while it does.
+  bool serving = 13;
 }
 
 message DeploymentProgress {
@@ -283,19 +270,17 @@ message EnsureCapacityRequest {
   // The lease from this core's Attach.
   uint64 lease = 6;
   // The secret core minted for the machine, which the machine presents to
-  // core. Required for WORKLOAD_GATEWAY and WORKLOAD_JVM. Management never
-  // returns it, and a retry must repeat it.
+  // core. Required for WORKLOAD_JVM. Management never returns it, and a retry
+  // must repeat it.
   string credential = 7;
 }
 
 enum Workload {
-  reserved 3;
-  reserved "WORKLOAD_EXEC";
+  reserved 2, 3;
+  reserved "WORKLOAD_GATEWAY", "WORKLOAD_EXEC";
   WORKLOAD_UNSPECIFIED = 0;
   // JVMs for the release's apps.
   WORKLOAD_JVM = 1;
-  // An extra gateway-only instance of the environment image.
-  WORKLOAD_GATEWAY = 2;
 }
 
 message EnsureCapacityResponse {
@@ -376,15 +361,3 @@ message MetricSample {
 }
 
 message ReportMetricsResponse {}
-
-message ReportFailedAuthRequest {
-  repeated FailedAuth failures = 1;
-}
-
-message FailedAuth {
-  // The client IP address, without a port.
-  string client_address = 1;
-  google.protobuf.Timestamp time = 2;
-}
-
-message ReportFailedAuthResponse {}

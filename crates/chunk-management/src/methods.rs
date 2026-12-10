@@ -1,4 +1,4 @@
-//! The calls the environment, edges and the CLI make. Mutations that take a `request_id` leave choosing it to the
+//! The calls the environment, gateways and the CLI make. Mutations that take a `request_id` leave choosing it to the
 //! caller, so a retry can reuse it.
 
 use crate::{Client, Error, Stream, v1};
@@ -100,9 +100,6 @@ unary! {
     ensure_capacity: "EnvironmentService" / "EnsureCapacity" (EnsureCapacityRequest) -> EnsureCapacityResponse;
     release_capacity: "EnvironmentService" / "ReleaseCapacity" (ReleaseCapacityRequest) -> ReleaseCapacityResponse;
 
-    /// Reports client addresses that failed Minecraft authentication at a gateway.
-    report_failed_auth:
-        "EnvironmentService" / "ReportFailedAuth" (ReportFailedAuthRequest) -> ReportFailedAuthResponse;
     /// Records awake time spans; management drops records whose ID it already holds.
     report_usage: "EnvironmentService" / "ReportUsage" (ReportUsageRequest) -> ReportUsageResponse;
     /// Ships log lines; management drops entries whose instance and sequence it already holds.
@@ -110,15 +107,18 @@ unary! {
     /// Ships metric samples, best effort.
     report_metrics: "EnvironmentService" / "ReportMetrics" (ReportMetricsRequest) -> ReportMetricsResponse;
 
-    /// Asks for a sleeping environment to wake for a login or ping.
-    wake: "EdgeService" / "Wake" (WakeRequest) -> WakeResponse;
+    /// Asks for a sleeping environment to wake for an authenticated login or a ping.
+    wake: "GatewayService" / "Wake" (WakeRequest) -> WakeResponse;
+    /// Reports the server-list statuses a gateway answered, which it answers pings with while the environment sleeps.
+    report_gateway_status: "GatewayService" / "ReportStatus"
+        (GatewayServiceReportStatusRequest) -> GatewayServiceReportStatusResponse;
 }
 
 server_stream! {
     /// Registers an environment process and streams its desired state, including its log store and restore.
     attach: "EnvironmentService" / "Attach" (AttachRequest) -> AttachResponse;
-    /// Streams the routing table: every route first, then changes.
-    watch_routes: "EdgeService" / "WatchRoutes" (WatchRoutesRequest) -> WatchRoutesResponse;
+    /// Streams one gateway's routing table: every route first, then changes.
+    watch_routes: "GatewayService" / "WatchRoutes" (WatchRoutesRequest) -> WatchRoutesResponse;
     /// Streams an environment's stored log entries, then new ones when following.
     read_logs: "LogService" / "ReadLogs" (ReadLogsRequest) -> ReadLogsResponse;
 }

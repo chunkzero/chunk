@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use chunk_management::v1::{
-    AttachRequest, AttachResponse, DeployRequest, DeployResponse, Deployment, FailedAuth, GetDeploymentRequest,
-    ListAppsRequest, ListProjectsRequest, LogEntry, ObjectStore, ReadLogsRequest, ReadLogsResponse,
-    ReportFailedAuthRequest, ReportStatusRequest, RevokeTokenRequest, SetWakeAlarmRequest, UploadTarget, WakeReason,
+    AttachRequest, AttachResponse, DeployRequest, DeployResponse, Deployment, GatewayServiceReportStatusRequest,
+    GetDeploymentRequest, HostnameStatus, ListAppsRequest, ListProjectsRequest, LogEntry, ObjectStore, ReadLogsRequest,
+    ReadLogsResponse, ReportStatusRequest, RevokeTokenRequest, SetWakeAlarmRequest, UploadTarget, WakeReason,
     WakeRequest, WatchRoutesRequest, WatchRoutesResponse,
 };
 use chunk_management::{Client, Code, Error};
@@ -108,7 +108,7 @@ async fn handle(request: Request<Incoming>) -> Result<Response<Body>, Infallible
         "/chunk.management.v1.DeploymentService/GetDeployment" => {
             full(404, "application/json", r#"{"code":"not_found","message":"deployment not found"}"#)
         }
-        "/chunk.management.v1.EdgeService/Wake" => full(503, "text/plain", "upstream is down"),
+        "/chunk.management.v1.GatewayService/Wake" => full(503, "text/plain", "upstream is down"),
         "/chunk.management.v1.ProjectService/ListProjects" => {
             full(502, "text/html", "<pre>POST / HTTP/1.1\r\nAuthorization: Bearer secret\r\nAccept: */*</pre>")
         }
@@ -127,9 +127,9 @@ async fn handle(request: Request<Incoming>) -> Result<Response<Body>, Infallible
         "/chunk.management.v1.EnvironmentService/SetWakeAlarm" => {
             full(200, "text/html; echoed-authorization=Bearer secret", "<p>sign in</p>")
         }
-        "/chunk.management.v1.EnvironmentService/ReportFailedAuth" => {
-            let request = ReportFailedAuthRequest::decode(body).expect("report failed auth request");
-            assert_eq!(request.failures[0].client_address, "192.0.2.1");
+        "/chunk.management.v1.GatewayService/ReportStatus" => {
+            let request = GatewayServiceReportStatusRequest::decode(body).expect("report gateway status request");
+            assert_eq!(request.statuses[0].hostname, "play.example.com");
             full(200, "application/proto; charset=binary", Vec::new())
         }
         "/chunk.management.v1.LogService/ReadLogs" => {
@@ -163,7 +163,7 @@ async fn handle(request: Request<Incoming>) -> Result<Response<Body>, Infallible
             stream.extend(envelope(2, end));
             chunked(stream, 3)
         }
-        "/chunk.management.v1.EdgeService/WatchRoutes" => {
+        "/chunk.management.v1.GatewayService/WatchRoutes" => {
             let mut stream =
                 envelope(0, &WatchRoutesResponse { revision: 1, reset: true, ..Default::default() }.encode_to_vec());
             stream.extend(envelope(2, b"{}"));
@@ -219,11 +219,7 @@ async fn errors_map_connect_codes_and_plain_http_statuses() {
     assert_eq!(error.to_string(), "not_found: deployment not found");
 
     let error = client
-        .wake(&WakeRequest {
-            environment_id: "env_1".into(),
-            reason: WakeReason::Login.into(),
-            client_address: "192.0.2.1".into(),
-        })
+        .wake(&WakeRequest { environment_id: "env_1".into(), reason: WakeReason::Login.into() })
         .await
         .unwrap_err();
     assert_eq!(error.code(), Code::Unavailable);
@@ -287,7 +283,7 @@ async fn server_streams_reassemble_split_frames_and_surface_the_end_of_stream_er
 #[tokio::test]
 async fn a_clean_end_of_stream_ends_the_stream() {
     let client = client().await;
-    let mut stream = client.watch_routes(&WatchRoutesRequest {}).await.expect("watch");
+    let mut stream = client.watch_routes(&WatchRoutesRequest::default()).await.expect("watch");
     assert!(stream.message().await.expect("first").expect("a message").reset);
     assert!(stream.message().await.expect("end").is_none());
 }
@@ -322,8 +318,9 @@ async fn only_http_200_with_the_connect_content_type_succeeds() {
     let error = client.set_wake_alarm(&SetWakeAlarmRequest::default()).await.unwrap_err();
     assert!(matches!(error, Error::Protocol(_)), "{error}");
 
-    let failures = vec![FailedAuth { client_address: "192.0.2.1".into(), ..FailedAuth::default() }];
-    client.report_failed_auth(&ReportFailedAuthRequest { failures }).await.expect("a parameterized content type");
+    let statuses = vec![HostnameStatus { hostname: "play.example.com".into(), ..HostnameStatus::default() }];
+    let request = GatewayServiceReportStatusRequest { statuses };
+    client.report_gateway_status(&request).await.expect("a parameterized content type");
 }
 
 async fn read_logs(environment_id: &str) -> chunk_management::Stream<ReadLogsResponse> {

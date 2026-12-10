@@ -1,0 +1,133 @@
+syntax = "proto3";
+
+package chunk.management.v1;
+
+import "chunk/management/v1/common.proto";
+
+// Called by gateways with the install's gateway token. Gateways keep no state
+// of their own and hold no provider credentials: routes come from
+// WatchRoutes, wakes go through Wake, and any gateway of the fleet can serve
+// any environment.
+service GatewayService {
+  // Streams the routing table for one gateway. The first message has reset
+  // set and carries every route; later messages carry changed and removed
+  // routes and apply in order. After reconnecting, a gateway starts again from
+  // a reset message.
+  rpc WatchRoutes(WatchRoutesRequest) returns (stream WatchRoutesResponse);
+  // Asks for a sleeping environment to wake for a login the gateway has
+  // authenticated with Mojang, or for a ping when its ping mode is WAKE.
+  // Concurrent wakes of one environment from any gateway share one provider
+  // start, and wakes are rate-limited per environment. An accepted wake
+  // (WAKING or AWAKE) advances the environment's desired-state revision,
+  // which reaches core through EnvironmentService.Attach and invalidates any
+  // idle report core made before seeing it. Returns without waiting for the
+  // environment; the gateway holds the connection until the route lists
+  // core_endpoint or its own deadline passes.
+  rpc Wake(WakeRequest) returns (WakeResponse);
+  // Reports the server-list statuses the gateway answered, which gateways
+  // answer pings with while the environment sleeps. Statuses for a hostname
+  // that doesn't route to the named environment are ignored.
+  rpc ReportStatus(GatewayServiceReportStatusRequest) returns (GatewayServiceReportStatusResponse);
+}
+
+message WatchRoutesRequest {
+  // The gateway's stable ID, which names it in each environment's core: the
+  // claims it holds there and the credential its routes carry. At most 128
+  // printable ASCII characters, without `/`.
+  string gateway_id = 1;
+}
+
+message WatchRoutesResponse {
+  // Increases with every message.
+  uint64 revision = 1;
+  // Replace every route the gateway holds with this message's routes.
+  bool reset = 2;
+  // Added or changed routes, keyed by hostname.
+  repeated Route routes = 3;
+  repeated string removed_hostnames = 4;
+}
+
+// Unknown hostnames have no route; gateways reject them and wake nothing.
+message Route {
+  reserved 3;
+  reserved "gateway_addresses";
+  // Lowercase, without a trailing dot. Gateways normalize the handshake
+  // hostname the same way before matching.
+  string hostname = 1;
+  string environment_id = 2;
+  bool asleep = 4;
+  SleepingPingMode sleeping_ping = 5;
+  // The status JSON a gateway last reported for this hostname. While asleep
+  // in CACHE mode, gateways answer pings with it and 0 online.
+  string cached_status_json = 6;
+  // Core's endpoint, `http://<private address>:<port>`, set only while core
+  // runs and serves players.
+  string core_endpoint = 7;
+  // The private IP addresses of the machines provisioned for the
+  // environment. Gateways dial session endpoints only at these addresses.
+  repeated string machine_addresses = 8;
+  // This gateway's credential in the environment's core,
+  // `machine/v1/<environment>/gateway/<gateway_id>/<MAC>`.
+  string credential = 9;
+  // Unset uses the gateway's defaults.
+  RouteLimits limits = 10;
+}
+
+// What one environment may use of a gateway. A zero field uses the gateway's
+// default.
+message RouteLimits {
+  // Open connections, pings included.
+  uint32 connections = 1;
+  // Logins between their handshake and the end of authentication.
+  uint32 authenticating = 2;
+  uint32 logins_per_second = 3;
+  // Bytes per second to all of the environment's players.
+  uint64 egress_bytes_per_second = 4;
+  // Bytes per second to one player.
+  uint64 player_egress_bytes_per_second = 5;
+}
+
+message WakeRequest {
+  reserved 3;
+  reserved "client_address";
+  string environment_id = 1;
+  WakeReason reason = 2;
+}
+
+enum WakeReason {
+  WAKE_REASON_UNSPECIFIED = 0;
+  // A player the gateway authenticated logs in.
+  WAKE_REASON_LOGIN = 1;
+  WAKE_REASON_PING = 2;
+}
+
+message WakeResponse {
+  WakeOutcome outcome = 1;
+}
+
+enum WakeOutcome {
+  reserved 3;
+  reserved "WAKE_OUTCOME_BLOCKED";
+  WAKE_OUTCOME_UNSPECIFIED = 0;
+  // A start is in flight; wait for the route to list core_endpoint.
+  WAKE_OUTCOME_WAKING = 1;
+  // Already awake.
+  WAKE_OUTCOME_AWAKE = 2;
+  // The environment's wake limit is reached.
+  WAKE_OUTCOME_THROTTLED = 4;
+}
+
+message GatewayServiceReportStatusRequest {
+  repeated HostnameStatus statuses = 1;
+}
+
+message HostnameStatus {
+  string environment_id = 1;
+  // Normalized as routes name it.
+  string hostname = 2;
+  // The Minecraft status response JSON, as a sleeping environment shows it:
+  // 0 online and no player sample.
+  string status_json = 3;
+}
+
+message GatewayServiceReportStatusResponse {}

@@ -1,22 +1,27 @@
-//! A connection through the route its handshake hostname takes: status from its environment's hooks, or a login its
-//! environment's core places, within the environment's limits.
+//! A connection through the route its handshake hostname takes: status from its environment's hooks, or what it
+//! showed before it slept, or a login its environment's core places, within the environment's limits.
 
-use std::{io, sync::Arc};
+use std::{io, sync::Arc, time::Duration};
 
 use tokio::{net::TcpStream, time::Instant};
 
 use super::{
-    Shared, connection,
+    Permit, Shared, connection,
     connection::Opened,
     limits::Metered,
     managed::{self, Joined},
+    sleeping,
     tenants::{Refusal, Tenant, Tenants},
     transport::{WRITE_TIMEOUT, within},
 };
+use crate::Route;
 
 type Stream = Metered<TcpStream>;
 
-pub(super) async fn serve(stream: Stream, shared: &Shared, tenants: &Arc<Tenants>) -> io::Result<()> {
+/// What a status answer keeps of its connection's deadline for itself once it stops waiting for core.
+const STATUS_MARGIN: Duration = Duration::from_secs(1);
+
+pub(super) async fn serve(stream: Stream, shared: &Shared, tenants: &Arc<Tenants>, permit: Permit) -> io::Result<()> {
     let deadline = Instant::now() + shared.config.connection_timeout;
     let mut opened = connection::within(deadline, connection::open(stream)).await?;
     let host = opened.host().to_owned();
@@ -34,25 +39,35 @@ pub(super) async fn serve(stream: Stream, shared: &Shared, tenants: &Arc<Tenants
         return refuse(opened, Refusal::Unavailable.reason()).await;
     }
     tenant.meter(opened.transport.stream_mut());
+    let connection = Connection { host, route, deadline, permit };
     tokio::select! {
-        served = serve_tenant(opened, host, tenant, shared, tenants, deadline) => served,
+        served = serve_tenant(opened, connection, tenant, shared, tenants) => served,
         () = tenant.closed() => Err(io::Error::new(io::ErrorKind::ConnectionAborted, "the environment's link closed")),
     }
 }
 
+/// What a connection's handshake resolved to.
+struct Connection {
+    host: String,
+    route: Route,
+    deadline: Instant,
+    permit: Permit,
+}
+
 async fn serve_tenant(
     opened: Opened<Stream>,
-    host: String,
+    connection: Connection,
     tenant: &Arc<Tenant>,
     shared: &Shared,
     tenants: &Arc<Tenants>,
-    deadline: Instant,
 ) -> io::Result<()> {
+    let Connection { host, route, deadline, permit } = connection;
     if opened.status() {
         let status = async {
-            match tenant.status(tenants, &host).await {
+            let waiting = deadline.checked_sub(STATUS_MARGIN).unwrap_or(deadline);
+            match tenant.status(tenants, &host, route.sleeping.wake_on_ping, waiting).await {
                 Ok(Some(status)) => Ok(status),
-                Ok(None) => Ok(shared.responses.status.clone()),
+                Ok(None) => sleeping::status(&route.sleeping),
                 Err(error) => {
                     tracing::debug!(%error, environment = %tenant.environment, "environment unavailable for status");
                     super::status_packet("Server temporarily unavailable", 0, 0)
@@ -72,7 +87,7 @@ async fn serve_tenant(
     let login =
         connection::login(opened, &shared.responses, &shared.authentication, config.compression_threshold, deadline);
     let Some(authenticated) = connection::within(deadline, login).await? else { return Ok(()) };
-    drop(authenticating);
+    drop((authenticating, permit));
     let joined = Joined { host, port, handoff: shared.drain.register() };
     let current = managed::current(tenant, tenants);
     Box::pin(managed::serve(authenticated, current, joined, config.configuration_timeout)).await

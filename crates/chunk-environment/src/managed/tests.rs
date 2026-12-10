@@ -1,5 +1,5 @@
 use super::release;
-use crate::{CoreConfig, GatewayConfig, ManagementConfig, core::Archives};
+use crate::{CoreConfig, ManagementConfig, core::Archives};
 use bytes::Bytes;
 use chunk_contract::ControlConnection;
 use chunk_management::v1::{
@@ -506,17 +506,9 @@ impl Harness {
         &self,
         release_bound: Duration,
     ) -> (CancellationToken, tokio::task::JoinHandle<std::io::Result<()>>) {
-        self.start_with(GatewayConfig::new("127.0.0.1:0".parse().unwrap()), release_bound)
-    }
-
-    fn start_with(
-        &self,
-        gateway: GatewayConfig,
-        release_bound: Duration,
-    ) -> (CancellationToken, tokio::task::JoinHandle<std::io::Result<()>>) {
         let stop = CancellationToken::new();
         let management = Some(self.management_config());
-        let running = crate::run_core(self.core(), Some(gateway), management, stop.clone(), release_bound);
+        let running = crate::run_core(self.core(), management, stop.clone(), release_bound);
         (stop, tokio::spawn(running))
     }
 

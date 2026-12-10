@@ -1,4 +1,4 @@
-//! Load bots: `chunk-bots --address edge.example:25565 --bots 1000`. See `README.md`.
+//! Load bots: `chunk-bots --address play.example:25565 --bots 1000`. See `README.md`.
 mod bot;
 mod config;
 mod packets;

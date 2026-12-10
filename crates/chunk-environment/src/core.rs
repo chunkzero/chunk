@@ -10,9 +10,9 @@ pub use archives::ReleaseArchive;
 pub use runner::CommandLauncher;
 pub use runner::{LaunchSpec, Launcher, READINESS, RELEASE_TIMEOUT, RunnerConfig};
 
-use crate::{Route, Running};
+use crate::Running;
 use chunk_contract::ControlConnection;
-use chunk_proxy::{GatewayCredential, MachineAddresses};
+use chunk_proxy::{GatewayCredential, MachineAddresses, Route};
 use std::{
     collections::BTreeSet,
     fs, io,
@@ -37,7 +37,7 @@ pub struct CoreConfig {
     /// The secrets actions read from the start, until [`Core::set_secrets`] replaces them.
     pub secrets: chunk_backend::Secrets,
     /// Holds the backend's store under `backend/`, control's credential and JVM files under `control/`, and the
-    /// in-process gateway's ID.
+    /// local gateway's ID.
     pub state: PathBuf,
     pub control_record: PathBuf,
     /// The core port, serving control and the sync protocol's `Core` service.
@@ -90,7 +90,7 @@ pub struct Core {
     authority: Option<chunk_control::server::Ready>,
     /// What every gateway last reported, and their leases.
     liveness: Arc<sync::Liveness>,
-    /// The credential of the gateway serving in this process.
+    /// The credential of a gateway serving this core alone, as `chunk dev` runs one.
     gateway: Option<GatewayCredential>,
     /// Derives gateway and JVM machines' credentials.
     issuer: Option<sync::Issuer>,
@@ -100,12 +100,11 @@ pub struct Core {
     aot: Option<Arc<AotCaches>>,
     /// Where the asset store is.
     assets: PathBuf,
-    private_address: Option<IpAddr>,
     limits: crate::CoreLimits,
 }
 
 impl Core {
-    /// Starts the backend, calls `on_backend` once it serves, then starts control and derives the in-process gateway's
+    /// Starts the backend, calls `on_backend` once it serves, then starts control and derives the local gateway's
     /// credential for the gateway ID recorded in the state directory. On error, everything started is stopped.
     /// # Errors
     /// Reports an unreadable gateway ID, and backend and control startup errors.
@@ -138,7 +137,6 @@ impl Core {
         let aot = Some(Arc::new(AotCaches::new(config.state.join("aot"))));
         let mut core = Self {
             environment: config.environment.clone(),
-            private_address: config.private_address,
             aot,
             assets: config.assets.clone(),
             limits: config.limits,
@@ -364,11 +362,6 @@ impl Core {
         self.liveness.connections()
     }
 
-    /// This machine's configured address on the environment's private network.
-    pub(crate) fn private_address(&self) -> Option<IpAddr> {
-        self.private_address
-    }
-
     fn authority(&self) -> io::Result<&chunk_control::server::Ready> {
         self.authority.as_ref().ok_or_else(|| io::Error::other("control is not running"))
     }
@@ -424,7 +417,7 @@ impl Core {
         Ok(issuer.machine(chunk_control::MachineKind::Gateway, id))
     }
 
-    /// The route the in-process gateway sends every player on: to core's endpoint, with its credential.
+    /// The route a local gateway sends every player on: to core's endpoint, with its credential.
     /// # Errors
     /// Reports a stopped control.
     pub fn route(&self) -> io::Result<Route> {
@@ -435,6 +428,7 @@ impl Core {
             gateway,
             machines: MachineAddresses::Private,
             limits: None,
+            sleeping: chunk_proxy::Sleeping::default(),
         })
     }
 
@@ -645,7 +639,7 @@ fn host_config(config: &CoreConfig) -> chunk_control::ProcessHostConfig {
     }
 }
 
-/// The in-process gateway's ID, recorded in `state` on first start so that the claims it holds outlive a restart.
+/// The local gateway's ID, recorded in `state` on first start so that the claims it holds outlive a restart.
 fn gateway_id(state: &Path) -> io::Result<String> {
     let path = state.join("gateway-id");
     match fs::read_to_string(&path) {

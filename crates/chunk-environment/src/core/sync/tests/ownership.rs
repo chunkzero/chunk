@@ -162,6 +162,7 @@ fn gateway_config(fixture: &Fixture, id: &str, credential: String) -> chunk_prox
         gateway: chunk_proxy::GatewayCredential { id: id.into(), credential },
         machines: chunk_proxy::MachineAddresses::Private,
         limits: None,
+        sleeping: chunk_proxy::Sleeping::default(),
     };
     let routes = chunk_proxy::StaticRoutes::new(chunk_proxy::RouteTable::any(route));
     chunk_proxy::Config { routes: Some(std::sync::Arc::new(routes)), ..chunk_proxy::Config::default() }
