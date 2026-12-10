@@ -912,3 +912,62 @@ fn s3_credentials_rotate_without_reopening() {
     credentials.replace(&good);
     replicator.flush().unwrap();
 }
+
+/// Records the size of each part a multipart upload receives.
+struct Parts {
+    storage: Arc<Memory>,
+    sizes: Mutex<Vec<usize>>,
+}
+
+impl ObjectStorage for Parts {
+    fn put(&self, key: &str, bytes: Vec<u8>) -> io::Result<()> {
+        self.storage.put(key, bytes)
+    }
+
+    fn put_parts(&self, key: &str, parts: &mut dyn Iterator<Item = io::Result<Vec<u8>>>) -> io::Result<()> {
+        let mut bytes = Vec::new();
+        for part in parts {
+            let part = part?;
+            self.sizes.lock().unwrap().push(part.len());
+            bytes.extend(part);
+        }
+        self.storage.put(key, bytes)
+    }
+
+    fn create(&self, key: &str, bytes: Vec<u8>) -> io::Result<bool> {
+        self.storage.create(key, bytes)
+    }
+
+    fn get(&self, key: &str) -> io::Result<Vec<u8>> {
+        self.storage.get(key)
+    }
+
+    fn list(&self, prefix: &str) -> io::Result<Vec<Listed>> {
+        self.storage.list(prefix)
+    }
+
+    fn delete(&self, key: &str) -> io::Result<()> {
+        self.storage.delete(key)
+    }
+}
+
+#[test]
+fn snapshots_larger_than_a_part_upload_in_parts_and_restore() {
+    let memory = Arc::new(Memory::default());
+    let parts = Arc::new(Parts { storage: memory.clone(), sizes: Mutex::new(Vec::new()) });
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("data.db");
+    let mut store = SqliteStore::open(&path, "local").unwrap();
+    store.apply_schema(&schema()).unwrap();
+    let writes = (0..64).map(|index| write(&format!("p{index}"), Some(json!({"coins": index})))).collect();
+    store.commit(commit("many", 1, writes)).unwrap();
+    drop(store);
+
+    let (_store, replicator) = open(&path, Replication { part_bytes: 4096, ..manual_on(parts.clone()) });
+    replicator.flush().unwrap();
+    let sizes = parts.sizes.lock().unwrap().clone();
+    assert!(sizes.len() > 1 && sizes.iter().all(|size| *size <= 4096), "{sizes:?}");
+    let restored = directory.path().join("restored.db");
+    drop(open(&restored, manual(&memory)));
+    assert_eq!(dump(&restored), dump(&path));
+}

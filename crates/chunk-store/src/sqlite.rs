@@ -267,7 +267,8 @@ impl SqliteStore {
     }
 
     /// Keeps the database file within `bytes`, SQLite's `max_page_count`. A commit that might grow it past that is
-    /// rejected with [`Error::Capacity`] and changes nothing; app commits leave a sixteenth of it to system commits.
+    /// rejected with [`Error::Capacity`] and changes nothing, and so is a new retry context; those and app commits leave
+    /// a sixteenth of it to system commits.
     /// Any other write the limit stops fails with [`Error::Capacity`] too, and so does every commit sharing its
     /// durable write.
     /// # Errors
@@ -488,7 +489,7 @@ impl Storage for SqliteStore {
     }
 
     fn commit_with_jobs(&mut self, commit: Commit, intents: Vec<JobIntent>) -> Result<Outcome> {
-        match self.batch(vec![Request::Commit { commit, intents }]).pop() {
+        match self.batch(vec![Request::Commit { commit, intents, system: false }]).pop() {
             Some(Ok(Reply::Committed(outcome))) => Ok(outcome),
             Some(Err(error)) => Err(error),
             _ => Err(Error::Corrupt("batch reply")),
@@ -502,6 +503,8 @@ impl Storage for SqliteStore {
         let now = retention::now();
         let prune = self.pruned_at.is_none_or(|at| at.elapsed() >= PRUNE_INTERVAL);
         let (schema, retention, limits, max_pages) = (&self.schema, &self.retention, &self.job_limits, self.max_pages);
+        // App writes leave a sixteenth of the database to system commits.
+        let app_pages = max_pages.map(|pages| pages - pages / 16);
         let mut backlog = false;
         let committed = log::write(&self.connection, self.log.as_mut(), &[], |transaction| {
             if prune {
@@ -512,9 +515,10 @@ impl Storage for SqliteStore {
                 transaction.execute_batch("SAVEPOINT chunk_commit")?;
                 let result = match request {
                     Request::Prepare { operation, context } => {
-                        operations::prepare(transaction, &operation, context).map(Reply::Prepared)
+                        operations::prepare(transaction, &operation, context, app_pages).map(Reply::Prepared)
                     }
-                    Request::Commit { commit, intents } => {
+                    Request::Commit { commit, intents, system } => {
+                        let max_pages = if system { max_pages } else { app_pages };
                         // Expired finished jobs must not hold capacity a new job needs.
                         let scheduling = intents.iter().any(|intent| matches!(intent, JobIntent::Schedule(_)));
                         (if scheduling { retention::prune_jobs(transaction, retention, now) } else { Ok(false) })

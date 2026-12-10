@@ -37,7 +37,7 @@ pub(crate) fn write_to(table: &str, id: &str, value: Option<serde_json::Value>) 
 
 /// A commit request for [`Storage::batch`].
 pub(crate) fn request(commit: Commit, intents: Vec<crate::JobIntent>) -> crate::Request {
-    crate::Request::Commit { commit, intents }
+    crate::Request::Commit { commit, intents, system: false }
 }
 
 /// The revision of a committed batch reply.

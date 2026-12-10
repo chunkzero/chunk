@@ -220,7 +220,7 @@ impl Storage for ControlledStore {
                 Request::Prepare { operation, context } => {
                     self.prepare_operation(&operation, context).map(Reply::Prepared)
                 }
-                Request::Commit { commit, intents } => self.commit_with_jobs(commit, intents).map(Reply::Committed),
+                Request::Commit { commit, intents, .. } => self.commit_with_jobs(commit, intents).map(Reply::Committed),
             };
             let stop = result.as_ref().is_err_and(|error| !error.rejected());
             results.push(result);

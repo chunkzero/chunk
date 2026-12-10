@@ -139,9 +139,7 @@ pub(super) fn commit(
         return Ok(outcome);
     }
     let prepared = Prepared::new(&commit, schema)?;
-    if let Some(max_pages) = max_pages {
-        room(connection, max_pages, &commit, prepared.bytes)?;
-    }
+    room(connection, max_pages, prepared.bytes)?;
     let current = super::revision::current(connection)?;
     if current != commit.expected {
         return Err(Error::Conflict { expected: commit.expected, actual: current });
@@ -159,15 +157,14 @@ pub(super) fn commit(
     Ok(Outcome { revision: next, result: commit.result })
 }
 
-/// Refuses a commit of `bytes` that might grow the database past `max_pages`: its documents, their index entries and
-/// its log entry may each take about that much. App commits also leave a sixteenth of the pages to system commits.
-fn room(connection: &Connection, max_pages: u64, commit: &Commit, bytes: usize) -> Result<()> {
+/// Refuses a write of `bytes` that might grow the database past `max_pages`: its rows, their index entries and its log
+/// entry may each take about that much.
+pub(super) fn room(connection: &Connection, max_pages: Option<u64>, bytes: usize) -> Result<()> {
+    let Some(max_pages) = max_pages else { return Ok(()) };
     let pragma = |name| connection.pragma_query_value(None, name, |row| row.get::<_, u64>(0));
     let (pages, free, page) = (pragma("page_count")?, pragma("freelist_count")?, pragma("page_size")?);
-    let system = commit.writes.iter().all(|write| crate::is_system_table(&write.key.table));
-    let reserve = if system { 0 } else { max_pages / 16 };
     let needed = 3 * bytes as u64 / page.max(1) + 8;
-    if pages.saturating_sub(free) + needed + reserve > max_pages {
+    if pages.saturating_sub(free) + needed > max_pages {
         return Err(Error::Capacity);
     }
     Ok(())

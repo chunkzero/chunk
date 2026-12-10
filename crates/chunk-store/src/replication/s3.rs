@@ -185,6 +185,27 @@ impl ObjectStorage for S3 {
         self.run("put", key, async move { store.put(&path, PutPayload::from(bytes)).await.map(|_| ()) })
     }
 
+    /// Uploads more than one part as a multipart upload, aborting it on failure.
+    fn put_parts(&self, key: &str, parts: &mut dyn Iterator<Item = io::Result<Vec<u8>>>) -> io::Result<()> {
+        let first = parts.next().transpose()?.unwrap_or_default();
+        let Some(second) = parts.next().transpose()? else {
+            return self.put(key, first);
+        };
+        let (store, path) = (self.store.clone(), Path::from(key));
+        let mut upload = self.run("put", key, async move { store.put_multipart(&path).await })?;
+        let uploaded = [Ok(first), Ok(second)].into_iter().chain(parts).try_for_each(|part| {
+            let part = upload.put_part(PutPayload::from(part?));
+            self.run("put", key, part)
+        });
+        match uploaded {
+            Ok(()) => self.run("put", key, async move { upload.complete().await.map(|_| ()) }),
+            Err(error) => {
+                let _ = self.run("abort", key, async move { upload.abort().await });
+                Err(error)
+            }
+        }
+    }
+
     fn create(&self, key: &str, bytes: Vec<u8>) -> io::Result<bool> {
         let (store, path) = (self.store.clone(), Path::from(key));
         self.run("create", key, async move {

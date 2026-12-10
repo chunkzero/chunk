@@ -1,6 +1,7 @@
 use std::{
     cell::Cell,
     fs,
+    io::Read,
     path::{Path, PathBuf},
     sync::{Arc, PoisonError},
     time::{Duration, Instant, SystemTime},
@@ -253,9 +254,21 @@ impl Uploader {
         if epoch != self.epoch {
             return Err(Error::Corrupt("snapshot epoch changed"));
         }
-        let snapshot = fs::read(copy)?;
-        self.pace(snapshot.len());
-        self.replication.storage.put(&segment::snapshot_key(self.epoch, sequence), snapshot)?;
+        let (storage, part_bytes) = (self.replication.storage.clone(), self.replication.part_bytes);
+        let key = segment::snapshot_key(self.epoch, sequence);
+        let mut file = fs::File::open(copy)?;
+        let mut parts = std::iter::from_fn(|| {
+            let mut part = Vec::with_capacity(part_bytes);
+            match (&mut file).take(part_bytes as u64).read_to_end(&mut part) {
+                Ok(0) => None,
+                Ok(read) => {
+                    self.pace(read);
+                    Some(Ok(part))
+                }
+                Err(error) => Some(Err(error)),
+            }
+        });
+        storage.put_parts(&key, &mut parts)?;
         Ok(sequence)
     }
 

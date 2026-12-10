@@ -83,6 +83,38 @@ fn commits_past_the_size_limit_are_rejected_while_the_store_stays_usable() {
 }
 
 #[test]
+fn the_reserve_refuses_no_op_mutations_and_retry_contexts_but_not_system_commits() {
+    let (_directory, mut store) = open();
+    let schema = json!({
+        "notes": {"fields": {"text": {"schema": {"type": "string"}}}},
+        "chunk_hosts": {"fields": {"name": {"schema": {"type": "string"}}}},
+    });
+    store.apply_schema(&serde_json::from_value(schema).unwrap()).unwrap();
+    let mut revision = store.snapshot().unwrap().revision.0;
+    for index in 0..16 {
+        let id = format!("n{index}");
+        let note = crate::tests::write_to("notes", &id, Some(json!({"text": "x".repeat(64 * 1024)})));
+        revision = store.commit(commit(&id, revision, vec![note])).unwrap().revision.0;
+    }
+    // Small writes fit the database, but only within its reserve.
+    let pragma = |name| -> u64 { store.connection.pragma_query_value(None, name, |row| row.get(0)).unwrap() };
+    let (pages, page) = (pragma("page_count"), pragma("page_size"));
+    assert!((pages + 16) / 16 > 8, "{pages} pages");
+    store.set_max_bytes((pages + 16) * page).unwrap();
+
+    let no_op = store.commit(commit("no-op", revision, vec![]));
+    assert!(matches!(no_op, Err(Error::Capacity)), "{no_op:?}");
+    let context = RetryContext { deployment: "v1".into(), timestamp: 1, seed: 2 };
+    let prepared = store.prepare_operation(&operation("retry"), context);
+    assert!(matches!(prepared, Err(Error::Capacity)), "{prepared:?}");
+
+    let host = crate::tests::write_to("chunk_hosts", "h", Some(json!({"name": "h"})));
+    let system = Request::Commit { commit: commit("chunk/1/1", revision, vec![host]), intents: vec![], system: true };
+    let results = store.batch(vec![system]);
+    assert_eq!(crate::tests::committed(&results[0]), Revision(revision + 1));
+}
+
+#[test]
 fn storage_contract() {
     let (_directory, mut store) = open();
     crate::tests::snapshots_preserve_point_and_empty_range_reads_across_atomic_changes(&mut store);

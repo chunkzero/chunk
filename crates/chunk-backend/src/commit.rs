@@ -351,7 +351,7 @@ fn system_requests(
             let id = format!("{OPERATION_PREFIX}{}/{revision}", sequence.epoch.0);
             let operation = Operation { id, fingerprint: FINGERPRINT };
             let commit = Commit { expected, operation, writes, result: serde_json::Value::Null };
-            requests.push(Request::Commit { commit, intents: Vec::new() });
+            requests.push(Request::Commit { commit, intents: Vec::new(), system: true });
             replies.push((Revision(revision), reply));
             expected = Revision(revision);
         }
@@ -419,6 +419,7 @@ fn durable(
                     requests.push(Request::Commit {
                         commit: Commit { expected, operation, writes, result: value },
                         intents,
+                        system: false,
                     });
                 }
             }

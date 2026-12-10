@@ -55,6 +55,17 @@ pub trait ObjectStorage: Send + Sync {
     /// Reports transport or storage failures.
     fn put(&self, key: &str, bytes: Vec<u8>) -> io::Result<()>;
 
+    /// Stores `parts`, concatenated, at `key`. Storage that can upload each part as it comes holds only one at a time.
+    /// # Errors
+    /// Reports failures reading `parts`, transport or storage failures.
+    fn put_parts(&self, key: &str, parts: &mut dyn Iterator<Item = io::Result<Vec<u8>>>) -> io::Result<()> {
+        let mut bytes = Vec::new();
+        for part in parts {
+            bytes.extend(part?);
+        }
+        self.put(key, bytes)
+    }
+
     /// Stores `bytes` only if `key` is absent, atomically, reporting whether it did.
     /// # Errors
     /// Reports transport or storage failures.
@@ -128,6 +139,8 @@ pub struct Replication {
     snapshot_bytes: u64,
     retention: Duration,
     fence_interval: Duration,
+    /// The size of each part a snapshot uploads in, which bounds the memory an upload holds.
+    part_bytes: usize,
     /// Bytes per second uploads may average, beyond a one-second burst; unset uploads as fast as storage takes them.
     upload_rate: Option<u64>,
     /// Log bytes not yet uploaded past which the store reports it [lags](ReplicationProgress::lagging).
@@ -137,7 +150,7 @@ pub struct Replication {
 impl Replication {
     /// Uploads within about five seconds of a commit, snapshots after 720
     /// segments or 64 MiB of segments, checks ownership every 10 seconds and
-    /// keeps superseded objects for 7 days. Uploads are unpaced, and the store
+    /// keeps superseded objects for 7 days. Snapshots upload in 8 MiB parts. Uploads are unpaced, and the store
     /// lags once 256 MiB of its log waits for upload.
     #[must_use]
     pub fn new(storage: Arc<dyn ObjectStorage>) -> Self {
@@ -149,6 +162,7 @@ impl Replication {
             snapshot_bytes: 64 * 1024 * 1024,
             retention: Duration::from_hours(7 * 24),
             fence_interval: Duration::from_secs(10),
+            part_bytes: 8 * 1024 * 1024,
             upload_rate: None,
             lag_limit: 256 * 1024 * 1024,
         }

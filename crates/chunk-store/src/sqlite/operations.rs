@@ -2,7 +2,14 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{Error, Operation, Result, RetryContext};
 
-pub(super) fn prepare(connection: &Connection, operation: &Operation, proposed: RetryContext) -> Result<RetryContext> {
+/// Stores `proposed` unless the operation already has a context, refusing a new one that might grow the database past
+/// `max_pages`.
+pub(super) fn prepare(
+    connection: &Connection,
+    operation: &Operation,
+    proposed: RetryContext,
+    max_pages: Option<u64>,
+) -> Result<RetryContext> {
     operation.validate()?;
     if proposed.deployment.is_empty()
         || proposed.deployment.len() > 128
@@ -24,14 +31,11 @@ pub(super) fn prepare(connection: &Connection, operation: &Operation, proposed: 
         }
         return Ok(context);
     }
+    let context = serde_json::to_string(&proposed)?;
+    super::write::room(connection, max_pages, operation.id.len() + operation.fingerprint.len() + context.len())?;
     connection.execute(
         "INSERT INTO _chunk_retry_contexts (operation_id, fingerprint, context, prepared_at) VALUES (?1, ?2, ?3, ?4)",
-        params![
-            operation.id,
-            operation.fingerprint.as_slice(),
-            serde_json::to_string(&proposed)?,
-            super::retention::now()
-        ],
+        params![operation.id, operation.fingerprint.as_slice(), context, super::retention::now()],
     )?;
     Ok(proposed)
 }
