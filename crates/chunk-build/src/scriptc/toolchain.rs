@@ -130,16 +130,31 @@ impl Toolchain {
 }
 
 fn location() -> io::Result<(PathBuf, &'static Platform)> {
-    let name = match (std::env::consts::OS, std::env::consts::ARCH) {
+    let platform = platform(std::env::consts::OS, std::env::consts::ARCH)?;
+    let cache = dirs::cache_dir().ok_or_else(|| io::Error::other("no cache directory for the scriptc toolchain"))?;
+    Ok((cache.join("chunk/scriptc").join(format!("{VERSION}-{}", platform.name)), platform))
+}
+
+fn platform(os: &str, arch: &str) -> io::Result<&'static Platform> {
+    let name = match (os, arch) {
         ("linux", "x86_64") => "linux-x64-gnu",
         ("linux", "aarch64") => "linux-arm64-gnu",
         ("macos", "x86_64") => "darwin-x64",
         ("macos", "aarch64") => "darwin-arm64",
-        (os, arch) => return Err(io::Error::other(format!("scriptc has no toolchain for {os} on {arch}"))),
+        ("windows", _) => {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "backend builds need Linux or macOS; on Windows, run chunk in WSL",
+            ));
+        }
+        (os, arch) => {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!("backend builds need Linux or macOS on x86_64 or aarch64, not {os} on {arch}"),
+            ));
+        }
     };
-    let platform = PLATFORMS.iter().find(|platform| platform.name == name).expect("every host name is pinned");
-    let cache = dirs::cache_dir().ok_or_else(|| io::Error::other("no cache directory for the scriptc toolchain"))?;
-    Ok((cache.join("chunk/scriptc").join(format!("{VERSION}-{name}")), platform))
+    Ok(PLATFORMS.iter().find(|platform| platform.name == name).expect("every host name is pinned"))
 }
 
 /// Where an artifact comes from, what it must hash to, and which of its files are kept.
@@ -321,7 +336,7 @@ fn make_executable(_: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Hash, Hasher};
+    use super::{Hash, Hasher, platform};
 
     #[test]
     fn downloads_must_match_their_pinned_hash() {
@@ -333,5 +348,13 @@ mod tests {
         let mut hasher = Hasher::new(Hash::Sha256(expected));
         hasher.update(b"hellO");
         assert_eq!(hasher.verify("hellO").unwrap_err().kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn windows_hosts_are_pointed_at_wsl() {
+        assert_eq!(platform("macos", "aarch64").unwrap().name, "darwin-arm64");
+        let error = platform("windows", "x86_64").err().unwrap();
+        assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
+        assert!(error.to_string().contains("WSL"));
     }
 }
