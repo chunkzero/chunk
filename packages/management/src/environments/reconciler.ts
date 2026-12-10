@@ -167,8 +167,8 @@ export interface Reconciler {
    * sweep of untracked machines when omitted, and resolves once they have all settled. Runs share a pool of
    * `options.concurrency`, and an environment never has two at once, so a slow or failing environment holds up only its
    * own. Each environment's failed and releasing requests are torn down by runs in a pool of their own, so a request
-   * released while the environment's run waits on a provider call, such as core's suspension, is torn down at once.
-   * Rejects with `Superseded` when a run was superseded.
+   * released while the environment's run waits on a provider call, such as a JVM machine's suspension, is torn down at
+   * once. Rejects with `Superseded` when a run was superseded.
    */
   pass(epoch: bigint, environmentIds?: string[]): Promise<void>;
   /** Resolves once no run is scheduled or under way. */

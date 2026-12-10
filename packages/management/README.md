@@ -180,8 +180,9 @@ due wake alarm starts core again as a new process, which releases the JVM machin
 
 Several management processes may share a database; the one holding the reconciler's advisory lock leads, and a new
 leader fences the old one's writes. The leader works on up to `CHUNK_RECONCILE_CONCURRENCY` environments at once, one
-operation per environment, and tears down released machines alongside those operations, so core's suspension never waits
-on its own releases. It gives up on a provider call after its timeout and observes the machines again on the next pass.
+operation per environment, and tears down released machines alongside those operations, so an environment going to sleep
+never waits on its own releases. It gives up on a provider call after its timeout and observes the machines again on the
+next pass.
 
 **Providers.** The package exports `start(config, extensions)` from `src/index.ts`. An install can plug in its own
 provider (`Provider` in `src/providers/provider.ts`, including `ensureRunner`, which places function runners), extra
