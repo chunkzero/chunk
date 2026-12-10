@@ -219,6 +219,9 @@ impl Supervisor {
                 slot.process = Some(running);
                 slot.message.clear();
                 slot.measured = None;
+                // A predecessor's readings must not count against the new process.
+                slot.resident_bytes = 0;
+                slot.cpu_micros = 0;
             }
             Err(error) => {
                 tracing::warn!(core = environment, %error, "core didn't start");
