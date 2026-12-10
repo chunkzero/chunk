@@ -5,7 +5,7 @@ name: Backend platforms
 
 on:
   push:
-    branches: [main]
+    branches: [main, ci/scriptc-platforms]
     paths: &paths
       - .github/workflows/backend-platforms.yml
       - crates/chunk-build/**
