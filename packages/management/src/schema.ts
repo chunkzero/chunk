@@ -447,6 +447,8 @@ export const capacityRequests = pgTable(
 /** Identifies this install to the provider, which labels every machine and volume it creates with it. One row. */
 export const installation = pgTable("installation", {
   id: text().primaryKey(),
+  /** The sealed key function runners check cores' credentials with; set on first use. */
+  runner_key: bytea(),
 });
 
 /**

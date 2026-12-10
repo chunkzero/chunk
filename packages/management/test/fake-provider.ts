@@ -1,4 +1,4 @@
-import type { Machine, MachineSpec, Provider } from "../src/providers/provider.ts";
+import type { Machine, MachineSpec, Provider, RunnerSpec } from "../src/providers/provider.ts";
 
 type Method = "creating" | "create" | "start" | "suspend" | "status" | "destroy";
 
@@ -16,6 +16,8 @@ export function fakeProvider() {
   /** Volume names by the machine name they were created for. */
   const volumes = new Map<string, string[]>();
   const boots = new Map<string, number>();
+  /** The runner spec each environment last ensured. */
+  const runners = new Map<string, RunnerSpec>();
   const hooks: Partial<Record<Method, ((name: string) => Promise<void> | void) | undefined>> = {};
   let nextId = 1;
   let nextAddress = 2;
@@ -88,6 +90,10 @@ export function fakeProvider() {
         .filter((name) => !machines.has(name))
         .map((name): Machine => ({ id: "", name, state: "missing", addresses: [] })),
     ],
+    async ensureRunner(environmentId, spec) {
+      runners.set(environmentId, spec);
+      return `http://runner:${spec.port}`;
+    },
   };
-  return { provider, machines, volumes, boots, hooks, behaviour };
+  return { provider, machines, volumes, boots, hooks, behaviour, runners };
 }

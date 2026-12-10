@@ -2,7 +2,7 @@ import type { Provider } from "./provider.ts";
 
 /** How long the reconciler waits for provider calls, in milliseconds. */
 export interface ProviderTimeouts {
-  /** For `create` and `start`. */
+  /** For `create`, `start` and `ensureRunner`. */
   startMs: number;
   /** For every other call. */
   callMs: number;
@@ -51,5 +51,7 @@ export function boundedProvider(provider: Provider, timeouts: ProviderTimeouts, 
     find: (name) => bound("find", callMs, () => provider.find(name)),
     destroy: (name, options) => bound("destroy", callMs, () => provider.destroy(name, options)),
     list: () => bound("list", callMs, () => provider.list()),
+    ensureRunner: (environmentId, spec) =>
+      bound("ensureRunner", startMs, () => provider.ensureRunner(environmentId, spec)),
   };
 }

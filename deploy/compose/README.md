@@ -51,6 +51,10 @@ services:
       CHUNK_MACHINE_SUSPEND_AFTER_SECONDS: "600"
 ```
 
+Environments run their backend functions in process. Management can run them on a shared
+[function runner](../../crates/chunk-runner/README.md) instead (`CHUNK_MACHINE_FUNCTION_RUNNER`), but on one host that
+only adds a hop: the runner shares the host's CPUs with the cores it would serve.
+
 An S3-compatible bucket for release archives (the `CHUNK_RELEASE_STORE_*` variables) and log storage (the
 `CHUNK_LOG_STORE_*` variables) are added the same way.
 
@@ -129,5 +133,7 @@ done
 docker compose down
 ```
 
-With Podman, write `podman` for `docker`. Add `-v` to `compose down` only once no environment remains: it deletes the
-database and stored releases, including the install ID that management uses to recognize and clean up its own machines.
+If you turned on the function runner, also `docker rm -f` the `chunk-runner-*` container before `compose down`, since it
+keeps the network in use too. With Podman, write `podman` for `docker`. Add `-v` to `compose down` only once no
+environment remains: it deletes the database and stored releases, including the install ID that management uses to
+recognize and clean up its own machines.

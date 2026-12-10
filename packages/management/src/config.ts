@@ -46,6 +46,8 @@ export interface Machines {
   offlineLogins: boolean;
   /** How long an environment stays idle before it sleeps, until a player logs in; unset, environments never sleep. */
   suspendAfterSeconds: number | undefined;
+  /** Runs backend functions on function runners the provider places, instead of in each core. */
+  functionRunner: boolean;
   /** How many environments the reconciler works on at once. */
   concurrency: number;
   /** How long the reconciler waits for each provider call. */
@@ -138,6 +140,7 @@ function machinesOf(env: Env, publicUrl: string): Machines | undefined {
     suspendAfterSeconds: env.CHUNK_MACHINE_SUSPEND_AFTER_SECONDS
       ? positive(env, "CHUNK_MACHINE_SUSPEND_AFTER_SECONDS", 0)
       : undefined,
+    functionRunner: env.CHUNK_MACHINE_FUNCTION_RUNNER === "1",
     concurrency: positive(env, "CHUNK_RECONCILE_CONCURRENCY", 8),
     timeouts: {
       startMs: positive(env, "CHUNK_PROVIDER_START_TIMEOUT_SECONDS", 120) * 1000,

@@ -2,7 +2,7 @@ import { isIP, isIPv6 } from "node:net";
 
 import { sha256 } from "../crypto.ts";
 import { Workload } from "../gen/chunk/management/v1/environment_pb.ts";
-import { cpusFor, type MachineSpec } from "../providers/provider.ts";
+import { cpusFor, type MachineSpec, type RunnerSpec } from "../providers/provider.ts";
 import type { CapacityRow } from "./capacity.ts";
 
 /** How machines are built for environments. */
@@ -63,8 +63,32 @@ function gatewayEnv(options: MachineOptions): Record<string, string> {
   };
 }
 
+/** The port function runners serve cores on. */
+const runnerPort = 25570;
+
+/** A function runner, which checks cores' credentials with `key`. */
+export function runnerSpec(options: MachineOptions, key: string): RunnerSpec {
+  return {
+    image: options.image,
+    command: ["/usr/local/bin/chunk-runner"],
+    env: { CHUNK_RUNNER_KEY: key, CHUNK_RUNNER_BIND: `0.0.0.0:${runnerPort}` },
+    port: runnerPort,
+  };
+}
+
+/** Where core runs its backend functions, when not in process. */
+export interface FunctionRunner {
+  endpoint: string;
+  credential: string;
+}
+
 /** Core keeps its data volume and is restarted by the host. */
-export function coreMachineSpec(options: MachineOptions, environmentId: string, token: string): MachineSpec {
+export function coreMachineSpec(
+  options: MachineOptions,
+  environmentId: string,
+  token: string,
+  runner?: FunctionRunner,
+): MachineSpec {
   return {
     name: coreMachineName(environmentId),
     image: options.image,
@@ -75,6 +99,9 @@ export function coreMachineSpec(options: MachineOptions, environmentId: string, 
       CHUNK_ENVIRONMENT_TOKEN: token,
       CHUNK_CORE_BIND: `[::]:${options.corePort}`,
       ...(options.suspendAfterSeconds ? { CHUNK_SUSPEND_AFTER_SECONDS: String(options.suspendAfterSeconds) } : {}),
+      ...(runner
+        ? { CHUNK_FUNCTION_RUNNER: runner.endpoint, CHUNK_FUNCTION_RUNNER_CREDENTIAL: runner.credential }
+        : {}),
       ...gatewayEnv(options),
     },
     memoryMib: options.coreMemoryMib,

@@ -11,6 +11,7 @@ import { deriveKeys } from "./crypto.ts";
 import { connect, migrate } from "./db.ts";
 import type { Deps } from "./deps.ts";
 import { startReconciler } from "./environments/reconciler.ts";
+import { runnerKey } from "./environments/runner.ts";
 import { type LogStoreIssuer, logStoreIssuer } from "./logstore/issuer.ts";
 import { dockerProvider, socketPathFrom } from "./providers/docker.ts";
 import type { Provider } from "./providers/provider.ts";
@@ -122,7 +123,8 @@ export async function start(config: Config, extensions: Extensions = {}) {
       const provider =
         extensions.provider?.(deps, installId) ??
         dockerProvider({ socketPath: socketPathFrom(machines.dockerHost), network: machines.network, installId });
-      reconciler = startReconciler(deps, { ...machines, provider }, config.databaseUrl);
+      const key = machines.functionRunner ? await runnerKey(db, keys) : undefined;
+      reconciler = startReconciler(deps, { ...machines, provider, runnerKey: key }, config.databaseUrl);
     }
     stopExtensions = await extensions.start?.(deps);
     server = Bun.serve({

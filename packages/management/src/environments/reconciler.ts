@@ -18,8 +18,11 @@ import {
   coreHostOf,
   coreMachineName,
   coreMachineSpec,
+  type FunctionRunner,
   type MachineOptions,
+  runnerSpec,
 } from "./machines.ts";
+import { runnerCredential } from "./runner.ts";
 import { keyedPool, type RetryBackoff, retryBackoff } from "./scheduling.ts";
 import { advanceRevision } from "./store.ts";
 
@@ -31,6 +34,8 @@ export interface ReconcilerOptions extends MachineOptions {
   timeouts: ProviderTimeouts;
   /** How long a capacity request retries transient provider failures before it fails. */
   capacityRetryMs: number;
+  /** The key function runners check cores' credentials with; unset, cores run backend functions in process. */
+  runnerKey?: string | undefined;
 }
 
 const environmentColumns = {
@@ -324,8 +329,17 @@ async function runCore(run: Run, environment: EnvironmentRow, active: CapacityRo
   const { provider } = options;
   const id = environment.id;
   const thisEnvironment = eq(environments.id, id);
+  // Ensured on every run, like core's own machine, so a runner that went away is brought back.
+  const runner =
+    options.runnerKey === undefined
+      ? undefined
+      : {
+          endpoint: await provider.ensureRunner(id, runnerSpec(options, options.runnerKey)),
+          credential: runnerCredential(options.runnerKey, id),
+        };
   const observed = environment.machine_id ? await provider.status(environment.machine_id) : undefined;
-  let core = observed && observed.state !== "missing" ? observed : await createCore(deps, options, fenced, environment);
+  let core =
+    observed && observed.state !== "missing" ? observed : await createCore(deps, options, fenced, environment, runner);
   if (!core) return;
 
   const idle =
@@ -516,7 +530,13 @@ async function isolated<T>(retries: RetryBackoff, key: string, what: string, cal
  * Creates core's machine with the environment's token, issuing one first. Returns the machine once saved; one the
  * environment's deletion outran is destroyed, or swept when that fails.
  */
-async function createCore(deps: Deps, options: ReconcilerOptions, fenced: Fence, environment: EnvironmentRow) {
+async function createCore(
+  deps: Deps,
+  options: ReconcilerOptions,
+  fenced: Fence,
+  environment: EnvironmentRow,
+  runner: FunctionRunner | undefined,
+) {
   const { keys } = deps;
   const context = `machine-token/${environment.id}`;
   // The token is saved before the machine exists, so a retry after a crash builds the same machine, and in the same
@@ -536,7 +556,7 @@ async function createCore(deps: Deps, options: ReconcilerOptions, fenced: Fence,
   });
   if (!sealed) return undefined;
   const token = new TextDecoder().decode(await keys.cipher.open(sealed, context));
-  const machine = await options.provider.create(coreMachineSpec(options, environment.id, token));
+  const machine = await options.provider.create(coreMachineSpec(options, environment.id, token, runner));
   const saved = await fenced((tx) =>
     tx.update(environments).set({ machine_id: machine.id }).where(notDeleting).returning({ id: environments.id }),
   );

@@ -20,6 +20,15 @@ own. Modules are cached by SHA-256 across streams, but a stream may invoke only 
 hash doesn't let another tenant run a module. The link carries the secrets actions read, so, like core's other links, it
 belongs on a private, encrypted network.
 
+## Deployment
+
+The runner is the [environment image](../chunk-environment/README.md#container-image)'s `chunk-runner` command. With
+`CHUNK_MACHINE_FUNCTION_RUNNER=1`, [management](../../packages/management/README.md#machines) has its provider run
+runners, generates and keeps the key, and gives each core the runner's endpoint and the environment's credential as
+`CHUNK_FUNCTION_RUNNER` and `CHUNK_FUNCTION_RUNNER_CREDENTIAL`. The Docker provider runs one runner per install; another
+provider may place them however it likes, such as one next to each group of cores. A single environment gains nothing
+from a separate runner, so [`deploy/compose`](../../deploy/compose/README.md) and `chunk dev` run functions in process.
+
 ## Limits
 
 | Variable                                 | Default         | Meaning                                                                          |

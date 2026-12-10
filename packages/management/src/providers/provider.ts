@@ -43,9 +43,25 @@ export interface Provider {
   destroy(name: string, options?: { id: string }): Promise<void>;
   /**
    * Every machine this install created, with the name it was created under. A name only volumes are left under, such as
-   * one whose create was cut short before its machine existed, is listed as a `missing` machine with no ID.
+   * one whose create was cut short before its machine existed, is listed as a `missing` machine with no ID. Function
+   * runners are the provider's own and not listed.
    */
   list(): Promise<Machine[]>;
+  /**
+   * Makes sure a function runner built from `spec` is running where environment `environmentId`'s core reaches it, and
+   * returns its private endpoint, `http://<host>:<port>`. The provider names, places and sizes runners, and may share
+   * one among many environments; it keeps each running for as long as it likes, and must keep the endpoint it returns
+   * for an environment stable, since core reads it only when it starts.
+   */
+  ensureRunner(environmentId: string, spec: RunnerSpec): Promise<string>;
+}
+
+/** A function runner: the environment image's `chunk-runner`, which serves cores on `port`. */
+export interface RunnerSpec {
+  image: string;
+  command: string[];
+  env: Record<string, string>;
+  port: number;
 }
 
 export interface MachineSpec {

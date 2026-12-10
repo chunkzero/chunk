@@ -1,4 +1,5 @@
-# The environment image. Build from the repository root: `just image`.
+# The environment image: core and gateway machines run its default command, function runners `chunk-runner`.
+# Build from the repository root: `just image`.
 ARG RUST_VERSION=1.98.1
 
 FROM docker.io/library/rust:${RUST_VERSION}-trixie AS build
@@ -17,23 +18,23 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target,sharing=locked \
     find crates proto -type f -exec touch {} + \
-    && cargo build --release --locked -p chunk-environment \
-    && cp target/release/chunk-environment /usr/local/bin/ \
+    && cargo build --release --locked -p chunk-environment -p chunk-runner \
+    && cp target/release/chunk-environment target/release/chunk-runner /usr/local/bin/ \
     && mkdir /data
 
 FROM gcr.io/distroless/cc-debian13:nonroot
 ARG VERSION
 ARG REVISION
 LABEL org.opencontainers.image.title="chunk-environment" \
-      org.opencontainers.image.description="Environment process running the core and gateway services" \
+      org.opencontainers.image.description="Environment process running the core and gateway services, and the function runner" \
       org.opencontainers.image.source="https://github.com/chunkzero/chunk" \
       org.opencontainers.image.licenses="FSL-1.1-MIT" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
-COPY --from=build /usr/local/bin/chunk-environment /usr/local/bin/chunk-environment
+COPY --from=build /usr/local/bin/chunk-environment /usr/local/bin/chunk-runner /usr/local/bin/
 COPY --from=build --chown=65532:65532 /data /data
 ENV CHUNK_STATE=/data
 VOLUME /data
-# The gateway's player port. Control binds loopback.
-EXPOSE 25565
-ENTRYPOINT ["/usr/local/bin/chunk-environment"]
+# The gateway's player port, and the function runner's. Control binds loopback.
+EXPOSE 25565 25570
+CMD ["/usr/local/bin/chunk-environment"]

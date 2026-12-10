@@ -105,8 +105,10 @@ SIGTERM or SIGINT stops the gateway, then control and its JVMs, then the backend
 ## Container image
 
 `just image` builds `chunk-environment:<workspace version>` from `Dockerfile` with Podman or Docker. The image runs as a
-non-root user, sets `CHUNK_STATE=/data` on a volume, and exposes the gateway's port, 25565. Management starts it for
-core and gateway machines; see [`deploy/compose`](../../deploy/compose/README.md).
+non-root user, sets `CHUNK_STATE=/data` on a volume, and exposes the gateway's port, 25565. Its default command is
+`chunk-environment`, which management starts for core and gateway machines; see
+[`deploy/compose`](../../deploy/compose/README.md). With `/usr/local/bin/chunk-runner` as the command, the same image
+runs a [function runner](../chunk-runner/README.md) on port 25570.
 
 ## Testing
 

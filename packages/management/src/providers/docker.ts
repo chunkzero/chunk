@@ -25,6 +25,8 @@ const apiPrefix = "/v1.44";
 const installLabel = "chunk.install";
 const machineLabel = "chunk.machine";
 const stopTimeoutSeconds = 10;
+/** Room for the runner's default 64 instances at its 48 MiB module memory limit, plus its module cache. */
+const runnerMemoryMib = 4096;
 
 type Labels = Record<string, string> | null | undefined;
 
@@ -57,8 +59,12 @@ export function socketPathFrom(dockerHost: string): string {
   return url.pathname;
 }
 
-/** Runs machines as containers through the Docker Engine API, which Podman also serves. */
+/**
+ * Runs machines as containers through the Docker Engine API, which Podman also serves. Every environment shares one
+ * function runner, `chunk-runner-<install ID>`, created when the first core needs it and restarted by the engine.
+ */
 export function dockerProvider({ socketPath, network, installId }: DockerProviderOptions): Provider {
+  const runnerName = `chunk-runner-${installId}`;
   const call = async (
     method: string,
     path: string,
@@ -181,7 +187,7 @@ export function dockerProvider({ socketPath, network, installId }: DockerProvide
     return call("POST", `/containers/create?${new URLSearchParams({ name: spec.name })}`, { body, allow: [404] });
   };
 
-  return {
+  const provider: Provider = {
     async create(spec) {
       const found = await named(spec.name);
       if (found) return adopt(spec, found);
@@ -249,7 +255,7 @@ export function dockerProvider({ socketPath, network, installId }: DockerProvide
       const response = await call("GET", `/containers/json?${new URLSearchParams({ all: "true", filters })}`);
       const containers = (await response.json()) as Summary[];
       const machines = containers
-        .filter((container) => owned(container.Labels))
+        .filter((container) => owned(container.Labels) && container.Labels?.[machineLabel] !== runnerName)
         .map((container) =>
           machine(
             container.Id,
@@ -267,7 +273,26 @@ export function dockerProvider({ socketPath, network, installId }: DockerProvide
       }
       return machines;
     },
+
+    async ensureRunner(_environmentId, { image, command, env, port }) {
+      const runner = await provider.create({
+        name: runnerName,
+        image,
+        command,
+        env,
+        memoryMib: runnerMemoryMib,
+        // Unbounded, since it runs every environment's functions.
+        cpus: 0,
+        labels: { "chunk.workload": "runner" },
+        volumes: [],
+        restart: true,
+      });
+      if (runner.state !== "running") await provider.start(runner.id);
+      // By name, which the network resolves to the runner's address even after it restarts with another.
+      return `http://${runnerName}:${port}`;
+    },
   };
+  return provider;
 }
 
 function stateOf(status: string): MachineState {
