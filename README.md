@@ -23,8 +23,10 @@ the `chunk.sync.v1` gRPC protocol, whose contracts live in `proto/`. It is game-
 adds (profiles, resource packs, commands) is `chunk.minecraft.v1`. `chunk dev` runs all of it on one machine. When
 self-hosted, one fleet of [gateways](crates/chunk-proxy/README.md) serves every environment, routing each connection by
 hostname with the routes the [management service](packages/management/README.md) streams it. Management stores releases,
-deploys them, and reconciles each environment's machines through a provider. It can suspend idle environments, which a
-gateway wakes when a player logs in.
+deploys them, and runs environments through a provider: each core is a process on a shared machine, a
+[cell](crates/chunk-cell/README.md), next to a shared function runner, and each environment's JVMs get machines of their
+own. An idle environment sleeps: its core stops but keeps its data on the cell, and a gateway wakes it when a player
+logs in.
 
 ## Getting started
 
@@ -55,8 +57,8 @@ the SDK.
 ## Self-hosting
 
 [`deploy/compose`](deploy/compose/README.md) runs Postgres, management with its dashboard, and a gateway on one Docker
-or Podman host; management starts each environment's machines there. Its README covers setup and security, and deploying
-with `chunk deploy`.
+or Podman host; management starts the cell, the function runner and each environment's JVMs there. Its README covers
+setup and security, and deploying with `chunk deploy`.
 
 ## Development
 
