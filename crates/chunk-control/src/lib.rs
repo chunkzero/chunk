@@ -385,6 +385,17 @@ impl From<chunk_backend::Error> for Error {
 #[cfg(test)]
 mod tests;
 
+/// Runs `work`, which blocks on storage or on other writers, without stalling the async runtime: on a multi-threaded
+/// runtime, the worker first hands its other tasks to another thread.
+fn blocking<T>(work: impl FnOnce() -> T) -> T {
+    match tokio::runtime::Handle::try_current() {
+        Ok(runtime) if runtime.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(work)
+        }
+        _ => work(),
+    }
+}
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

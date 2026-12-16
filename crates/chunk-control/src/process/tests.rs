@@ -133,6 +133,41 @@ async fn jvms_learn_the_machines_private_address_the_environments_name_and_their
     assert!(host.release(&id).await.unwrap());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn authentication_does_not_wait_for_a_launch_reading_its_artifact() {
+    let directory = tempfile::tempdir().unwrap();
+    let java = directory.path().join("java");
+    std::fs::write(&java, "#!/bin/sh\nexec sleep 60\n").unwrap();
+    std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut artifact = crate::tests::test_app();
+    let jar = manifest_jar("Manifest-Version: 1.0\r\n\r\n");
+    artifact.sha256 = format!("{:x}", Sha256::digest(&jar));
+    // Reading the artifact blocks until the test writes it, as a slow disk would.
+    let path = unpacked(&directory).join(&artifact.jar);
+    assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
+    let release = release(artifact);
+    let host = Arc::new(host(directory.path(), java));
+    host.configure("http://127.0.0.1:1".into()).unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let launching = tokio::task::spawn_blocking({
+        let (host, id, release) = (host.clone(), id.clone(), release.clone());
+        move || host.launch(&id, &release, "bridge", "local")
+    });
+    while !host.processes.lock().unwrap().launching.contains(&id) {
+        sleep(Duration::from_millis(5)).await;
+    }
+    assert!(host.authenticate("unknown").is_none());
+    // The launch under way is this host's own: neither another launch nor an unowned one.
+    assert!(host.launch(&id, &release, "bridge", "local").unwrap().is_none());
+    assert!(!host.stopped(&id));
+    assert!(!host.unresolved(&id));
+    assert!(!host.release(&id).await.unwrap());
+    std::fs::write(&path, &jar).unwrap();
+    let process = launching.await.unwrap().unwrap().unwrap();
+    assert_eq!(host.authenticate(&process.token), Some(id.clone()));
+    assert!(host.release(&id).await.unwrap());
+}
+
 async fn assert_stopped_hosts_are_pruned(host: &ProcessHost, retained: &str, unconfirmed: &str) {
     // The unconfirmed launch's JVM may still run.
     assert!(matches!(host.shutdown().await, Err(Error::Unresolved(_))));

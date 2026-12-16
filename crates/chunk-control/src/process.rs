@@ -27,6 +27,8 @@ pub struct ProcessHost {
 #[derive(Default)]
 struct Processes {
     running: BTreeMap<String, Arc<Process>>,
+    /// Launches reserved under the lock whose artifact checks, records and spawn run outside it.
+    launching: BTreeSet<String>,
     failed: BTreeSet<String>,
     /// Set by shutdown, which then stops the running processes; no launch may start after it.
     stopping: bool,
@@ -69,39 +71,60 @@ impl ProcessHost {
         uuid::Uuid::parse_str(id).map_err(|_| Error::Invalid("invalid host ID"))?;
         Ok(self.config.directory.join(id).with_extension(extension))
     }
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Processes>> {
+        self.processes.lock().map_err(|_| Error::Unresolved("host poisoned"))
+    }
     fn process(&self, id: &str) -> Result<Option<Arc<Process>>> {
-        Ok(self.processes.lock().map_err(|_| Error::Unresolved("host poisoned"))?.running.get(id).cloned())
+        Ok(self.lock()?.running.get(id).cloned())
     }
     /// The process running `id`, launching it if `id` never launched. `None` while a launch this host does not own
-    /// may still run.
+    /// may still run, or while another caller's launch of `id` is under way.
     fn launch(&self, id: &str, release: &Release, app: &str, profile: &str) -> Result<Option<Arc<Process>>> {
-        let mut processes = self.processes.lock().map_err(|_| Error::Unresolved("host poisoned"))?;
-        if let Some(process) = processes.running.get(id) {
-            if process.identity.deployment != release.deployment.deployment
-                || process.identity.app != app
-                || process.identity.profile != profile
-            {
-                return Err(Error::Invalid("host binding changed"));
+        {
+            let mut processes = self.lock()?;
+            if let Some(process) = processes.running.get(id) {
+                if process.identity.deployment != release.deployment.deployment
+                    || process.identity.app != app
+                    || process.identity.profile != profile
+                {
+                    return Err(Error::Invalid("host binding changed"));
+                }
+                return Ok(Some(process.clone()));
             }
-            return Ok(Some(process.clone()));
+            if processes.launching.contains(id) {
+                return Ok(None);
+            }
+            if processes.failed.contains(id) || self.path(id, "exit")?.try_exists()? {
+                return Err(Error::Stopped);
+            }
+            if self.path(id, "launch")?.try_exists()? {
+                return Ok(None);
+            }
+            if processes.stopping {
+                return Err(Error::Stopped);
+            }
+            processes.launching.insert(id.into());
         }
-        if processes.failed.contains(id) || self.path(id, "exit")?.try_exists()? {
-            return Err(Error::Stopped);
-        }
-        if self.path(id, "launch")?.try_exists()? {
-            return Ok(None);
-        }
-        if processes.stopping {
-            return Err(Error::Stopped);
-        }
-        match self.start(id, release, app, profile) {
-            Ok(process) => {
+        // The reservation excludes other launches of `id`, so the artifact checks, the records' syncs and the spawn
+        // run without the registry, which every JVM's authentication reads.
+        let started = crate::blocking(|| self.start(id, release, app, profile));
+        let mut processes = self.lock()?;
+        processes.launching.remove(id);
+        match started {
+            Ok((process, gate)) => {
                 processes.running.insert(id.into(), process.clone());
+                drop(processes);
+                // The JVM starts, and so can register, only once its process is in the registry. Closing the gate
+                // unopened ends the JVM's shell instead, which its process reports as an exit.
+                if let Err(error) = gate.open() {
+                    tracing::warn!(%error, host = id, "cannot start the launched JVM");
+                }
                 Ok(Some(process))
             }
             Err(error) => {
-                // No JVM started, and the launch lock excludes another attempt for this ID.
+                // No JVM started, and `failed` excludes another attempt for this ID.
                 processes.failed.insert(id.into());
+                drop(processes);
                 if let Err(persist) = self.record_exit(id, b"launch failed") {
                     tracing::error!(%persist, host = id, "cannot persist failed JVM launch");
                 }
@@ -116,7 +139,8 @@ impl ProcessHost {
         exit.sync_all()?;
         Ok(())
     }
-    fn start(&self, id: &str, release: &Release, app: &str, profile: &str) -> Result<Arc<Process>> {
+    /// Verifies the app, records the launch and spawns its JVM behind a gate, which starts the JVM once opened.
+    fn start(&self, id: &str, release: &Release, app: &str, profile: &str) -> Result<(Arc<Process>, Gate)> {
         let endpoint = self.endpoint.get().ok_or(Error::Unresolved("control not listening"))?;
         let deployment = &release.deployment;
         let artifact = release.apps.get(app).ok_or(Error::Invalid("unknown app"))?;
@@ -159,7 +183,7 @@ impl ProcessHost {
         // re-attach after a restart. The JVM inherits the marker's lock, and control's handle closes once the spawn
         // returns, so only the JVM holds the lock.
         let marker = self.record_launch(id, &LaunchRecord::of(&process.identity, &process.token, endpoint))?;
-        let (gate, mut open) = io::pipe()?;
+        let (gate, open) = io::pipe()?;
         let child = (|| {
             let log = chunk_service::private_file(&log_path)?;
             let mut command = Command::new("/bin/sh");
@@ -205,13 +229,11 @@ impl ProcessHost {
         let recorded = child
             .id()
             .ok_or(Error::Unresolved("the JVM exited before it started"))
-            .and_then(|pid| pid::record(&pid_path, pid))
-            .and_then(|()| Ok(open.write_all(b"\n")?));
+            .and_then(|pid| pid::record(&pid_path, pid));
         if let Err(error) = recorded {
             let _ = child.start_kill();
             return Err(error);
         }
-        drop(open);
         let owned = process.clone();
         tokio::spawn(async move {
             match own_child(child, &owned).await {
@@ -224,7 +246,7 @@ impl ProcessHost {
                 Err(error) => tracing::error!(%error, "JVM exit is unconfirmed"),
             }
         });
-        Ok(process)
+        Ok((process, Gate(open)))
     }
     /// Host IDs with a record of `extension`.
     fn recorded(&self, extension: &str) -> Result<BTreeSet<String>> {
@@ -325,10 +347,16 @@ impl ProcessHost {
     pub async fn shutdown(&self) -> Result<()> {
         // Read before the running processes: adoption moves a launch from unowned to running, so it can't escape both.
         let unowned = self.unowned()?;
-        let ids: Vec<_> = {
-            let mut processes = self.processes.lock().map_err(|_| Error::Unresolved("host poisoned"))?;
-            processes.stopping = true;
-            processes.running.keys().cloned().collect()
+        // Launches reserved before `stopping` was set finish outside the lock, and are stopped with the rest.
+        let ids: Vec<_> = loop {
+            {
+                let mut processes = self.lock()?;
+                processes.stopping = true;
+                if processes.launching.is_empty() {
+                    break processes.running.keys().cloned().collect();
+                }
+            }
+            sleep(Duration::from_millis(25)).await;
         };
         let mut result = Ok(());
         for id in ids {
@@ -424,8 +452,9 @@ impl Host for ProcessHost {
         self.validate_endpoint(&registration)?;
         let identity = registration.identity.clone();
         let id = identity.host.clone();
-        let mut processes = self.processes.lock().map_err(|_| Error::Unresolved("host poisoned"))?;
+        let mut processes = self.lock()?;
         if processes.running.contains_key(&id)
+            || processes.launching.contains(&id)
             || processes.failed.contains(&id)
             || !self.path(&id, "launch")?.try_exists()?
             || self.path(&id, "exit")?.try_exists()?
@@ -455,10 +484,14 @@ impl Host for ProcessHost {
             return Ok(true);
         }
         let process = {
-            let processes = self.processes.lock().map_err(|_| Error::Unresolved("host poisoned"))?;
+            let processes = self.lock()?;
             if let Some(process) = processes.running.get(id) {
                 process.clone()
             } else {
+                // Its process joins the registry once the launch finishes.
+                if processes.launching.contains(id) {
+                    return Ok(false);
+                }
                 if self.path(id, "exit")?.is_file() {
                     return Ok(true);
                 }
@@ -466,7 +499,7 @@ impl Host for ProcessHost {
                 if self.path(id, "launch")?.try_exists()? {
                     return Ok(false);
                 }
-                // Launch holds this same lock and checks the exit record before spawning.
+                // Launch checks the exit record under this same lock before it reserves the ID.
                 self.record_exit(id, b"never launched")?;
                 return Ok(true);
             }
@@ -485,8 +518,10 @@ impl Host for ProcessHost {
         Ok(self.exits(id, Duration::from_secs(12)).await)
     }
     fn unresolved(&self, id: &str) -> bool {
-        // A marker that cannot be looked up may exist.
-        self.process(id).ok().flatten().is_none()
+        // A marker that cannot be looked up may exist. This host's own launches, finished or not, are owned.
+        self.processes
+            .lock()
+            .is_ok_and(|processes| !processes.running.contains_key(id) && !processes.launching.contains(id))
             && self.path(id, "launch").is_ok_and(|path| path.try_exists().unwrap_or(true))
             && !self.stopped(id)
     }
@@ -504,6 +539,9 @@ impl Host for ProcessHost {
         if processes.failed.contains(id) {
             return true;
         }
+        if processes.launching.contains(id) {
+            return false;
+        }
         match processes.running.get(id) {
             Some(process) if process.stopped.load(Ordering::Acquire) => true,
             // Only a JVM without an owned Child needs its launch marker to confirm its exit.
@@ -513,7 +551,7 @@ impl Host for ProcessHost {
     }
 
     fn prune(&self, retained: &BTreeSet<String>) -> Result<()> {
-        let mut processes = self.processes.lock().map_err(|_| Error::Unresolved("host poisoned"))?;
+        let mut processes = self.lock()?;
         let mut stopped = processes.failed.clone();
         stopped.extend(
             processes
@@ -596,6 +634,15 @@ fn inherit_lock(command: &mut Command, lock: File) -> io::Result<()> {
 #[cfg(not(unix))]
 fn inherit_lock(_command: &mut Command, _lock: File) -> io::Result<()> {
     Err(io::Error::new(io::ErrorKind::Unsupported, "JVM launches require Unix"))
+}
+
+/// The write end of a spawned JVM's [`GATE`].
+struct Gate(io::PipeWriter);
+
+impl Gate {
+    fn open(mut self) -> io::Result<()> {
+        self.0.write_all(b"\n")
+    }
 }
 
 /// Runs its arguments once control writes a line to its stdin, and nothing if control closes stdin first, as when it
