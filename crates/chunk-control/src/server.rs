@@ -104,7 +104,7 @@ pub async fn run(config: Config, ready: oneshot::Sender<Ready>, stop: Cancellati
             stream.set_nodelay(true)?;
             Ok::<_, io::Error>(connections.track(stream))
         });
-        let server = tonic::transport::Server::builder()
+        let server = grpc_server()
             .add_routes(routes)
             .serve_with_incoming_shutdown(incoming, transport.clone().cancelled_owned());
         tokio::pin!(server);
@@ -161,6 +161,17 @@ async fn stop_hosts(
     transport.cancel();
     executed.and(stopped)
 }
+
+/// The gRPC server core's listeners serve. A gateway carries every login's calls and its own topic on one connection,
+/// so when a stall lets many calls time out, their clients reset more streams than h2's default allowance of 20 before
+/// the server accepts them, and h2 would close the connection with the topic. The allowance stays bounded, since each
+/// such stream holds memory until accepted.
+fn grpc_server() -> tonic::transport::Server {
+    tonic::transport::Server::builder().http2_max_pending_accept_reset_streams(Some(PENDING_RESETS))
+}
+
+/// Streams a connection's client may reset before the server accepts them.
+const PENDING_RESETS: usize = 1024;
 
 /// Reconciles control every 2 seconds until `stop` is cancelled, or fails once the environment store has stopped.
 async fn reconcile(control: &Arc<Control>, stop: &CancellationToken) -> io::Result<()> {
@@ -230,7 +241,76 @@ pub(crate) fn credential(path: &Path) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{convert::Infallible, future::Pending, task::Poll};
     use tokio::io::AsyncReadExt;
+    use tonic::{body::Body, codegen::http, server::NamedService};
+
+    /// A service that never answers, as one stalled behind a slow commit.
+    #[derive(Clone)]
+    struct Stalled;
+
+    impl NamedService for Stalled {
+        const NAME: &'static str = "test.Stalled";
+    }
+
+    impl tonic::codegen::Service<http::Request<Body>> for Stalled {
+        type Response = http::Response<Body>;
+        type Error = Infallible;
+        type Future = Pending<Result<Self::Response, Infallible>>;
+
+        fn poll_ready(&mut self, _: &mut std::task::Context<'_>) -> Poll<Result<(), Infallible>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn call(&mut self, _: http::Request<Body>) -> Self::Future {
+            std::future::pending()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stalled_server_keeps_the_connection_whose_calls_timed_out_meanwhile() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let server = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let handle = server.handle().clone();
+        std::thread::spawn(move || {
+            server.block_on(async {
+                let listener = TcpListenerStream::new(TcpListener::from_std(listener).unwrap());
+                grpc_server().add_service(Stalled).serve_with_incoming(listener).await
+            })
+        });
+        let channel = tonic::transport::Endpoint::from_shared(format!("http://{address}")).unwrap();
+        let channel = channel.connect().await.unwrap();
+        let call = |timeout: Option<Duration>| {
+            let mut client = tonic::client::Grpc::new(channel.clone());
+            async move {
+                client.ready().await.unwrap();
+                let mut request = tonic::Request::new(());
+                if let Some(timeout) = timeout {
+                    request.set_timeout(timeout);
+                }
+                let path = http::uri::PathAndQuery::from_static("/test.Stalled/Call");
+                client.unary::<(), (), _>(request, path, tonic_prost::ProstCodec::default()).await
+            }
+        };
+        // A long call shares the connection, as the gateway's topic does.
+        let long = tokio::spawn(call(None));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // The server's runtime stalls while more calls than h2's default allowance time out and reset their streams.
+        let (stalled, stalling) = std::sync::mpsc::channel();
+        handle.spawn(async move {
+            stalled.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+        });
+        stalling.recv().unwrap();
+        let calls: Vec<_> = (0..40).map(|_| tokio::spawn(call(Some(Duration::from_millis(50))))).collect();
+        for call in calls {
+            assert!(call.await.unwrap().is_err());
+        }
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        assert!(!long.is_finished(), "{:?}", long.await);
+    }
 
     #[tokio::test]
     async fn the_network_listener_drops_peers_it_refuses() {
