@@ -175,8 +175,9 @@ impl Control {
     /// be treated as a fencing acknowledgment.
     pub async fn shutdown(&self) -> Result<()> {
         self.stop_admitting();
-        // Placements check draining inside an update, which holds the writer until it has published. Taking the writer
-        // once waits for every placement that saw control still admitting, so the hosts it reserved are read below.
+        // Placements check draining inside an update, and taking the writer publishes every update accepted before it.
+        // Taking it once therefore publishes every placement that saw control still admitting, so the hosts it
+        // reserved are read below.
         drop(self.authority.writer()?);
         let mut result = Ok(());
         let mut stopped = BTreeSet::new();

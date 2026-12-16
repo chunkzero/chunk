@@ -23,6 +23,12 @@ impl Generation {
     /// commit has it.
     pub(crate) const PENDING: Self = Self { epoch: u64::MAX, revision: u64::MAX };
 
+    /// Stands for the commit of control's `group`th group of updates while it is written, so later updates tell its
+    /// rows from their own [`Self::PENDING`] ones. No commit has it, and it orders after every commit's generation.
+    pub(crate) const fn committing(group: u64) -> Self {
+        Self { epoch: u64::MAX, revision: group % ((1 << REVISION_BITS) - 1) }
+    }
+
     /// # Errors
     /// Rejects a pair that the wire form cannot carry.
     pub(crate) fn new(epoch: u64, revision: u64) -> Result<Self> {
@@ -53,14 +59,14 @@ pub(crate) trait Stamp {
         false
     }
 
-    /// Replaces [`Generation::PENDING`] with `generation`.
-    fn stamp(&mut self, _generation: Generation) {}
+    /// Replaces the generation `from` with `to`.
+    fn restamp(&mut self, _from: Generation, _to: Generation) {}
 }
 
-/// Replaces a wire generation naming [`Generation::PENDING`] with `generation`'s.
-pub(super) fn stamp_wire(field: &mut u64, generation: Generation) {
-    if *field == Generation::PENDING.wire() {
-        *field = generation.wire();
+/// Replaces a wire generation naming `from` with `to`'s.
+pub(super) fn restamp_wire(field: &mut u64, from: Generation, to: Generation) {
+    if *field == from.wire() {
+        *field = to.wire();
     }
 }
 
@@ -84,8 +90,8 @@ impl Stamp for Meta {
         self.method_sequence == Generation::PENDING.wire()
     }
 
-    fn stamp(&mut self, generation: Generation) {
-        stamp_wire(&mut self.method_sequence, generation);
+    fn restamp(&mut self, from: Generation, to: Generation) {
+        restamp_wire(&mut self.method_sequence, from, to);
     }
 }
 
@@ -179,8 +185,8 @@ impl Stamp for MoveIntent {
         self.sequence == Generation::PENDING.wire()
     }
 
-    fn stamp(&mut self, generation: Generation) {
-        stamp_wire(&mut self.sequence, generation);
+    fn restamp(&mut self, from: Generation, to: Generation) {
+        restamp_wire(&mut self.sequence, from, to);
     }
 }
 
@@ -468,10 +474,10 @@ impl Stamp for Claim {
         self.membership == Generation::PENDING || self.generation == Generation::PENDING
     }
 
-    fn stamp(&mut self, generation: Generation) {
+    fn restamp(&mut self, from: Generation, to: Generation) {
         for field in [&mut self.membership, &mut self.generation] {
-            if *field == Generation::PENDING {
-                *field = generation;
+            if *field == from {
+                *field = to;
             }
         }
     }

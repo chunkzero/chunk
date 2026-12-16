@@ -3,6 +3,46 @@ use crate::Generation;
 use chunk_store::{Listed, ObjectStorage, Replication, SqliteStore, Storage};
 use prost::Message;
 
+#[test]
+fn updates_made_while_a_commit_is_written_wait_for_it_without_blocking_reads_and_then_commit_together() {
+    let fixture = Fixture::new();
+    let control =
+        open(&fixture.directory.path().join("control.sqlite"), fixture.release.clone(), fixture.host.clone()).unwrap();
+    let (paused, pausing) = std::sync::mpsc::channel();
+    let (resume, resumed) = std::sync::mpsc::channel();
+    *control.authority.committing.lock().unwrap() = Some(Box::new(move || {
+        paused.send(()).unwrap();
+        resumed.recv().unwrap();
+    }));
+    let stop = |deployment: &'static str| {
+        let control = control.clone();
+        std::thread::spawn(move || {
+            control.update(|state| {
+                state.stopping.insert(deployment.into());
+                Ok(())
+            })
+        })
+    };
+    let first = stop("a");
+    pausing.recv().unwrap();
+    // The first update's commit is being written, as during a slow sync.
+    let written = control.state().unwrap();
+    let later = [stop("b"), stop("c")];
+    while control.authority.tip().stopping.len() < 3 {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(control.state().unwrap().stopping.is_empty());
+    resume.send(()).unwrap();
+    first.join().unwrap().unwrap();
+    for update in later {
+        update.join().unwrap().unwrap();
+    }
+    let state = control.state().unwrap();
+    assert_eq!(state.stopping, ["a", "b", "c"].map(String::from).into());
+    // The later updates shared one commit.
+    assert_eq!(state.revision, written.revision + 2);
+}
+
 #[tokio::test]
 async fn reopens_state_larger_than_the_default_scan_budget() {
     let fixture = Fixture::new();
