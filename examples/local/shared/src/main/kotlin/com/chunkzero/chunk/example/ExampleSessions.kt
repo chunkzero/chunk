@@ -9,6 +9,7 @@ import com.chunkzero.chunk.multistom.Session
 import com.chunkzero.chunk.multistom.SessionScope
 import com.chunkzero.chunk.multistom.coroutines
 import com.chunkzero.chunk.runtime.MoveResult
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.launch
 import net.kyori.adventure.text.Component
@@ -20,6 +21,7 @@ import net.minestom.server.entity.Player
 import net.minestom.server.instance.LightingChunk
 import net.minestom.server.instance.block.Block
 import net.minestom.server.tag.Tag
+import kotlin.time.Duration.Companion.seconds
 
 object ExampleSessions {
     internal val coinAction: Tag<Runnable> = Tag.Transient("chunk-example-coin")
@@ -102,9 +104,32 @@ open class ExampleSession(
                     }
                 }
         }
-        val stats = playerBackend.shared.players.stats()
-        playerBackend.shared.players.join(operation = scope.operationId(player, "join"))
-        player.sendMessage(Component.text("Welcome to $label. Saved coins: ${stats.coins()}. Use /coin to earn one."))
+        // Counting the visit is not part of joining, so a slow backend delays the welcome instead of kicking the player.
+        scope.coroutines.launch { welcome(player, data) }
+    }
+
+    /** Counts the visit and welcomes the player, retrying the same visit while they stay. */
+    private suspend fun welcome(
+        player: Player,
+        data: PlayerData,
+    ) {
+        val profiles = data.playerBackend.shared.players
+        var backoff = 1.seconds
+        while (players[player] === data && player.isOnline) {
+            try {
+                val stats = profiles.stats()
+                profiles.join(operation = scope.operationId(player, "join"))
+                player.sendMessage(
+                    Component.text("Welcome to $label. Saved coins: ${stats.coins()}. Use /coin to earn one."),
+                )
+                return
+            } catch (error: java.util.concurrent.CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                delay(backoff)
+                backoff = minOf(backoff * 2, 10.seconds)
+            }
+        }
     }
 
     private fun increment(
