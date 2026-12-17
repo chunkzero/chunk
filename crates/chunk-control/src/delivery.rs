@@ -175,10 +175,12 @@ impl Control {
     /// be treated as a fencing acknowledgment.
     pub async fn shutdown(&self) -> Result<()> {
         self.stop_admitting();
-        // Placements check draining inside an update, which holds the writer until it has published. Taking the writer
-        // once waits for every placement that saw control still admitting, so the hosts it reserved are read below.
-        drop(self.authority.writer()?);
-        let mut result = Ok(());
+        // Placements check draining inside an update, and taking the writer publishes every update accepted before it.
+        // Taking it once therefore publishes every placement that saw control still admitting, so the hosts it
+        // reserved are read below.
+        // If the barrier fails, such as after a failed disk write, JVMs are still fenced and stopped from the last
+        // published state and the launch records, and the error is reported.
+        let mut result = self.authority.writer().map(drop);
         let mut stopped = BTreeSet::new();
         // Repeats until a pass finds no host it hasn't stopped, so hosts that a placement or recovery transition
         // recorded during a pass are stopped too.

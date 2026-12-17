@@ -11,6 +11,8 @@ target/release/chunk-bots --address play.example.com:25565 --bots 1000 --first 1
 ```
 
 `--help` lists every option. [`scripts/load/run.py`](../../scripts/load/run.py) runs bots from several hosts.
+[`scripts/load/fsync-delay.c`](../../scripts/load/fsync-delay.c), preloaded into `chunk dev`, delays or stalls its
+SQLite WAL syncs, to rehearse slow storage on tmpfs.
 
 ## What a bot does
 

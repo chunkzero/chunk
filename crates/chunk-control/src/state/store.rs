@@ -42,7 +42,8 @@ impl Store {
         self.lock = None;
     }
 
-    fn open(&self) -> Result<()> {
+    /// Fails once the store is closed.
+    pub fn check_open(&self) -> Result<()> {
         if self.lock.is_none() {
             return Err(Error::Stopped);
         }
@@ -52,7 +53,7 @@ impl Store {
     /// Installs the system tables and deletes every row in them, as when a local session starts over. Rows are
     /// deleted by key, so rows an earlier version wrote need not parse.
     pub fn drop_all(&self) -> Result<()> {
-        self.open()?;
+        self.check_open()?;
         let snapshot = self.system.open(schema())?;
         let budget = &mut ReadBudget::new(usize::MAX, usize::MAX);
         let mut writes = Vec::new();
@@ -71,7 +72,7 @@ impl Store {
     /// Installs the system tables and loads every row. Control holds its whole state in memory and commits accept any
     /// size, so no read budget applies: a smaller one could stop control from reopening state it already accepted.
     pub fn load(&self) -> Result<State> {
-        self.open()?;
+        self.check_open()?;
         let snapshot = self.system.open(schema())?;
         let budget = &mut ReadBudget::new(usize::MAX, usize::MAX);
         let meta: Option<Meta> = snapshot
@@ -104,12 +105,6 @@ impl Store {
         Ok(state)
     }
 
-    /// Commits `writes` ahead of queued app commits, stamped with the commit's generation, returning its revision.
-    pub fn commit(&self, epoch: u64, writes: Writes) -> Result<u64> {
-        self.open()?;
-        Ok(self.system.commit(writes.bytes, move |revision| writes.stamp(epoch, revision))?.0)
-    }
-
     /// The writes that turn `previous` into `next`.
     pub fn writes(previous: &State, next: &State) -> Result<Writes> {
         let mut writes = Writes::default();
@@ -139,6 +134,12 @@ impl Store {
         diff(LAUNCHES, &previous.launches, &next.launches, &mut writes)?;
         Ok(writes)
     }
+}
+
+/// Commits `writes` ahead of queued app commits, stamped with the commit's generation, returning its revision. Blocks
+/// until the commit is durable.
+pub(super) fn commit(system: &System, epoch: u64, writes: Writes) -> Result<u64> {
+    Ok(system.commit(writes.bytes, move |revision| writes.stamp(epoch, revision))?.0)
 }
 
 fn key(table: &str, id: &str) -> Result<DocumentKey> {
@@ -212,7 +213,7 @@ impl Writes {
         self.bytes += key.table.len() + key.id.len() + json_bytes(&row)?;
         if row.pending() {
             let stamp = move |generation| {
-                row.stamp(generation);
+                row.restamp(Generation::PENDING, generation);
                 serde_json::to_value(row)
             };
             self.pending.push((key, Box::new(stamp)));

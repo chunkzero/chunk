@@ -4,7 +4,7 @@ mod store;
 
 use std::{
     collections::BTreeSet,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock},
 };
 
 use chunk_proto::control::v1::{ClaimIdentity, ClaimRequest};
@@ -112,21 +112,21 @@ impl State {
         }
     }
 
-    /// Replaces [`Generation::PENDING`] with `generation`, the commit that applied the update, in the `pending` rows:
-    /// the only ones that can name it, since committed state never does.
-    fn stamp<'a>(&mut self, generation: Generation, pending: impl IntoIterator<Item = &'a DocumentKey>) {
-        for key in pending {
+    /// Replaces the generation `from` with `to` in the `stamped` rows: those a commit wrote naming
+    /// [`Generation::PENDING`], the only ones that can name `from`, since committed state never does.
+    fn restamp(&mut self, from: Generation, to: Generation, stamped: &[DocumentKey]) {
+        for key in stamped {
             if key.table == store::CLAIMS
                 && let Some(claim) = self.claims.get_mut(&key.id)
             {
-                claim.stamp(generation);
+                claim.restamp(from, to);
             } else if key.table == store::MOVES
                 && let Some(intent) = self.moves.get_mut(&key.id)
             {
-                intent.stamp(generation);
+                intent.restamp(from, to);
             }
         }
-        entities::stamp_wire(&mut self.method_sequence, generation);
+        entities::restamp_wire(&mut self.method_sequence, from, to);
     }
 
     /// Clears `operation` from its player's ownership, forgetting players that no longer own a claim.
@@ -159,27 +159,67 @@ pub(crate) fn modify<T: Clone>(
     }
 }
 
-/// The durable control state. Reads share the last committed state; writers serialize here, then commit through the
-/// environment's system lane.
 /// The control state `system` stores, read without serving it. Blocks on the store.
 pub(crate) fn load(system: chunk_backend::System) -> Result<State> {
     store::Store::new(system)?.load()
 }
 
+/// The durable control state. Reads share the last published state. Updates apply in turn to the tip, the state every
+/// accepted update leads to, and wait until a group commit makes them durable and publishes them: while one group of
+/// updates commits through the environment's system lane, the next collects, so a slow sync delays updates without
+/// limiting how many commit. Waits block their thread, never an async worker's other tasks.
 pub(crate) struct Authority {
     system: chunk_backend::System,
     store: Mutex<Writable>,
+    groups: Mutex<Groups>,
+    /// Signalled when a group commit ends.
+    committed: Condvar,
     /// The last committed state, with the claim changes that led to it.
     feed: feed::Feed,
-    /// Runs once inside the next commit, before it is written, while other writers are excluded.
+    /// Runs once inside the next group commit, before it is written, while no other group commits.
     #[cfg(test)]
     pub committing: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Runs once in the next cut, after it recovered and before it selects its group.
+    #[cfg(test)]
+    cutting: Mutex<Option<CuttingHook>>,
 }
 
 struct Writable {
     store: store::Store,
+    /// The published state with every accepted update since. Rows of the committing group name its
+    /// [`Generation::committing`] generation; the open group's name [`Generation::PENDING`].
+    tip: Arc<State>,
+}
+
+#[cfg(test)]
+type CuttingHook = Box<dyn FnOnce(&Authority) + Send>;
+
+/// Whether a group of updates committed, once known.
+type Outcome = Arc<OnceLock<bool>>;
+
+#[derive(Default)]
+struct Groups {
+    /// The open group's outcome, once an update joined it.
+    open: Option<Outcome>,
+    /// The outcome of the group being committed, if one is.
+    committing: Option<Outcome>,
+    /// Groups committed so far.
+    count: u64,
+    /// The last group's placeholder generation, its commit's generation, and the rows that named it, until the tip
+    /// names the commit's generation.
+    resolve: Option<(Generation, Generation, Vec<DocumentKey>)>,
     /// Set after a failed commit, whose outcome is unknown, until state is reloaded from storage.
     stale: bool,
+}
+
+/// A group of updates cut from the tip for one commit.
+struct Cut {
+    base: Arc<State>,
+    next: Arc<State>,
+    writes: store::Writes,
+    stamped: Vec<DocumentKey>,
+    placeholder: Generation,
+    outcome: Outcome,
 }
 
 impl Authority {
@@ -189,15 +229,17 @@ impl Authority {
         if fresh {
             store.drop_all()?;
         }
-        let state = store.load()?;
-        let feed = feed::Feed::new(state);
-        let store = Mutex::new(Writable { store, stale: false });
+        let state = Arc::new(store.load()?);
         let authority = Self {
             system,
-            store,
-            feed,
+            store: Mutex::new(Writable { store, tip: state.clone() }),
+            groups: Mutex::default(),
+            committed: Condvar::new(),
+            feed: feed::Feed::new(State::clone(&state)),
             #[cfg(test)]
             committing: Mutex::default(),
+            #[cfg(test)]
+            cutting: Mutex::default(),
         };
         let fingerprint = Sha256::digest(serde_json::to_vec(config)?).to_vec();
         authority.update(|state| {
@@ -216,20 +258,37 @@ impl Authority {
         self.feed.state()
     }
 
+    /// Applies `change` to the tip and returns once it is published, along with every update it may have read.
     pub fn update<T>(&self, change: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
-        self.writer()?.update(change)
+        crate::blocking(|| {
+            let (result, outcome) = self.apply(&mut *self.lock()?, change)?;
+            if let Some(outcome) = outcome {
+                self.settle(&outcome)?;
+            }
+            Ok(result)
+        })
     }
 
-    /// Excludes other writers until the returned guard drops.
+    /// Excludes other writers until the returned guard drops, once every update accepted before is published.
     pub fn writer(&self) -> Result<Writer<'_>> {
-        let store = self.store.lock().map_err(|_| Error::Unresolved("control authority poisoned"))?;
-        Ok(Writer { authority: self, store })
+        crate::blocking(|| {
+            let mut writer = Writer { authority: self, store: self.lock()? };
+            writer.flush()?;
+            Ok(writer)
+        })
     }
 
     /// Stops committing and releases the environment, so another authority can open it.
     pub fn close(&self) -> Result<()> {
-        self.store.lock().map_err(|_| Error::Unresolved("control authority poisoned"))?.store.close();
-        Ok(())
+        crate::blocking(|| {
+            self.lock()?.store.close();
+            // A group cut before the store closed may still be committing.
+            let mut groups = self.groups()?;
+            while groups.committing.is_some() {
+                groups = self.committed.wait(groups).map_err(|_| poisoned())?;
+            }
+            Ok(())
+        })
     }
 
     pub fn feed(&self) -> &feed::Feed {
@@ -240,6 +299,174 @@ impl Authority {
     pub fn stopped(&self) -> bool {
         self.system.stopped()
     }
+
+    /// The state every accepted update leads to.
+    #[cfg(test)]
+    pub fn tip(&self) -> Arc<State> {
+        self.store.lock().unwrap().tip.clone()
+    }
+
+    fn lock(&self) -> Result<MutexGuard<'_, Writable>> {
+        self.store.lock().map_err(|_| poisoned())
+    }
+
+    fn groups(&self) -> Result<MutexGuard<'_, Groups>> {
+        self.groups.lock().map_err(|_| poisoned())
+    }
+
+    /// Applies `change` to the tip, returning the outcome of the group whose commit publishes what it read and wrote.
+    fn apply<T>(
+        &self,
+        store: &mut Writable,
+        change: impl FnOnce(&mut State) -> Result<T>,
+    ) -> Result<(T, Option<Outcome>)> {
+        self.recover(store)?;
+        let previous = store.tip.clone();
+        // The commit `previous` rests on, which an update that writes nothing must wait for.
+        let dependency = {
+            let groups = self.groups()?;
+            if groups.stale {
+                return Err(Error::Unresolved(COMMIT_FAILED));
+            }
+            groups.open.clone().or_else(|| groups.committing.clone())
+        };
+        let mut next = State::clone(&previous);
+        let result = change(&mut next)?;
+        let writes = store::Store::writes(&previous, &next)?;
+        if writes.is_empty() {
+            return Ok((result, dependency));
+        }
+        let mut groups = self.groups()?;
+        // A commit failed since `recover`, so the tip may hold its updates.
+        if groups.stale {
+            return Err(Error::Unresolved(COMMIT_FAILED));
+        }
+        let moves = writes.keys().filter(|(key, _)| key.table == store::MOVES).map(|(key, _)| key.id.as_str());
+        next.index_moves(&previous, moves);
+        store.tip = Arc::new(next);
+        Ok((result, Some(groups.open.get_or_insert_default().clone())))
+    }
+
+    /// Names the last committed group's generation in the tip, and reloads state from storage after a failed commit.
+    fn recover(&self, store: &mut Writable) -> Result<()> {
+        let stale = {
+            let mut groups = self.groups()?;
+            if let Some((from, to, stamped)) = groups.resolve.take() {
+                Arc::make_mut(&mut store.tip).restamp(from, to, &stamped);
+            }
+            groups.stale
+        };
+        if stale {
+            // No group commits while state is stale: a cut recovers first.
+            let loaded = store.store.load()?;
+            self.feed.reset(loaded.clone())?;
+            store.tip = Arc::new(loaded);
+            self.groups()?.stale = false;
+        }
+        Ok(())
+    }
+
+    /// Returns once `outcome`'s group has committed, leading its commit unless another group is committing.
+    fn settle(&self, outcome: &Outcome) -> Result<()> {
+        loop {
+            {
+                let mut groups = self.groups()?;
+                loop {
+                    if let Some(&committed) = outcome.get() {
+                        return if committed { Ok(()) } else { Err(Error::Unresolved(COMMIT_FAILED)) };
+                    }
+                    if groups.committing.is_none() {
+                        break;
+                    }
+                    groups = self.committed.wait(groups).map_err(|_| poisoned())?;
+                }
+            }
+            let cut = self.cut(&mut *self.lock()?)?;
+            if let Some(cut) = cut {
+                // Another leader may have committed this group meanwhile; a later group's failure is its own.
+                let ours = Arc::ptr_eq(&cut.outcome, outcome);
+                let committed = self.commit(cut);
+                if ours {
+                    return committed;
+                }
+            }
+        }
+    }
+
+    /// Cuts the open group's updates from the tip for a commit, unless a group is committing or none is open.
+    fn cut(&self, store: &mut Writable) -> Result<Option<Cut>> {
+        store.store.check_open()?;
+        self.recover(store)?;
+        #[cfg(test)]
+        if let Some(cutting) = self.cutting.lock().ok().and_then(|mut hook| hook.take()) {
+            cutting(self);
+        }
+        let mut groups = self.groups()?;
+        if groups.committing.is_some() {
+            return Ok(None);
+        }
+        // Another leader may have committed since `recover`, so the tip is resolved under the guard that selects the
+        // group, and no later commit can finish before the cut.
+        if let Some((from, to, stamped)) = groups.resolve.take() {
+            Arc::make_mut(&mut store.tip).restamp(from, to, &stamped);
+        }
+        let Some(outcome) = groups.open.take() else { return Ok(None) };
+        let base = self.feed.state()?;
+        let next = store.tip.clone();
+        let writes = store::Store::writes(&base, &next)?;
+        if writes.is_empty() {
+            let _ = outcome.set(true);
+            self.committed.notify_all();
+            return Ok(None);
+        }
+        let stamped: Vec<_> = writes.pending_keys().cloned().collect();
+        groups.count += 1;
+        let placeholder = Generation::committing(groups.count);
+        Arc::make_mut(&mut store.tip).restamp(Generation::PENDING, placeholder, &stamped);
+        groups.committing = Some(outcome.clone());
+        Ok(Some(Cut { base, next, writes, stamped, placeholder, outcome }))
+    }
+
+    /// Commits a cut group of updates as one transaction and publishes it. Rows that the updates gave
+    /// [`Generation::PENDING`] get the `(epoch, revision)` of that commit.
+    fn commit(&self, cut: Cut) -> Result<()> {
+        let Cut { base, next, writes, stamped, placeholder, outcome } = cut;
+        let touched = feed::touched(&base, &next, writes.keys().map(|(key, _)| key));
+        #[cfg(test)]
+        if let Some(committing) = self.committing.lock().ok().and_then(|mut hook| hook.take()) {
+            committing();
+        }
+        let committed = store::commit(&self.system, next.epoch, writes);
+        let mut groups = self.groups()?;
+        groups.committing = None;
+        let published = match committed {
+            Ok(revision) if revision > base.revision => {
+                let mut next = State::clone(&next);
+                next.revision = revision;
+                let position = next.position();
+                next.restamp(Generation::PENDING, position, &stamped);
+                groups.resolve = Some((placeholder, position, stamped));
+                self.feed.record(next, touched)
+            }
+            outcome => Err(outcome.err().unwrap_or(Error::Unresolved("control commit revision went back"))),
+        };
+        if published.is_err() {
+            // The open group's updates rest on this one's.
+            groups.stale = true;
+            if let Some(open) = groups.open.take() {
+                let _ = open.set(false);
+            }
+        }
+        let _ = outcome.set(published.is_ok());
+        self.committed.notify_all();
+        published
+    }
+}
+
+const COMMIT_FAILED: &str = "a control commit failed";
+
+fn poisoned() -> Error {
+    Error::Unresolved("control authority poisoned")
 }
 
 pub(crate) struct Writer<'a> {
@@ -248,47 +475,29 @@ pub(crate) struct Writer<'a> {
 }
 
 impl Writer<'_> {
-    /// Applies `change` to the current state and commits the rows it touched as one transaction. Rows that `change`
-    /// gave [`Generation::PENDING`] get the `(epoch, revision)` of that commit.
+    /// Applies `change` to the current state and commits and publishes it, with any update accepted before it.
     pub fn update<T>(&mut self, change: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
-        self.recover()?;
-        let previous = self.authority.read()?;
-        let mut next = State::clone(&previous);
-        let result = change(&mut next)?;
-        let writes = store::Store::writes(&previous, &next)?;
-        if writes.is_empty() {
-            return Ok(result);
-        }
-        let touched = feed::touched(&previous, &next, writes.keys().map(|(key, _)| key));
-        let moves = writes.keys().filter(|(key, _)| key.table == store::MOVES).map(|(key, _)| key.id.as_str());
-        next.index_moves(&previous, moves);
-        let pending: Vec<_> = writes.pending_keys().cloned().collect();
-        #[cfg(test)]
-        if let Some(committing) = self.authority.committing.lock().ok().and_then(|mut hook| hook.take()) {
-            committing();
-        }
-        match self.store.store.commit(next.epoch, writes) {
-            Ok(revision) if revision > previous.revision => {
-                next.revision = revision;
-                let position = next.position();
-                next.stamp(position, &pending);
-                self.authority.feed.record(next, touched)?;
-                Ok(result)
-            }
-            outcome => {
-                self.store.stale = true;
-                let _ = self.recover();
-                Err(outcome.err().unwrap_or(Error::Unresolved("control commit revision went back")))
-            }
-        }
+        crate::blocking(|| {
+            let (result, _) = self.authority.apply(&mut self.store, change)?;
+            self.flush()?;
+            Ok(result)
+        })
     }
 
-    fn recover(&mut self) -> Result<()> {
-        if self.store.stale {
-            let state = self.store.store.load()?;
-            self.authority.feed.reset(state)?;
-            self.store.stale = false;
+    /// Commits and publishes every accepted update, which other writers cannot add to meanwhile.
+    fn flush(&mut self) -> Result<()> {
+        let authority = self.authority;
+        let mut groups = authority.groups()?;
+        while groups.committing.is_some() {
+            groups = authority.committed.wait(groups).map_err(|_| poisoned())?;
         }
-        Ok(())
+        drop(groups);
+        match authority.cut(&mut self.store)? {
+            Some(cut) => authority.commit(cut),
+            None => Ok(()),
+        }
     }
 }
+
+#[cfg(test)]
+mod tests;
