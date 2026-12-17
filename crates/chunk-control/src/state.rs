@@ -179,6 +179,9 @@ pub(crate) struct Authority {
     /// Runs once inside the next group commit, before it is written, while no other group commits.
     #[cfg(test)]
     pub committing: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Runs once in the next cut, after it recovered and before it selects its group.
+    #[cfg(test)]
+    cutting: Mutex<Option<CuttingHook>>,
 }
 
 struct Writable {
@@ -187,6 +190,9 @@ struct Writable {
     /// [`Generation::committing`] generation; the open group's name [`Generation::PENDING`].
     tip: Arc<State>,
 }
+
+#[cfg(test)]
+type CuttingHook = Box<dyn FnOnce(&Authority) + Send>;
 
 /// Whether a group of updates committed, once known.
 type Outcome = Arc<OnceLock<bool>>;
@@ -232,6 +238,8 @@ impl Authority {
             feed: feed::Feed::new(State::clone(&state)),
             #[cfg(test)]
             committing: Mutex::default(),
+            #[cfg(test)]
+            cutting: Mutex::default(),
         };
         let fingerprint = Sha256::digest(serde_json::to_vec(config)?).to_vec();
         authority.update(|state| {
@@ -314,13 +322,21 @@ impl Authority {
     ) -> Result<(T, Option<Outcome>)> {
         self.recover(store)?;
         let previous = store.tip.clone();
+        // The commit `previous` rests on, which an update that writes nothing must wait for.
+        let dependency = {
+            let groups = self.groups()?;
+            if groups.stale {
+                return Err(Error::Unresolved(COMMIT_FAILED));
+            }
+            groups.open.clone().or_else(|| groups.committing.clone())
+        };
         let mut next = State::clone(&previous);
         let result = change(&mut next)?;
         let writes = store::Store::writes(&previous, &next)?;
-        let mut groups = self.groups()?;
         if writes.is_empty() {
-            return Ok((result, groups.open.clone().or_else(|| groups.committing.clone())));
+            return Ok((result, dependency));
         }
+        let mut groups = self.groups()?;
         // A commit failed since `recover`, so the tip may hold its updates.
         if groups.stale {
             return Err(Error::Unresolved(COMMIT_FAILED));
@@ -381,9 +397,18 @@ impl Authority {
     fn cut(&self, store: &mut Writable) -> Result<Option<Cut>> {
         store.store.check_open()?;
         self.recover(store)?;
+        #[cfg(test)]
+        if let Some(cutting) = self.cutting.lock().ok().and_then(|mut hook| hook.take()) {
+            cutting(self);
+        }
         let mut groups = self.groups()?;
         if groups.committing.is_some() {
             return Ok(None);
+        }
+        // Another leader may have committed since `recover`, so the tip is resolved under the guard that selects the
+        // group, and no later commit can finish before the cut.
+        if let Some((from, to, stamped)) = groups.resolve.take() {
+            Arc::make_mut(&mut store.tip).restamp(from, to, &stamped);
         }
         let Some(outcome) = groups.open.take() else { return Ok(None) };
         let base = self.feed.state()?;
@@ -473,3 +498,6 @@ impl Writer<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
