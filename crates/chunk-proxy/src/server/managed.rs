@@ -51,6 +51,10 @@ const PACK_TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT_RESERVE: Duration = Duration::from_secs(20);
 /// The longest wait between claims of a login that displaces the player's older one.
 const DISPLACING_BACKOFF: Duration = Duration::from_secs(1);
+/// How long a login waits before it first claims again.
+const CLAIM_RETRY: Duration = Duration::from_millis(100);
+/// The longest wait between claims whose sessions retired, each of which may have core start another session.
+const RETIRED_BACKOFF: Duration = Duration::from_secs(2);
 /// What a player whose newer login took them over is told.
 const DISPLACED: &str = "You logged in from another location.";
 
@@ -454,10 +458,12 @@ async fn reroute(mut retired: ClaimGuard, current: &Retarget) -> io::Result<(Cla
 /// an earlier release is admitted there, as that session's destination, without consulting the current release's hooks,
 /// and claimed for exactly that session; otherwise it is routed and placed with the current release. A failed routing
 /// through a release that is no longer current, which a reload may have released meanwhile, is routed again, as is a
-/// claim core refuses because its release no longer accepts logins or the session no longer takes the player back. The
-/// caller bounds the retries.
+/// claim core refuses because its release no longer accepts logins or the session no longer takes the player back. A
+/// claim whose session retired is made again with backoff, since the next session may fail to start too. The caller
+/// bounds the retries.
 async fn claim_destination(login: &Claim, current: &Retarget) -> io::Result<(ClaimGuard, Assignment)> {
     let mut login = login.clone();
+    let mut backoff = CLAIM_RETRY;
     loop {
         let platform = current.platform();
         let mut guard = match reconnect(&platform, &login).await? {
@@ -480,11 +486,17 @@ async fn claim_destination(login: &Claim, current: &Retarget) -> io::Result<(Cla
         };
         match self::claim(&guard).await? {
             Claimed::Placed(assignment) => return Ok((guard, *assignment)),
-            Claimed::RouteAgain => {}
-            Claimed::Retired => login.operation_id = uuid::Uuid::new_v4().to_string(),
+            Claimed::RouteAgain => {
+                guard.armed = false;
+                sleep(CLAIM_RETRY).await;
+            }
+            Claimed::Retired => {
+                guard.armed = false;
+                login.operation_id = uuid::Uuid::new_v4().to_string();
+                sleep(backoff).await;
+                backoff = (backoff * 2).min(RETIRED_BACKOFF);
+            }
         }
-        guard.armed = false;
-        sleep(Duration::from_millis(100)).await;
     }
 }
 
