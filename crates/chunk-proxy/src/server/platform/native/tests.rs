@@ -160,7 +160,10 @@ fn claim(name: &str) -> Claim {
 #[tokio::test]
 async fn real_native_dispatch_orders_admission_rechecks_moves_and_pings_without_control() {
     let fixture = Fixture::new().await;
-    assert!(String::from_utf8_lossy(&fixture.platform.status("localhost").await.unwrap()).contains("native"));
+    let status = fixture.platform.status("localhost").await.unwrap();
+    let status = String::from_utf8_lossy(&status);
+    assert!(status.contains("native"));
+    assert!(status.contains(r#""favicon":"data:image/png;base64,aWNvbg==""#), "{status}");
     assert_eq!(fixture.trace().await, "");
     let mut source = claim("login");
     source.demand = fixture.platform.route_claim(&source).await.unwrap();
@@ -293,7 +296,7 @@ async fn an_expired_notification_batch_cancels_its_running_hook() {
 fn deployment(id: &str, denies: bool) -> Deployment {
     let mut manifest:DomainManifest=serde_json::from_value(json!({"version":1,
         "scopes":{"":{"parent":null},"games":{"parent":""},"games/lobby":{"parent":"games"},"games/arena":{"parent":"games"}},
-        "apps":{"lobby":"games/lobby","arena":"games/arena"},"hooks":{}})).unwrap();
+        "apps":{"lobby":"games/lobby","arena":"games/arena"},"hooks":{},"favicon":"data:image/png;base64,aWNvbg=="})).unwrap();
     let mut source = String::from(
         r"
 export function trace(ctx) { return ctx.db.get('state','trace')?.value ?? ''; }

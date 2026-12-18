@@ -10,8 +10,8 @@ use std::{
 
 use serde_json::{Value, json};
 
-/// The largest status kept.
-const MAX_STATUS_BYTES: usize = 16 * 1024;
+/// The largest status kept: the protocol's limit, which leaves room for the largest server icon.
+const MAX_STATUS_BYTES: usize = 32_767;
 /// Statuses waiting to be taken, and statuses remembered as reported, before more are dropped or forgotten.
 const MAX_PENDING: usize = 1024;
 const MAX_REPORTED: usize = 4096;
@@ -114,12 +114,16 @@ pub(crate) fn asleep(status: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use chunk_contract::{FAVICON_PREFIX, MAX_ICON_BYTES};
+
     use super::*;
 
     #[test]
     fn hands_out_each_changed_status_once_in_its_sleeping_form() {
         let reports = Reports::default();
-        let online = json!({ "players": { "max": 20, "online": 3, "sample": [] }, "description": "Lobby" });
+        let icon = format!("{FAVICON_PREFIX}{}", "A".repeat(MAX_ICON_BYTES.div_ceil(3) * 4));
+        let online =
+            json!({ "players": { "max": 20, "online": 3, "sample": [] }, "description": "Lobby", "favicon": icon });
         reports.ping("env_a", "Play.Example.com.\0FML3\0", &online.to_string());
         reports.ping("env_a", "big.example.com", &format!("{{\"x\":\"{}\"}}", "x".repeat(MAX_STATUS_BYTES)));
         let taken = reports.take();
@@ -127,8 +131,9 @@ mod tests {
         assert_eq!((taken[0].environment.as_str(), taken[0].hostname.as_str()), ("env_a", "play.example.com"));
         let json: Value = serde_json::from_str(&taken[0].json).unwrap();
         assert_eq!(json["players"], json!({ "max": 20, "online": 0 }));
+        assert_eq!(json["favicon"], icon);
 
-        let more_online = json!({ "players": { "max": 20, "online": 5 }, "description": "Lobby" });
+        let more_online = json!({ "players": { "max": 20, "online": 5 }, "description": "Lobby", "favicon": icon });
         reports.ping("env_a", "play.example.com", &more_online.to_string());
         assert!(reports.take().is_empty(), "unchanged once asleep");
         reports.forget(&taken);

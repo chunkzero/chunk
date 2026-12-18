@@ -29,6 +29,7 @@ impl DomainEntries {
             apps: inventory.apps.iter().map(|app| (app.id.clone(), app.domain.clone())).collect(),
             hooks: BTreeMap::new(),
             commands: BTreeMap::new(),
+            favicon: inventory.favicon.clone(),
         });
         Self {
             manifest,

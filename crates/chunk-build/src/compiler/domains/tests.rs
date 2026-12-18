@@ -50,9 +50,16 @@ export default defineScope({hooks:{
 ",
     )
     .unwrap();
+    // A largest icon, which the module carries as one string literal.
+    let mut icon = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40".to_vec();
+    icon.resize(chunk_contract::MAX_ICON_BYTES, 0xff);
+    fs::write(root.join("chunk.toml"), "").unwrap();
+    fs::write(root.join("server-icon.png"), icon).unwrap();
     compile(root, &output).unwrap();
     let contract: BackendMetadata = serde_json::from_slice(&fs::read(output.join("contract.json")).unwrap()).unwrap();
     let domains = contract.contracts.domains.unwrap();
+    assert_eq!(domains.favicon, crate::project::inspect_inventory(root).unwrap().favicon);
+    domains.validate().unwrap();
     assert_eq!(domains.version, 1);
     assert_eq!(domains.scopes["games/duels"].parent.as_deref(), Some("games"));
     assert_eq!(domains.apps["lobby"], "");

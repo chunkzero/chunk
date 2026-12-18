@@ -73,21 +73,24 @@ impl Responses {
 
 /// A status response advertising the newest supported version.
 fn status_packet(motd: &str, online: u32, max: u32) -> io::Result<Vec<u8>> {
-    encode_status(status_json(motd, online, max)?)
+    encode_status(status_json(motd, online, max, None)?)
 }
 
 /// A status advertising the newest supported version, as JSON.
-fn status_json(motd: &str, online: u32, max: u32) -> io::Result<String> {
+fn status_json(motd: &str, online: u32, max: u32, favicon: Option<&str>) -> io::Result<String> {
     let version = SUPPORTED.last().ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "no Minecraft version enabled; enable a version feature")
     })?;
-    let json = serde_json::json!({
+    let mut json = serde_json::json!({
         "version": { "name": version.name, "protocol": version.protocol },
         "players": { "max": max, "online": online },
         "description": { "text": motd },
         // Gameplay servers neither check nor re-sign chat signatures, so clients shouldn't expect them to.
         "enforcesSecureChat": false,
     });
+    if let Some(favicon) = favicon {
+        json["favicon"] = favicon.into();
+    }
     Ok(json.to_string())
 }
 

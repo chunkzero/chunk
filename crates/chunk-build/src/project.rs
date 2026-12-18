@@ -13,6 +13,7 @@ use crate::{MachineProfile, valid_id};
 
 pub(crate) mod assets;
 pub(crate) mod authoring;
+mod icon;
 
 pub use assets::{Pack, World};
 
@@ -26,6 +27,8 @@ pub(crate) struct Inventory {
     pub packs: BTreeMap<String, BTreeMap<String, Pack>>,
     pub local: Option<LocalConfig>,
     pub env: chunk_contract::EnvManifest,
+    /// The server list icon, as a data URL.
+    pub favicon: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -179,6 +182,9 @@ fn inventory(root: &Path, require_sources: bool) -> io::Result<Inventory> {
     };
     inventory.env.validate().map_err(|error| invalid(&manifest_path, error))?;
     inventory.local = manifest.local;
+    if require_sources {
+        inventory.favicon = icon::read(root)?;
+    }
     Ok(inventory)
 }
 
