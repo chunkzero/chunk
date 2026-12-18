@@ -3,7 +3,7 @@ use quote::quote;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
-use super::{Result, packets::packet_id, string};
+use super::{Result, ident, packets::packet_id, string};
 
 // Direct codecs below implement these pinned ProtoDef switches, not arbitrary future shapes.
 const SHAPE: &str = "2bd0e2e07af3e83139dfcc5deda2e92d0ce74f061bde1648f62ec2479b727a64";
@@ -25,7 +25,7 @@ pub(super) fn generate(protocol: &Value) -> Result<TokenStream> {
             protocol["play"][direction]["types"][format!("packet_{name}")].clone(),
         );
         let id = packet_id(protocol, "play", direction, name)?;
-        let constant = syn::Ident::new(constant, proc_macro2::Span::call_site());
+        let constant = ident(constant)?;
         constants.extend(quote! { pub const #constant: i32 = #id; });
     }
     let mut shapes = Value::Object(shapes);

@@ -1,17 +1,17 @@
-use std::fmt::Write as _;
-
+use proc_macro2::{Literal, TokenStream};
+use quote::quote;
 use serde_json::Value;
 
-use super::{PacketSpec, Result, string, tagged};
+use super::{PacketSpec, Result, ident, string, tagged};
 
 pub(super) fn fields(
     spec: &PacketSpec,
     fields: &[Value],
     path: &str,
     parent: &str,
-    definitions: &mut String,
-) -> Result<String> {
-    let mut output = String::new();
+    definitions: &mut TokenStream,
+) -> Result<TokenStream> {
+    let mut output = TokenStream::new();
     let mut names = std::collections::HashSet::new();
     for (index, field) in fields.iter().enumerate() {
         if field.as_object().is_none_or(|field| field.len() != 2) {
@@ -29,9 +29,15 @@ pub(super) fn fields(
         if consumes_remainder(&field["type"]) && index + 1 != fields.len() {
             return Err(format!("{path}: restBuffer must be the last field").into());
         }
-        writeln!(output, "pub {name}: {ty},")?;
+        let name = ident(&name)?;
+        output.extend(quote! { pub #name: #ty, });
     }
     Ok(output)
+}
+
+/// The `Eq` derive, for a type without floats.
+pub(super) fn eq(contains_float: bool) -> Option<TokenStream> {
+    (!contains_float).then(|| quote! { Eq, })
 }
 
 pub(super) fn contains_float(schema: &Value) -> bool {
@@ -56,24 +62,40 @@ fn consumes_remainder(schema: &Value) -> bool {
     }
 }
 
-fn limit(spec: &PacketSpec, path: &str) -> Result<usize> {
+fn limit(spec: &PacketSpec, path: &str) -> Result<Literal> {
     spec.fields
         .iter()
         .find(|field| field.path == path)
         .and_then(|field| field.limit)
+        .map(Literal::usize_unsuffixed)
         .ok_or_else(|| "missing limit".into())
 }
 
-fn wire_type(spec: &PacketSpec, path: &str, schema: &Value, name: &str, definitions: &mut String) -> Result<String> {
+fn wire_type(
+    spec: &PacketSpec,
+    path: &str,
+    schema: &Value,
+    name: &str,
+    definitions: &mut TokenStream,
+) -> Result<TokenStream> {
     if let Some(primitive) = schema.as_str() {
         return Ok(match primitive {
-            "varint" => "VarInt".into(),
-            "u8" | "i8" | "u16" | "i32" | "u32" | "i64" | "f32" | "f64" | "bool" => primitive.into(),
-            "MovementFlags" => "u8".into(),
-            "PositionUpdateRelatives" => "u32".into(),
-            "UUID" => "Uuid".into(),
-            "string" => format!("McString<{}>", limit(spec, path)?),
-            "restBuffer" => format!("RemainingBytes<{}>", limit(spec, path)?),
+            "varint" => quote! { VarInt },
+            "u8" | "i8" | "u16" | "i32" | "u32" | "i64" | "f32" | "f64" | "bool" => {
+                let primitive = ident(primitive)?;
+                quote! { #primitive }
+            }
+            "MovementFlags" => quote! { u8 },
+            "PositionUpdateRelatives" => quote! { u32 },
+            "UUID" => quote! { Uuid },
+            "string" => {
+                let limit = limit(spec, path)?;
+                quote! { McString<#limit> }
+            }
+            "restBuffer" => {
+                let limit = limit(spec, path)?;
+                quote! { RemainingBytes<#limit> }
+            }
             other => return Err(format!("unsupported wire type {other}").into()),
         });
     }
@@ -82,9 +104,13 @@ fn wire_type(spec: &PacketSpec, path: &str, schema: &Value, name: &str, definiti
     let args = &parts[1];
     match tag {
         "buffer" if args.as_object().is_some_and(|args| args.len() == 1) && args["countType"] == "varint" => {
-            Ok(format!("ByteArray<{}>", limit(spec, path)?))
+            let limit = limit(spec, path)?;
+            Ok(quote! { ByteArray<#limit> })
         }
-        "option" => Ok(format!("Option<{}>", wire_type(spec, path, args, name, definitions)?)),
+        "option" => {
+            let value = wire_type(spec, path, args, name, definitions)?;
+            Ok(quote! { Option<#value> })
+        }
         "array" if args.as_object().is_some_and(|args| args.len() == 2) && args["countType"] == "varint" => {
             let count = limit(spec, path)?;
             if consumes_remainder(&args["type"]) {
@@ -92,75 +118,76 @@ fn wire_type(spec: &PacketSpec, path: &str, schema: &Value, name: &str, definiti
             }
             let element_path = if args["type"][0] == "container" { path.into() } else { format!("{path}[]") };
             let element = wire_type(spec, &element_path, &args["type"], &format!("{name}Entry"), definitions)?;
-            Ok(format!("BoundedArray<{element}, {count}>"))
+            Ok(quote! { BoundedArray<#element, #count> })
         }
         "container" => {
             let body = fields(spec, args.as_array().ok_or("expected container fields")?, path, name, definitions)?;
-            let eq = if contains_float(schema) { "" } else { "Eq," };
-            writeln!(
-                definitions,
-                "#[derive(Debug, Clone, PartialEq, {eq} Encode, Decode)] pub struct {name} {{ {body} }}"
-            )?;
-            Ok(name.into())
+            let eq = eq(contains_float(schema));
+            let name = ident(name)?;
+            definitions.extend(quote! {
+                #[derive(Debug, Clone, PartialEq, #eq Encode, Decode)]
+                pub struct #name { #body }
+            });
+            Ok(quote! { #name })
         }
         "mapper" => mapper(schema, name, definitions),
         _ => Err(format!("unsupported schema shape {schema}").into()),
     }
 }
 
-fn mapper(schema: &Value, name: &str, definitions: &mut String) -> Result<String> {
+fn mapper(schema: &Value, name: &str, definitions: &mut TokenStream) -> Result<TokenStream> {
     let args = tagged(schema, "mapper")?;
-    let wire = match args["type"].as_str() {
-        Some("varint") => "VarInt",
-        Some("u8") => "u8",
+    let byte = match args["type"].as_str() {
+        Some("varint") => false,
+        Some("u8") => true,
         _ => return Err("unsupported enum wire type".into()),
     };
     if args.as_object().is_none_or(|args| args.len() != 2) {
         return Err("unsupported enum mapper".into());
     }
     let mappings = args["mappings"].as_object().filter(|entries| !entries.is_empty()).ok_or("missing enum mappings")?;
-    let mut variants = String::new();
-    let mut encode = String::new();
-    let mut decode = String::new();
+    let mut variants = Vec::new();
+    let mut values = Vec::new();
     let mut names = std::collections::HashSet::new();
     let mut ids = std::collections::HashSet::new();
     for (id, label) in mappings {
         let id: i32 = id.parse()?;
-        if wire == "u8" {
+        if byte {
             u8::try_from(id)?;
         }
         let variant = pascal_case(&field_name(string(label)?)?);
-        syn::parse_str::<syn::Ident>(&variant)?;
+        let variant = ident(&variant)?;
         if !names.insert(variant.clone()) || !ids.insert(id) {
             return Err("duplicate enum variant or ID".into());
         }
-        write!(variants, "{variant},")?;
-        write!(encode, "Self::{variant} => {id},")?;
-        write!(decode, "{id} => Ok(Self::{variant}),")?;
+        variants.push(variant);
+        values.push(Literal::i32_unsuffixed(id));
     }
-    let encode_value = if wire == "VarInt" {
-        format!("VarInt(match self {{ {encode} }})")
+    let encoded = quote! { match self { #(Self::#variants => #values,)* } };
+    let (encoded, decoded) = if byte {
+        (quote! { (#encoded as u8) }, quote! { i32::from(u8::decode(input)?) })
     } else {
-        format!("(match self {{ {encode} }} as u8)")
+        (quote! { VarInt(#encoded) }, quote! { VarInt::decode(input)?.0 })
     };
-    let decode_value = if wire == "VarInt" { "VarInt::decode(input)?.0" } else { "i32::from(u8::decode(input)?)" };
-    write!(
-        definitions,
-        "
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum {name} {{ {variants} }}
-        impl Encode for {name} {{
-            fn encode(&self, output: &mut Vec<u8>) -> ::chunk_protocol::Result<()> {{
-                {encode_value}.encode(output)
-            }}
-        }}
-        impl Decode for {name} {{
-            fn decode(input: &mut &[u8]) -> ::chunk_protocol::Result<Self> {{
-                match {decode_value} {{ {decode} _ => Err(::chunk_protocol::Error::InvalidEnumValue) }}
-            }}
-        }}
-    "
-    )?;
-    Ok(name.into())
+    let name = ident(name)?;
+    definitions.extend(quote! {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum #name { #(#variants,)* }
+        impl Encode for #name {
+            fn encode(&self, output: &mut Vec<u8>) -> ::chunk_protocol::Result<()> {
+                #encoded.encode(output)
+            }
+        }
+        impl Decode for #name {
+            fn decode(input: &mut &[u8]) -> ::chunk_protocol::Result<Self> {
+                match #decoded {
+                    #(#values => Ok(Self::#variants),)*
+                    _ => Err(::chunk_protocol::Error::InvalidEnumValue),
+                }
+            }
+        }
+    });
+    Ok(quote! { #name })
 }
 
 fn field_name(source: &str) -> Result<String> {
@@ -176,7 +203,7 @@ fn field_name(source: &str) -> Result<String> {
             return Err(format!("unsupported field name {source}").into());
         }
     }
-    syn::parse_str::<syn::Ident>(&name).map_err(|_| format!("unsupported Rust field name {name}"))?;
+    ident(&name).map_err(|_| format!("unsupported Rust field name {name}"))?;
     Ok(name)
 }
 
