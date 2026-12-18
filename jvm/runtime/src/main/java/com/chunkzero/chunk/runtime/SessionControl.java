@@ -31,6 +31,8 @@ public final class SessionControl {
     boolean finishing;
     boolean handlerFinishing;
     @Nullable Throwable failure;
+    // The failure's summary for core, if it kept the session from becoming ready.
+    @Nullable String startFailure;
 
     final CompletableFuture<JvmSessionStatus> created = new CompletableFuture<>();
     final CompletableFuture<Void> ended = new CompletableFuture<>();
@@ -126,14 +128,16 @@ public final class SessionControl {
 
     JvmSessionStatus status(int prepared, int attached) {
         synchronized (owner) {
-            return JvmSessionStatus.newBuilder()
-                    .setId(id)
-                    .setSessionType(spec.getSessionType())
-                    .setCapacity(spec.getCapacity())
-                    .setPhase(phase)
-                    .setPrepared(prepared)
-                    .setAttached(attached)
-                    .build();
+            var status =
+                    JvmSessionStatus.newBuilder()
+                            .setId(id)
+                            .setSessionType(spec.getSessionType())
+                            .setCapacity(spec.getCapacity())
+                            .setPhase(phase)
+                            .setPrepared(prepared)
+                            .setAttached(attached);
+            if (startFailure != null) status.setFailure(startFailure);
+            return status.build();
         }
     }
 }

@@ -98,11 +98,18 @@ public final class SessionManager implements SessionHandler {
         onTick(
                         control.id(),
                         () -> {
-                            var created =
-                                    types.create(
-                                            control.type(),
-                                            control.capacity(),
-                                            control.configurationJson());
+                            Object created;
+                            try {
+                                created =
+                                        types.create(
+                                                control.type(),
+                                                control.capacity(),
+                                                control.configurationJson());
+                            } catch (Error error) {
+                                // Such as a static initializer that failed.
+                                control.fail(error);
+                                return null;
+                            }
                             if (!(created instanceof Session session))
                                 throw new IllegalArgumentException(
                                         "Session type "
@@ -336,7 +343,7 @@ public final class SessionManager implements SessionHandler {
     private static CompletableFuture<Void> invoke(Supplier<CompletionStage<Void>> action) {
         try {
             return action.get().toCompletableFuture();
-        } catch (Exception error) {
+        } catch (Throwable error) {
             return CompletableFuture.failedFuture(error);
         }
     }

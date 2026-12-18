@@ -23,6 +23,8 @@ use crate::{
 
 /// The credential of every host's JVM.
 pub(super) const CREDENTIAL: &str = "test-runtime-credential";
+/// Why a failed session failed, as the fake JVM reports it.
+pub(super) const FAILURE: &str = "IllegalStateException: no map\nnamed forest";
 
 /// A delivery the fake JVM holds, into `session` at its claim's `generation`.
 #[derive(Clone)]
@@ -267,6 +269,7 @@ impl FakeHost {
                 session_type: wanted.session_type,
                 capacity: wanted.capacity,
                 phase: phase.into(),
+                failure: if phase == JvmSessionPhase::Failed { FAILURE.into() } else { String::new() },
                 ..JvmSessionStatus::default()
             }
         });
