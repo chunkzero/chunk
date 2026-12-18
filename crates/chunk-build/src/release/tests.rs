@@ -216,7 +216,7 @@ fn deployment_requirements_change_the_release_without_changing_the_jar() {
     source.push_str("\n[local.profiles.large]\nmemory_mib=1024\nmax_sessions=1\n");
     fs::write(config, source).unwrap();
     let app = fixture.inputs.project.join("apps/lobby/app.toml");
-    fs::write(&app, "[sessions.default]\nmachine_profile='large'\ncapacity=32\n").unwrap();
+    fs::write(&app, "[sessions.default]\nmachine_profile='large'\ncapacity=32\nwarm=2\none_session=true\n").unwrap();
     let changed = fixture.publish().unwrap();
     assert_ne!(initial.id, changed.id);
     for (before, after) in initial.apps.iter().zip(&changed.apps) {
@@ -226,6 +226,8 @@ fn deployment_requirements_change_the_release_without_changing_the_jar() {
     let lobby = changed.apps.iter().find(|app| app.id == "lobby").unwrap();
     assert_eq!(lobby.sessions["default"].machine_profile, "large");
     assert_eq!(lobby.sessions["default"].capacity, 32);
+    assert_eq!(lobby.sessions["default"].warm, 2);
+    assert!(lobby.sessions["default"].one_session);
     fs::write(&app, "[sessions.default]\ncapacity=8\n").unwrap();
     let inherited = fixture.publish().unwrap();
     let lobby = inherited.apps.iter().find(|app| app.id == "lobby").unwrap();
