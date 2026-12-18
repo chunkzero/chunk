@@ -188,18 +188,23 @@ fn app_ts_discovery_uses_stable_ids_and_never_loads_imported_behavior() {
     let directory = root.join("apps/games/renamable");
     fs::create_dir_all(&directory).unwrap();
     fs::write(directory.join("build.gradle.kts"), "error(\"never run\")").unwrap();
-    fs::write(directory.join("app.ts"), "import {defineApp} from '#chunk'; import {schema,entered} from './missing-generated.ts'; throw new Error('must not execute'); export default defineApp({id:'arena',runtime:{maxPlayers:24},implementations:{default:{config:schema}},hooks:{entered}});").unwrap();
+    fs::write(directory.join("app.ts"), "import {defineApp} from '#chunk'; import {schema,entered} from './missing-generated.ts'; throw new Error('must not execute'); export default defineApp({id:'arena',runtime:{maxPlayers:24,warm:2},implementations:{default:{config:schema,runtime:{oneSession:true}}},hooks:{entered}});").unwrap();
     let metadata = inspect(root).unwrap();
     assert_eq!(metadata.apps[0].id, "arena");
     assert_eq!(metadata.apps[0].gradle_project, ":apps:games:renamable");
     assert_eq!(metadata.apps[0].domain, "games/renamable");
     assert_eq!(metadata.apps[0].runtime.capacity, Some(24));
     assert_eq!(metadata.apps[0].runtime.machine_profile.as_deref(), Some("small"));
+    assert_eq!(metadata.apps[0].runtime.warm, Some(2));
+    assert_eq!(metadata.apps[0].sessions["default"].one_session, Some(true));
     assert!(!root.join(".chunk").exists());
     let original = fs::read_to_string(directory.join("app.ts")).unwrap();
     for (from, to, diagnostic) in [
         ("id:'arena'", "id:computedId", "literal strings"),
         ("maxPlayers:24", "maxPlayers:12*2", "literal integer"),
+        ("maxPlayers:24", "maxPlayers:129", "between 1 and 128"),
+        ("warm:2", "warm:257", "between 0 and 256"),
+        ("oneSession:true", "oneSession:1", "literal boolean"),
         ("hooks:{entered}", "hooks:{...imported}", "spreads"),
     ] {
         fs::write(directory.join("app.ts"), original.replace(from, to)).unwrap();

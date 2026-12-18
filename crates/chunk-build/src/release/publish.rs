@@ -85,8 +85,8 @@ pub fn publish_release(inputs: &ReleaseInputs, dist: &Path) -> io::Result<Releas
                     machine_profile: machine_profile.into(),
                     capacity,
                     reconnect,
-                    warm: 0,
-                    one_session: false,
+                    warm: requirements.warm.or(app.runtime.warm).unwrap_or(0),
+                    one_session: requirements.one_session.or(app.runtime.one_session).unwrap_or(false),
                 },
             );
         }

@@ -363,6 +363,11 @@ export default defineApp({
   app keeps its ID.
 - `runtime` sets the default machine profile and players per session (1 to 128). Unset values come from `[local]` in
   `chunk.toml`, and machine profiles must be declared there.
+- `runtime.warm` (0 to 256, default 0) keeps that many idle JVMs ready for each implementation, so a new session doesn't
+  wait for a JVM to start. Only the current release keeps them, within the environment's JVM limit, and they stop once
+  it has had no session for the idle timeout (60 seconds by default). They run the implementation's machine profile, so
+  a destination that overrides `machineProfile` doesn't use them. `runtime.oneSession: true` runs each session in a JVM
+  of its own, which stops once the session ends. An implementation's own `runtime` overrides the app's values.
 - `implementations` names the app's session types; each key must match exactly one `@SessionType` provider in the app's
   JAR. It defaults to `{ default: {} }`. An implementation with a `config` validator gets a generated JVM provider
   interface that receives the validated value.

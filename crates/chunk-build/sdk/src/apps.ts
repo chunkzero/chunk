@@ -32,6 +32,13 @@ export interface ScopeOptions {
 export interface AppRuntime {
   readonly machineProfile?: string;
   readonly maxPlayers?: number;
+  /**
+   * Idle JVMs to keep ready for each implementation while its release is current, so a new session doesn't wait for one
+   * to start. From 0, the default, to 256, within the environment's JVM limit.
+   */
+  readonly warm?: number;
+  /** Whether each session runs in a JVM of its own, which stops once the session ends. Defaults to false. */
+  readonly oneSession?: boolean;
 }
 export interface ImplementationOptions {
   readonly runtime?: AppRuntime;

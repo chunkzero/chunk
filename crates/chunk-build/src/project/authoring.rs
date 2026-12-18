@@ -1,7 +1,10 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fmt::Display,
     fs, io,
+    ops::RangeInclusive,
     path::{Path, PathBuf},
+    str::FromStr,
 };
 
 use chunk_contract::{DomainScope, domain_path};
@@ -215,11 +218,8 @@ fn parse(path: &Path, app: bool, root: &Root<'_>) -> io::Result<Declaration> {
             }
             let mut requirements =
                 fields.get("runtime").map(|value| runtime_requirements(path, value)).transpose()?.unwrap_or_default();
-            requirements.reconnect = match fields.get("reconnect") {
-                Some(Expression::BooleanLiteral(value)) => Some(value.value),
-                Some(_) => return Err(invalid(path, "reconnect must be a literal boolean")),
-                None => None,
-            };
+            requirements.reconnect =
+                fields.get("reconnect").map(|value| literal_boolean(path, "reconnect", value)).transpose()?;
             sessions.insert(name.into(), requirements);
         }
     }
@@ -299,25 +299,34 @@ fn runtime_requirements(path: &Path, expression: &Expression<'_>) -> io::Result<
     for (name, value) in object_fields(path, expression)? {
         match name {
             "machineProfile" => runtime.machine_profile = Some(literal_string(path, value)?),
-            "maxPlayers" => {
-                let Expression::NumericLiteral(number) = value else {
-                    return Err(invalid(path, "maxPlayers must be a literal integer"));
-                };
-                if number.value.fract() != 0.0 || !(1.0..=128.0).contains(&number.value) {
-                    return Err(invalid(path, "maxPlayers must be between 1 and 128"));
-                }
-                runtime.capacity = Some(
-                    number
-                        .raw
-                        .as_ref()
-                        .and_then(|raw| raw.parse::<u32>().ok())
-                        .ok_or_else(|| invalid(path, "maxPlayers must be a decimal integer"))?,
-                );
-            }
+            "maxPlayers" => runtime.capacity = Some(literal_integer(path, name, value, 1..=128)?),
+            "warm" => runtime.warm = Some(literal_integer(path, name, value, 0..=256)?),
+            "oneSession" => runtime.one_session = Some(literal_boolean(path, name, value)?),
             _ => return Err(invalid(path, format!("unsupported runtime field {name:?}"))),
         }
     }
     Ok(runtime)
+}
+
+fn literal_integer<T: FromStr + PartialOrd + Display>(
+    path: &Path,
+    name: &str,
+    expression: &Expression<'_>,
+    range: RangeInclusive<T>,
+) -> io::Result<T> {
+    let Expression::NumericLiteral(number) = expression else {
+        return Err(invalid(path, format!("{name} must be a literal integer")));
+    };
+    number.raw.as_ref().and_then(|raw| raw.parse().ok()).filter(|value| range.contains(value)).ok_or_else(|| {
+        invalid(path, format!("{name} must be a decimal integer between {} and {}", range.start(), range.end()))
+    })
+}
+
+fn literal_boolean(path: &Path, name: &str, expression: &Expression<'_>) -> io::Result<bool> {
+    match expression {
+        Expression::BooleanLiteral(value) => Ok(value.value),
+        _ => Err(invalid(path, format!("{name} must be a literal boolean"))),
+    }
 }
 
 pub(super) fn literal_string(path: &Path, expression: &Expression<'_>) -> io::Result<String> {

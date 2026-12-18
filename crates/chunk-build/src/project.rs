@@ -64,6 +64,10 @@ pub struct RuntimeRequirements {
     pub machine_profile: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub capacity: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warm: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub one_session: Option<bool>,
     /// An implementation's `reconnect` option; unset for an app's runtime.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reconnect: Option<bool>,
