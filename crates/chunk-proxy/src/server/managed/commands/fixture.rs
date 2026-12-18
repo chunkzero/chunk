@@ -44,8 +44,8 @@ pub(super) struct Service {
     /// Activations answered as waiting for the rest of a roster before one succeeds.
     pub roster_waits: Arc<AtomicUsize>,
     pub activations: Arc<AtomicUsize>,
-    /// The next activation or login claim finds its session retired.
-    pub retiring: Arc<AtomicBool>,
+    /// How many of the next activations and login claims find their session retired.
+    pub retiring: Arc<AtomicUsize>,
     /// Counts claim-state changes; open streams send a new snapshot for each.
     pub published: Arc<watch::Sender<u64>>,
     /// Ends open streams at their next publication and refuses new ones.

@@ -25,6 +25,11 @@ impl Service {
         self.superseded.notify_one();
     }
 
+    /// Whether the claim or activation being answered finds its session retired.
+    fn retires(&self) -> bool {
+        self.retiring.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1)).is_ok()
+    }
+
     fn position(&self) -> sync::Position {
         sync::Position { epoch: 1, revision: *self.published.borrow() }
     }
@@ -61,7 +66,7 @@ impl Service {
                         destination: Some(destination),
                         ..reservation()
                     })
-                } else if self.retiring.swap(false, Ordering::SeqCst) {
+                } else if self.retires() {
                     claim_result::Outcome::Refusal(ClaimRefusal::DestinationRetired.into())
                 } else if logins.retired.as_ref() == Some(&login.deployment) || placement.refuses(&login.deployment) {
                     claim_result::Outcome::Refusal(ClaimRefusal::RouteAgain.into())
@@ -85,8 +90,7 @@ impl Service {
                 self.activations.fetch_add(1, Ordering::SeqCst);
                 let waits =
                     self.roster_waits.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |waits| waits.checked_sub(1));
-                let retired = self.retiring.swap(false, Ordering::SeqCst)
-                    || self.logins.lock().unwrap().retired_operations.contains(&operation);
+                let retired = self.retires() || self.logins.lock().unwrap().retired_operations.contains(&operation);
                 ActivateResult { waiting: waits.is_ok(), retired }.encode_to_vec()
             }
             "chunk:withdraw" => {

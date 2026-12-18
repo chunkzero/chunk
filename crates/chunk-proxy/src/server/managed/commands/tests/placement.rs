@@ -225,18 +225,21 @@ async fn a_reserved_move_completes_in_its_deployment_though_the_current_one_drop
 }
 
 #[tokio::test]
-async fn a_login_whose_session_retired_while_claiming_is_claimed_again_under_a_new_operation() {
+async fn a_login_whose_sessions_retire_while_claiming_is_claimed_again_with_backoff_under_new_operations() {
     let fixture = Fixture::new().await;
     deployments(&fixture, "b");
-    fixture.service.retiring.store(true, Ordering::SeqCst);
+    fixture.service.retiring.store(3, Ordering::SeqCst);
     let login = Claim { operation_id: "login".into(), ..fixture.claim.clone() };
+    let started = std::time::Instant::now();
     let (mut guard, _) = claim_destination(&login, &retarget(&fixture, "b")).await.unwrap();
     guard.armed = false;
     let claims = fixture.service.logins.lock().unwrap().claims.clone();
-    assert_eq!(claims.len(), 2);
+    let operations: std::collections::BTreeSet<_> = claims.iter().map(|(operation, _)| operation).collect();
+    assert_eq!((claims.len(), operations.len()), (4, 4));
     assert_eq!(claims[0].0, "login");
-    assert_ne!(claims[1].0, "login");
-    assert_eq!(guard.claim.operation_id, claims[1].0);
+    assert_eq!(guard.claim.operation_id, claims[3].0);
+    // 100, 200 and 400 ms, so a session that keeps failing to start isn't started over and over.
+    assert!(started.elapsed() >= Duration::from_millis(700));
     fixture.close().await;
 }
 
@@ -247,7 +250,7 @@ async fn a_move_whose_session_retired_before_activation_is_recorded_failed_and_i
     let current = retarget(&fixture, "b");
     let (_source, running) = moving(&fixture, &current);
     let (destination, _) = tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap().unwrap();
-    fixture.service.retiring.store(true, Ordering::SeqCst);
+    fixture.service.retiring.store(1, Ordering::SeqCst);
     assert!(!activate(&destination).await.unwrap());
 
     let (mut login, assignment) = reroute(destination, &current).await.unwrap();
