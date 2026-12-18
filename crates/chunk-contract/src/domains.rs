@@ -5,6 +5,10 @@ use serde::{Deserialize, Serialize};
 use crate::{Command, deployment::identifier, visible_commands};
 
 pub const DOMAIN_MANIFEST_VERSION: u32 = 1;
+/// The largest server list icon, in PNG bytes.
+pub const MAX_ICON_BYTES: usize = 12 * 1024;
+/// How a server list icon starts.
+pub const FAVICON_PREFIX: &str = "data:image/png;base64,";
 
 /// Static scopes and named handlers pinned to one backend deployment. The empty
 /// path is the root scope; app bindings omitted with the manifest default to it.
@@ -17,6 +21,9 @@ pub struct DomainManifest {
     pub hooks: BTreeMap<String, Hook>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub commands: BTreeMap<String, Command>,
+    /// The server list icon, as a data URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub favicon: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +90,9 @@ impl DomainManifest {
         }
         if self.scopes.len() > 256 || self.apps.len() > 256 || self.hooks.len() > 256 || self.commands.len() > 256 {
             return Err("domain manifest size limit");
+        }
+        if self.favicon.as_deref().is_some_and(|favicon| !favicon_url(favicon)) {
+            return Err("invalid server icon");
         }
         if self.scopes.get("") != Some(&DomainScope { parent: None }) {
             return Err("domain manifest requires a root scope");
@@ -173,6 +183,13 @@ impl DomainManifest {
         }
         Ok(())
     }
+}
+
+fn favicon_url(value: &str) -> bool {
+    value.len() <= FAVICON_PREFIX.len() + MAX_ICON_BYTES.div_ceil(3) * 4
+        && value.strip_prefix(FAVICON_PREFIX).is_some_and(|data| {
+            data.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'='))
+        })
 }
 
 #[must_use]

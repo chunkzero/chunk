@@ -228,13 +228,15 @@ impl Platform {
         };
         match result {
             Ok(Status { motd, online, max }) => {
-                let status = super::status_json(&motd, online, max)?;
+                let manifest = self.manifest.get().and_then(Option::as_ref);
+                let favicon = manifest.and_then(|manifest| manifest.favicon.as_deref());
+                let status = super::status_json(&motd, online, max, favicon)?;
                 self.reports.ping(host, &status);
                 super::encode_status(status)
             }
             Err(error) => {
                 tracing::debug!(%error, "status hook unavailable");
-                super::encode_status(super::status_json("Server temporarily unavailable", 0, 0)?)
+                super::encode_status(super::status_json("Server temporarily unavailable", 0, 0, None)?)
             }
         }
     }

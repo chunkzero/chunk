@@ -102,7 +102,7 @@ pub fn publish_release(inputs: &ReleaseInputs, dist: &Path) -> io::Result<Releas
     destination_profiles(&backend, project.local.as_ref(), &mut metadata)?;
     if let Some(compiled) = &backend.contracts.domains {
         let bindings = project.apps.iter().map(|app| (app.id.clone(), app.domain.clone())).collect();
-        if compiled.apps != bindings || compiled.scopes != project.scopes {
+        if compiled.apps != bindings || compiled.scopes != project.scopes || compiled.favicon != project.favicon {
             return Err(io::Error::other(
                 "compiled domain manifest no longer matches the project; recompile the backend",
             ));

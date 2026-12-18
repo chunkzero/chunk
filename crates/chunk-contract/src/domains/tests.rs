@@ -12,6 +12,7 @@ fn manifest() -> DomainManifest {
         apps: [("duels".into(), "games/duels".into()), ("lobby".into(), String::new())].into(),
         hooks: BTreeMap::new(),
         commands: BTreeMap::new(),
+        favicon: None,
     }
 }
 fn hook(domain: &str, event: HookEvent, export: &str, order: Option<i32>) -> Hook {

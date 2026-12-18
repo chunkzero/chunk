@@ -36,6 +36,9 @@ A project's backend sources are:
 
 For example, `export const stats` in `server/players.ts` is `shared/players/stats`. `.mts` files work too.
 
+An optional `server-icon.png` next to `chunk.toml`, a 64x64 PNG of at most 12 KiB, is the project's icon in the server
+list, shown with the statuses its `server.ping` hook answers.
+
 `chunk build` type-checks these sources with the native TypeScript compiler shipped with the CLI, bundles them with
 Rolldown, and compiles the bundle to WebAssembly with scriptc, which it downloads on the first build. It then asks the
 module for its contract: tables, functions, hooks, commands, destinations and session methods. Imports of Node built-ins

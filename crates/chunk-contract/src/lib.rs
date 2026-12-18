@@ -24,7 +24,9 @@ pub use destinations::{Destination, DestinationManifest, DestinationOverflow, De
 mod domains;
 mod effects;
 mod env;
-pub use domains::{DOMAIN_MANIFEST_VERSION, DomainManifest, DomainScope, Hook, HookEvent, domain_path};
+pub use domains::{
+    DOMAIN_MANIFEST_VERSION, DomainManifest, DomainScope, FAVICON_PREFIX, Hook, HookEvent, MAX_ICON_BYTES, domain_path,
+};
 pub use effects::{Effect, EffectDestination, EffectMethod, MoveRefusal};
 mod logs;
 mod module;

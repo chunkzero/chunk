@@ -12,7 +12,7 @@ pub(super) fn status(sleeping: &Sleeping) -> io::Result<Vec<u8>> {
     let reported = sleeping.status.as_deref().and_then(crate::reports::asleep);
     let json = match reported {
         Some(json) => json,
-        None => super::status_json(if sleeping.asleep { SLEEPING } else { STARTING }, 0, 0)?,
+        None => super::status_json(if sleeping.asleep { SLEEPING } else { STARTING }, 0, 0, None)?,
     };
     super::encode_status(json)
 }

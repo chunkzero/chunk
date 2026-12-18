@@ -309,3 +309,24 @@ fn declarations_can_be_inspected_before_their_sources_exist() {
     write("apps/lobby/app.ts", &app.replace("main.polar", "../main.polar"));
     assert!(inspect_declarations(root).unwrap_err().to_string().contains("relative path inside"));
 }
+
+#[test]
+fn the_server_icon_is_optional_and_must_be_a_small_64x64_png() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    fs::write(root.join("chunk.toml"), "").unwrap();
+    assert_eq!(inspect_inventory(root).unwrap().favicon, None);
+    let png = |width: u8, length: usize| {
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        png.extend([0, 0, 0, width, 0, 0, 0, 64]);
+        png.resize(length, 0);
+        fs::write(root.join("server-icon.png"), png).unwrap();
+        inspect_inventory(root)
+    };
+    let favicon = png(64, 12 * 1024).unwrap().favicon.unwrap();
+    assert!(favicon.starts_with("data:image/png;base64,iVBORw0KGgo"));
+    for (width, length, rule) in [(32, 24, "64x64"), (64, 12 * 1024 + 1, "12 KiB")] {
+        let error = png(width, length).err().unwrap().to_string();
+        assert!(error.contains("server-icon.png") && error.contains(rule), "{error}");
+    }
+}
