@@ -176,3 +176,39 @@ async fn failed_creation_frees_its_capacity_and_finish_requires_current_claim() 
     assert!(control.finish_destination(&identity).is_err());
     fixture.close().await;
 }
+
+#[tokio::test]
+async fn a_session_that_fails_to_start_is_logged_once_with_its_cause() {
+    let log = tempfile::NamedTempFile::new().unwrap();
+    let writer = Arc::new(log.reopen().unwrap());
+    let subscriber = tracing_subscriber::fmt().with_writer(writer).with_ansi(false).finish();
+    let _logging = tracing::subscriber::set_default(subscriber);
+    let fixture = Fixture::new();
+    let control = fixture.control().await;
+    fixture.runtime.failed_creation.store(true, Ordering::Release);
+    let error = control.claim(request("failed", &uuid::Uuid::new_v4().to_string())).await.unwrap_err();
+    // The player's side learns only that the claim failed.
+    assert!(!error.to_string().contains("no map"));
+
+    // The JVM keeps reporting the failure, also on the stream it opens after a reconnect.
+    fixture.detach().await;
+    let session = control.state().unwrap().claims["failed"].session.clone();
+    let host = control.state().unwrap().sessions[&session].host.clone();
+    let _replay = crate::jvm::Topic::open(&control, &host, "replay").unwrap();
+    let report = chunk_proto::sync::v1::JvmReport { complete: true, ..fixture.host.report(&host) };
+    for _ in 0..2 {
+        control.report_jvm(&host, CREDENTIAL, "replay", &report).unwrap();
+    }
+
+    let log = std::fs::read_to_string(log.path()).unwrap();
+    let failures: Vec<_> = log.lines().filter(|line| line.contains("failed to start")).collect();
+    assert_eq!(failures.len(), 1, "{log}");
+    for part in [
+        "bridge/default session failed to start: IllegalStateException: no map named forest",
+        &format!("host=\"{host}\""),
+        "app=\"bridge\"",
+        &format!("session={session}"),
+    ] {
+        assert!(failures[0].contains(part), "{}", failures[0]);
+    }
+}

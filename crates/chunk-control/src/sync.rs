@@ -25,6 +25,7 @@ impl Control {
         if runtime.token != token {
             return Err(Error::Invalid("invalid process credential"));
         }
+        self.log_start_failures(state, host, &runtime.identity, report);
         apply(state, host, report)?;
         self.links.attach(host, runtime.identity, report)
     }
@@ -39,8 +40,31 @@ impl Control {
         report: &JvmReport,
     ) -> Result<()> {
         self.registered(state, host, identity)?;
+        self.log_start_failures(state, host, identity, report);
         apply(state, host, report)?;
         self.links.merge(host, stream, identity, report)
+    }
+
+    /// Logs each session `report` is the first to say failed to start. It reads what the JVM reported before, so it
+    /// must run before the report is applied and linked.
+    fn log_start_failures(&self, state: &State, host: &str, identity: &JvmIdentity, report: &JvmReport) {
+        for observed in report.sessions.iter().filter(|observed| !observed.failure.is_empty()) {
+            let id = &observed.id;
+            let open = state.sessions.get(id).is_some_and(|session| {
+                session.host == host && !session.finished && crate::sessions::matches(id, session, observed)
+            });
+            let known = self.links.session(host, identity, id).is_some_and(|previous| !previous.failure.is_empty());
+            if !open || known {
+                continue;
+            }
+            let session_type = &observed.session_type;
+            let app = session_type.split_once('/').map_or(session_type.as_str(), |(app, _)| app);
+            // The JVM bounds and formats the cause, but it is still another process's text on an operator's terminal.
+            let cause: String =
+                observed.failure.chars().take(512).map(|c| if c.is_control() { ' ' } else { c }).collect();
+            // The cause leads, since `chunk dev` cuts long lines off.
+            tracing::warn!(host, app, %session_type, session = %id, "{session_type} session failed to start: {cause}");
+        }
     }
 
     /// The process currently registered for `host`, if `identity` names it.

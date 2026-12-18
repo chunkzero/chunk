@@ -40,6 +40,7 @@ rustix = { version = "1.1.4", features = ["process", "std"] }
 tokio = { version = "1", features = ["test-util"] }
 tempfile = "3"
 tonic-prost = "0.14.6"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 
 [lints]
 workspace = true

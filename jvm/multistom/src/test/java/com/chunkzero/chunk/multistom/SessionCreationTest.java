@@ -192,6 +192,8 @@ class SessionCreationTest {
                     "Session type arena/foreign must create a " + Session.class.getName(),
                     error.getCause().getMessage());
             assertEquals(JvmSessionPhase.JVM_SESSION_PHASE_ENDED, unknown.join().getPhase());
+            assertEquals("IllegalStateException: provider failed", failure(host, "failed"));
+            assertEquals("", failure(host, "unknown"));
             assertEquals(
                     Map.of(
                             "failed", JvmSessionPhase.JVM_SESSION_PHASE_FAILED,
@@ -215,8 +217,12 @@ class SessionCreationTest {
                             @Override
                             public CompletionStage<Void> onCreate(SessionScope scope) {
                                 instances.add(scope.createInstance());
-                                return CompletableFuture.failedFuture(
-                                        new IllegalStateException("create failed"));
+                                return CompletableFuture.completedFuture(null)
+                                        .thenRun(
+                                                () -> {
+                                                    throw new IllegalStateException(
+                                                            "x".repeat(600));
+                                                });
                             }
 
                             @Override
@@ -256,6 +262,9 @@ class SessionCreationTest {
                 assertFalse(TestHosts.terminal(phases.get("leaky")));
             }
             assertEquals(JvmSessionPhase.JVM_SESSION_PHASE_FAILED, phases(host).get("failed"));
+            assertEquals(
+                    ("IllegalStateException: " + "x".repeat(600)).substring(0, 512),
+                    failure(host, "failed"));
             assertEquals(JvmSessionPhase.JVM_SESSION_PHASE_ENDING, phases(host).get("leaky"));
         } finally {
             process.stop();
@@ -298,6 +307,7 @@ class SessionCreationTest {
             flush(ticks);
             assertEquals(JvmSessionPhase.JVM_SESSION_PHASE_FAILED, TestHosts.phase(host, "slow"));
             assertFalse(instances.getFirst().isRegistered());
+            assertEquals("TimeoutException: Not ready within 50 ms", failure(host, "slow"));
             assertFalse(creation.isDone());
             assertTrue(creation.complete(null));
             flush(ticks);
@@ -362,6 +372,14 @@ class SessionCreationTest {
         } finally {
             process.stop();
         }
+    }
+
+    private static String failure(ChunkSessions host, String id) {
+        return TestHosts.inventory(host).getSessionsList().stream()
+                .filter(status -> status.getId().equals(id))
+                .findFirst()
+                .orElseThrow()
+                .getFailure();
     }
 
     private static Map<String, JvmSessionPhase> phases(ChunkSessions host) {

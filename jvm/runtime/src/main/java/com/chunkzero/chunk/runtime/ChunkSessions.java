@@ -38,6 +38,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
@@ -60,6 +61,8 @@ public final class ChunkSessions implements AutoCloseable {
     /** Matches how long control waits for a created session to become ready. */
     static final Duration CREATE_DEADLINE = Duration.ofSeconds(10);
 
+    private static final System.Logger LOG = System.getLogger(ChunkSessions.class.getName());
+    private static final int MAX_FAILURE = 512;
     private static final Pattern SESSION_ID = Pattern.compile("[A-Za-z0-9_-]{1,128}");
     private static final Pattern USERNAME = Pattern.compile("[A-Za-z0-9_]{1,16}");
     private static final int MAX_SESSIONS = 256;
@@ -330,7 +333,12 @@ public final class ChunkSessions implements AutoCloseable {
                     (id, session) -> {
                         if (created.add(id) && !session.getFinish()) {
                             if (link.acceptsWork()) create(id, session, after);
-                            else outcome(id, session, JvmSessionPhase.JVM_SESSION_PHASE_FAILED);
+                            else
+                                refuse(
+                                        id,
+                                        session,
+                                        new IllegalStateException("Not accepting work"),
+                                        after);
                         }
                         if (session.getFinish() && finished.add(id)) finish(id, session, after);
                     });
@@ -360,10 +368,7 @@ public final class ChunkSessions implements AutoCloseable {
                     fail(
                             control,
                             new TimeoutException(
-                                    "Session "
-                                            + control.id()
-                                            + " was not ready within "
-                                            + createDeadline),
+                                    "Not ready within " + createDeadline.toMillis() + " ms"),
                             true,
                             after);
             }
@@ -422,8 +427,7 @@ public final class ChunkSessions implements AutoCloseable {
                 throw new IllegalArgumentException("Invalid session");
             configuration = configuration(session);
         } catch (RuntimeException error) {
-            if (!sessions.containsKey(id))
-                outcome(id, session, JvmSessionPhase.JVM_SESSION_PHASE_FAILED);
+            if (!sessions.containsKey(id)) refuse(id, session, error, after);
             return CompletableFuture.failedFuture(error);
         }
         var previous = sessions.get(id);
@@ -470,23 +474,46 @@ public final class ChunkSessions implements AutoCloseable {
     private CompletableFuture<JvmSessionStatus> finish(
             String id, JvmSession session, List<Runnable> after) {
         var control = sessions.get(id);
-        if (control == null)
-            return CompletableFuture.completedFuture(
-                    outcome(id, session, JvmSessionPhase.JVM_SESSION_PHASE_ENDED));
+        if (control == null) return CompletableFuture.completedFuture(outcome(id, session, null));
         finish(control, after);
         return control.ended.thenApply(ignored -> control.status(0, 0));
     }
 
-    private JvmSessionStatus outcome(String id, JvmSession session, JvmSessionPhase phase) {
+    /** Records a session that fails without ever being created. */
+    private void refuse(String id, JvmSession session, Throwable error, List<Runnable> after) {
+        outcome(id, session, error);
+        after.add(() -> logStartFailure(id, session.getSessionType(), error));
+    }
+
+    private JvmSessionStatus outcome(String id, JvmSession session, @Nullable Throwable failure) {
         var status =
                 JvmSessionStatus.newBuilder()
                         .setId(id)
                         .setSessionType(session.getSessionType())
                         .setCapacity(session.getCapacity())
-                        .setPhase(phase)
-                        .build();
-        outcomes.put(id, status);
-        return status;
+                        .setPhase(JvmSessionPhase.JVM_SESSION_PHASE_ENDED);
+        if (failure != null)
+            status.setPhase(JvmSessionPhase.JVM_SESSION_PHASE_FAILED).setFailure(describe(failure));
+        var built = status.build();
+        outcomes.put(id, built);
+        return built;
+    }
+
+    private static void logStartFailure(String id, String type, Throwable error) {
+        var message = "Session " + id + " of " + type + " failed to start";
+        SessionLogging.run(id, () -> LOG.log(System.Logger.Level.ERROR, message, error));
+    }
+
+    /** The type and message of {@code error}, for core. */
+    private static String describe(Throwable error) {
+        while (error instanceof CompletionException && error.getCause() != null)
+            error = error.getCause();
+        var type = error.getClass().getSimpleName();
+        if (type.isEmpty()) type = error.getClass().getName();
+        var text = error.getMessage() == null ? type : type + ": " + error.getMessage();
+        if (text.length() <= MAX_FAILURE) return text;
+        var split = Character.isHighSurrogate(text.charAt(MAX_FAILURE - 1));
+        return text.substring(0, split ? MAX_FAILURE - 1 : MAX_FAILURE);
     }
 
     boolean ready(SessionControl control) {
@@ -523,6 +550,8 @@ public final class ChunkSessions implements AutoCloseable {
         if (control.failure == null) control.failure = error;
         if (!control.settled) {
             control.settled = true;
+            control.startFailure = describe(error);
+            after.add(() -> logStartFailure(control.id(), control.type(), error));
             after.add(() -> control.created.completeExceptionally(error));
             if (control.finishing) withdraw(control, after);
         }

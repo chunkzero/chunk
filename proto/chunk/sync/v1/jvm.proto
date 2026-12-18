@@ -141,6 +141,9 @@ message JvmSessionStatus {
   uint32 prepared = 5;
   // Players attached to the session.
   uint32 attached = 6;
+  // Why a session failed before it became ready: the exception's type and message, in at most 512 characters. Empty
+  // for every other session. It is operator output, never shown to players.
+  string failure = 7;
 }
 
 // Where a session is in its lifecycle.
