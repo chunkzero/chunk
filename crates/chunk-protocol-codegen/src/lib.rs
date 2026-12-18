@@ -114,5 +114,9 @@ fn string(value: &Value) -> Result<&str> {
     value.as_str().ok_or_else(|| format!("expected schema string, got {value}").into())
 }
 
+fn ident(name: &str) -> Result<Ident> {
+    Ok(syn::parse_str(name)?)
+}
+
 #[cfg(test)]
 mod tests;

@@ -1,8 +1,8 @@
-use std::fmt::Write;
-
+use proc_macro2::TokenStream;
+use quote::quote;
 use serde_json::Value;
 
-use super::{Result, string};
+use super::{Result, ident, string};
 
 mod schema;
 mod specs;
@@ -19,11 +19,11 @@ const DIRECT: &[(&str, &str, &str, &str, &str)] = &[(
     r#"["container",[{"name":"uuid","type":"UUID"},{"name":"url","type":"string"},{"name":"hash","type":"string"},{"name":"forced","type":"bool"},{"name":"promptMessage","type":["option","anonymousNbt"]}]]"#,
 )];
 
-pub(super) fn generate(protocol: &Value) -> Result<proc_macro2::TokenStream> {
-    let mut output = String::new();
+pub(super) fn generate(protocol: &Value) -> Result<TokenStream> {
+    let mut output = TokenStream::new();
     for packet in PACKETS {
-        output.push_str(
-            &generate_packet(protocol, packet)
+        output.extend(
+            generate_packet(protocol, packet)
                 .map_err(|error| format!("{}.{}.{}: {error}", packet.state, packet.direction, packet.source))?,
         );
     }
@@ -32,9 +32,10 @@ pub(super) fn generate(protocol: &Value) -> Result<proc_macro2::TokenStream> {
             return Err(format!("{state}.{direction}.{source}: schema changed; review its direct codec").into());
         }
         let id = packet_id(protocol, state, direction, source)?;
-        writeln!(output, "\npub const {constant}: i32 = {id:#04x};")?;
+        let constant = ident(constant)?;
+        output.extend(quote! { pub const #constant: i32 = #id; });
     }
-    Ok(output.parse()?)
+    Ok(output)
 }
 
 /// The payload schema of `source`'s packet.
@@ -82,7 +83,7 @@ pub(super) fn packet_id(protocol: &Value, state: &str, direction: &str, source: 
     Ok(id)
 }
 
-fn generate_packet(protocol: &Value, spec: &PacketSpec) -> Result<String> {
+fn generate_packet(protocol: &Value, spec: &PacketSpec) -> Result<TokenStream> {
     let id = packet_id(protocol, spec.state, spec.direction, spec.source)?;
     let definition = definition(protocol, spec.state, spec.direction, spec.source)?;
     let fields = tagged(definition, "container")?.as_array().ok_or("missing packet fields")?;
@@ -94,26 +95,28 @@ fn generate_packet(protocol: &Value, spec: &PacketSpec) -> Result<String> {
         "play" => "Play",
         _ => return Err("unsupported packet state".into()),
     };
+    let state = ident(state)?;
     let direction = match spec.direction {
         "toServer" => "Serverbound",
         "toClient" => "Clientbound",
         _ => return Err("unsupported packet direction".into()),
     };
-    let eq = if fields.iter().any(|field| schema::contains_float(&field["type"])) { "" } else { "Eq," };
-    let mut output = format!(
-        "\n#[derive(Debug, Clone, PartialEq, {eq} Encode, Decode, Packet)]\n#[packet(id = {id:#04x}, state = {state}, direction = {direction})]\npub struct {}",
-        spec.name
-    );
-    let mut definitions = String::new();
-    if fields.is_empty() {
-        output.push_str(";\n");
+    let direction = ident(direction)?;
+    let eq = schema::eq(fields.iter().any(|field| schema::contains_float(&field["type"])));
+    let name = ident(spec.name)?;
+    let mut definitions = TokenStream::new();
+    let body = if fields.is_empty() {
+        quote! { ; }
     } else {
-        output.push_str(" {\n");
-        output.push_str(&schema::fields(spec, fields, "", spec.name, &mut definitions)?);
-        output.push_str("}\n");
-    }
-    output.push_str(&definitions);
-    Ok(output)
+        let fields = schema::fields(spec, fields, "", spec.name, &mut definitions)?;
+        quote! { { #fields } }
+    };
+    Ok(quote! {
+        #[derive(Debug, Clone, PartialEq, #eq Encode, Decode, Packet)]
+        #[packet(id = #id, state = #state, direction = #direction)]
+        pub struct #name #body
+        #definitions
+    })
 }
 
 #[cfg(test)]
