@@ -83,9 +83,11 @@ packets or roll back.
   and command tree are refused above 4 MiB. The gateway dials only private addresses, and only the route's machines when
   it lists them.
 - Each login exchange, authentication included, has a ten-second deadline (`Config::connection_timeout`,
-  `CHUNK_CONNECTION_TIMEOUT_SECONDS`). Each configuration phase has five minutes (`Config::configuration_timeout`), and
-  clients must send their settings within ten seconds. While a player waits there, keepalives go out ten seconds after
-  the last answer, and each gets fifteen seconds. Writes have a five-second deadline.
+  `CHUNK_CONNECTION_TIMEOUT_SECONDS`). While configuring, a player waits at most 60 seconds for a sleeping environment
+  to wake and 45 for a session, then gets 30 seconds to load resource packs and 45 to finish configuring;
+  `Config::configuration_timeout` can only shorten these. Clients must send their settings within ten seconds. While a
+  player waits, keepalives go out ten seconds after the last answer, and each gets fifteen seconds. Writes have a
+  five-second deadline.
 - Compression starts at 256 bytes; `Config::compression_threshold = None` turns it off.
 - `CHUNK_TRUSTED_PROXIES` lists load balancer IPs or CIDRs whose connections must open with a PROXY protocol v2 header;
   the header's source becomes the player's address. Connections from other addresses are never parsed for one.
