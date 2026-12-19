@@ -73,6 +73,7 @@ const RESERVED: &[&str] = &[
     "when",
 ];
 
+/// Types generated sources name unqualified, which a nested type of the same name would shadow.
 const SUPPORT_NAMES: &[&str] = &[
     "BackendTypes",
     "BackendClient",
@@ -116,6 +117,7 @@ const SUPPORT_NAMES: &[&str] = &[
     "BackendSession",
     "OperationId",
     "IllegalArgumentException",
+    "Override",
 ];
 
 const OBJECT_METHODS: &[&str] =
@@ -178,3 +180,6 @@ impl Names {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;
