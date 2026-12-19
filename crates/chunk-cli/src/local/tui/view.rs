@@ -1,3 +1,5 @@
+use std::collections::VecDeque;
+
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -208,11 +210,44 @@ fn render_output(frame: &mut Frame, model: &Model, area: Rect, title: &str) {
 }
 
 fn render_lines(frame: &mut Frame, model: &Model, area: Rect) {
+    render_log(frame, model, area, Line::raw);
+}
+
+/// Draws the visible log, its newest line at the bottom unless scrolled up, wrapping lines wider than `area`.
+fn render_log<'a>(frame: &mut Frame, model: &'a Model, area: Rect, format: impl Fn(&'a str) -> Line<'a>) {
     let lines = model.visible();
     let end = lines.len().saturating_sub(model.scroll);
-    let visible: Vec<Line> =
-        lines[end.saturating_sub(usize::from(area.height))..end].iter().map(|line| Line::raw(*line)).collect();
-    frame.render_widget(Paragraph::new(visible), area);
+    let height = usize::from(area.height);
+    let mut rows = VecDeque::with_capacity(height);
+    for line in lines[..end].iter().rev() {
+        // A line taller than the whole area shows its beginning.
+        for row in wrap(&format(line), area.width).into_iter().take(height).rev() {
+            if rows.len() == height {
+                break;
+            }
+            rows.push_front(row);
+        }
+        if rows.len() == height {
+            break;
+        }
+    }
+    frame.render_widget(Paragraph::new(Vec::from(rows)), area);
+}
+
+/// Splits `line` into rows of at most `width` columns, at least one, keeping its styles.
+fn wrap(line: &Line, width: u16) -> Vec<Line<'static>> {
+    let mut rows = vec![Line::default()];
+    let mut used = 0;
+    for grapheme in line.styled_graphemes(Style::default()) {
+        let span = Span::styled(grapheme.symbol.to_owned(), grapheme.style);
+        if used > 0 && used + span.width() > usize::from(width) {
+            rows.push(Line::default());
+            used = 0;
+        }
+        used += span.width();
+        rows.last_mut().expect("a row").push_span(span);
+    }
+    rows
 }
 
 #[cfg(test)]

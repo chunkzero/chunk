@@ -235,3 +235,37 @@ fn jvm_tab_nests_sessions_shows_counts_and_details_and_colors_interleaved_logs()
     assert!(session_screen.contains("match started"), "{session_screen}");
     assert!(!session_screen.contains("JVM booted"), "{session_screen}");
 }
+
+#[test]
+fn long_log_lines_wrap_and_the_newest_stays_at_the_bottom() {
+    let mut model = Model::new();
+    model.apply(Event::Step { name: "Ready", state: Step::Done("connect".into()) });
+    let cause = format!("session lobby/default failed: {}the cause", "because ".repeat(20));
+    model.apply(Event::Log { source: Source::Jvm, line: "5a9e4aba JVM booted".into() });
+    model.apply(Event::Log { source: Source::Jvm, line: format!("5a9e4aba {cause}") });
+    let rows = |model: &Model| {
+        let screen = draw(model, 60, 30);
+        screen.lines().map(|row| row.trim_end().to_owned()).collect::<Vec<_>>()
+    };
+
+    let following = rows(&model);
+    // The last row holds the keys.
+    let log = &following[..following.len() - 1];
+    let start = log.iter().position(|row| row.contains("failed: because")).unwrap();
+    assert!(log[start - 1].ends_with("JVM booted"), "{log:#?}");
+    assert!(log[start..].iter().any(|row| row.contains("the cause")), "{log:#?}");
+
+    // Older output stays reachable once wrapped lines fill the screen.
+    for _ in 0..20 {
+        model.apply(Event::Log { source: Source::Jvm, line: format!("5a9e4aba {cause}") });
+    }
+    assert!(rows(&model)[28].ends_with("the cause"));
+    assert!(!rows(&model).iter().any(|row| row.ends_with("JVM booted")));
+    model.scroll(20);
+    assert!(rows(&model).iter().any(|row| row.ends_with("JVM booted")));
+
+    // A line taller than the screen shows its beginning.
+    model.scroll = 0;
+    model.apply(Event::Log { source: Source::Jvm, line: format!("5a9e4aba start {}", "long ".repeat(2000)) });
+    assert!(rows(&model).iter().any(|row| row.contains("start long")));
+}
