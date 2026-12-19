@@ -27,7 +27,7 @@ pub(super) fn render(frame: &mut Frame, model: &Model, area: Rect) {
     render_list(frame, model, nodes, area.width >= 80);
     let [header, body] = Layout::vertical([Constraint::Length(3), Constraint::Min(0)]).areas(logs);
     render_header(frame, model, header);
-    render_lines(frame, model, body);
+    super::render_log(frame, model, body, |line| format_line(&model.selection, line));
 }
 
 fn render_list(frame: &mut Frame, model: &Model, area: Rect, sidebar: bool) {
@@ -172,16 +172,6 @@ fn render_header(frame: &mut Frame, model: &Model, area: Rect) {
             .block(Block::default().borders(Borders::BOTTOM).border_style(Style::new().dark_gray())),
         metadata,
     );
-}
-
-fn render_lines(frame: &mut Frame, model: &Model, area: Rect) {
-    let lines = model.visible();
-    let end = lines.len().saturating_sub(model.scroll);
-    let visible: Vec<Line> = lines[end.saturating_sub(usize::from(area.height))..end]
-        .iter()
-        .map(|line| format_line(&model.selection, line))
-        .collect();
-    frame.render_widget(Paragraph::new(visible), area);
 }
 
 fn format_line<'a>(selection: &JvmSelection, line: &'a str) -> Line<'a> {
