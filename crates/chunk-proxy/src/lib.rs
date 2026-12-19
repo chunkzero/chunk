@@ -54,7 +54,8 @@ pub struct Config {
     pub connection_timeout: Duration,
     /// Uncompressed packet size at which zlib is enabled. None disables compression.
     pub compression_threshold: Option<usize>,
-    /// Deadline for configuration waiting and for the subsequent registry exchange.
+    /// Caps how long waiting for a session, loading packs and configuring each take. Their own limits, at most 105
+    /// seconds, apply too.
     pub configuration_timeout: Duration,
     /// Accepts logins without encryption or Mojang verification, as vanilla offline mode does. Local testing only.
     pub offline_logins: bool,
