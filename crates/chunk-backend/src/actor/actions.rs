@@ -351,6 +351,22 @@ fn run_action(
     })
 }
 
+/// An action worker's thread: runs the action, then cancels its remaining effects, ends its activity and reports how it
+/// finished. A panic finishes it with an unknown outcome.
+fn run_action_worker(
+    id: ActionId,
+    cancellation: &Cancellation,
+    busy: chunk_service::Busy,
+    events: &mpsc::Sender<Event>,
+    run: impl FnOnce(&ActionId, &Cancellation) -> Result<Arc<str>>,
+) {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&id, cancellation)))
+        .unwrap_or(Err(Error::ActionOutcomeUnknown));
+    cancellation.cancel();
+    drop(busy);
+    let _ = events.blocking_send(Event::ActionFinished { id, result });
+}
+
 impl Actor {
     pub(super) fn start_action(
         &mut self,
@@ -457,22 +473,9 @@ impl Actor {
         let worker = std::thread::Builder::new()
             .name("chunk-action".into())
             .spawn(move || {
-                let run = || {
-                    run_action(
-                        (&deployment, &code),
-                        &function.result,
-                        &secrets,
-                        invocation,
-                        host,
-                        &worker_id,
-                        &worker_cancellation,
-                    )
-                };
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
-                    .unwrap_or(Err(Error::ActionOutcomeUnknown));
-                worker_cancellation.cancel();
-                drop(busy);
-                let _ = events.blocking_send(Event::ActionFinished { id: worker_id, result });
+                run_action_worker(worker_id, &worker_cancellation, busy, &events, |id, cancellation| {
+                    run_action((&deployment, &code), &function.result, &secrets, invocation, host, id, cancellation)
+                });
             })
             .inspect_err(|_| self.actions.retained -= bytes)?;
         self.actions.records.insert(
