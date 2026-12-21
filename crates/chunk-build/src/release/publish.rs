@@ -10,7 +10,7 @@ use super::{
     Manifest, Metadata, archive, content_digest, descriptor, directory, jars, launcher, read_jvm_descriptor, verify,
 };
 use crate::{
-    BackendMetadata, project,
+    BackendMetadata, MachineProfile, project,
     publication::{self, Files, insert},
     read_limited,
 };
@@ -58,46 +58,9 @@ pub fn publish_release(inputs: &ReleaseInputs, dist: &Path) -> io::Result<Releas
         Metadata { version: 4, java_version: jvm.java.version, apps: Vec::new(), profiles: BTreeMap::new(), assets };
     for app in &project.apps {
         let input = descriptor_apps[app.id.as_str()];
-        let bytes = executable_jar(input, &mut files)?;
-        let sha256 = content_digest(&bytes);
-        let jar = format!("apps/{}/{}.jar", app.id, sha256);
-        validate_implementations(&inputs.project, app, &input.sessions)?;
-        let mut sessions = BTreeMap::new();
-        for id in &input.sessions {
-            let requirements = app.sessions.get(id).unwrap_or(&app.runtime);
-            let machine_profile = requirements
-                .machine_profile
-                .as_ref()
-                .or(app.runtime.machine_profile.as_ref())
-                .map_or("default", String::as_str);
-            let capacity = requirements.capacity.or(app.runtime.capacity).unwrap_or(16);
-            if let Some(local) = &project.local {
-                let profile = local
-                    .profiles
-                    .get(machine_profile)
-                    .ok_or_else(|| io::Error::other(format!("unknown machine profile {machine_profile}")))?;
-                metadata.profiles.insert(machine_profile.into(), profile.clone());
-            }
-            let reconnect = requirements.reconnect.unwrap_or(true);
-            sessions.insert(
-                id.clone(),
-                SessionDeclaration {
-                    machine_profile: machine_profile.into(),
-                    capacity,
-                    reconnect,
-                    warm: requirements.warm.or(app.runtime.warm).unwrap_or(0),
-                    one_session: requirements.one_session.or(app.runtime.one_session).unwrap_or(false),
-                },
-            );
-        }
-        insert(&mut files, jar.clone(), bytes)?;
-        metadata.apps.push(chunk_contract::AppArtifact {
-            id: app.id.clone(),
-            jar,
-            sha256,
-            java_version: input.java_version,
-            sessions,
-        });
+        let artifact =
+            app_artifact(&inputs.project, app, input, project.local.as_ref(), &mut files, &mut metadata.profiles)?;
+        metadata.apps.push(artifact);
     }
     destination_profiles(&backend, project.local.as_ref(), &mut metadata)?;
     if let Some(compiled) = &backend.contracts.domains {
@@ -139,6 +102,51 @@ pub fn publish_release(inputs: &ReleaseInputs, dist: &Path) -> io::Result<Releas
         None => None,
     };
     Ok(Release { id, directory, archive, apps: verified.apps })
+}
+
+/// Adds `app`'s JAR to `files` and declares its session types, adding the machine profiles they use to `profiles`.
+fn app_artifact(
+    root: &Path,
+    app: &project::AppMetadata,
+    input: &descriptor::App,
+    local: Option<&project::LocalConfig>,
+    files: &mut Files,
+    profiles: &mut BTreeMap<String, MachineProfile>,
+) -> io::Result<chunk_contract::AppArtifact> {
+    let bytes = executable_jar(input, files)?;
+    let sha256 = content_digest(&bytes);
+    let jar = format!("apps/{}/{}.jar", app.id, sha256);
+    validate_implementations(root, app, &input.sessions)?;
+    let mut sessions = BTreeMap::new();
+    for id in &input.sessions {
+        let requirements = app.sessions.get(id).unwrap_or(&app.runtime);
+        let machine_profile = requirements
+            .machine_profile
+            .as_ref()
+            .or(app.runtime.machine_profile.as_ref())
+            .map_or("default", String::as_str);
+        let capacity = requirements.capacity.or(app.runtime.capacity).unwrap_or(16);
+        if let Some(local) = local {
+            let profile = local
+                .profiles
+                .get(machine_profile)
+                .ok_or_else(|| io::Error::other(format!("unknown machine profile {machine_profile}")))?;
+            profiles.insert(machine_profile.into(), profile.clone());
+        }
+        let reconnect = requirements.reconnect.unwrap_or(true);
+        sessions.insert(
+            id.clone(),
+            SessionDeclaration {
+                machine_profile: machine_profile.into(),
+                capacity,
+                reconnect,
+                warm: requirements.warm.or(app.runtime.warm).unwrap_or(0),
+                one_session: requirements.one_session.or(app.runtime.one_session).unwrap_or(false),
+            },
+        );
+    }
+    insert(files, jar.clone(), bytes)?;
+    Ok(chunk_contract::AppArtifact { id: app.id.clone(), jar, sha256, java_version: input.java_version, sessions })
 }
 
 /// Returns the JAR an app's JVM runs: the bundled JAR itself, or a launcher over the thin JAR and the classpath JARs
