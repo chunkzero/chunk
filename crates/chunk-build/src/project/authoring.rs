@@ -203,29 +203,8 @@ fn parse(path: &Path, app: bool, root: &Root<'_>) -> io::Result<Declaration> {
         return Err(invalid(path, "app id must be an ASCII identifier of at most 128 characters"));
     }
     let runtime = fields.get("runtime").map(|value| runtime_requirements(path, value)).transpose()?.unwrap_or_default();
-    let mut sessions = BTreeMap::new();
-    if let Some(value) = fields.get("implementations") {
-        for (name, value) in object_fields(path, value)? {
-            if !valid_id(name)
-                || sessions.len() >= 128
-                || sessions.keys().any(|existing: &String| existing.eq_ignore_ascii_case(name))
-            {
-                return Err(invalid(path, "implementations requires at most 128 valid implementation IDs"));
-            }
-            let fields = object_fields(path, value)?;
-            if fields.keys().any(|name| !["runtime", "config", "reconnect"].contains(name)) {
-                return Err(invalid(path, "unsupported implementation field"));
-            }
-            let mut requirements =
-                fields.get("runtime").map(|value| runtime_requirements(path, value)).transpose()?.unwrap_or_default();
-            requirements.reconnect =
-                fields.get("reconnect").map(|value| literal_boolean(path, "reconnect", value)).transpose()?;
-            sessions.insert(name.into(), requirements);
-        }
-    }
-    if fields.contains_key("implementations") && sessions.is_empty() {
-        return Err(invalid(path, "implementations must declare at least one implementation"));
-    }
+    let sessions =
+        fields.get("implementations").map(|value| implementations(path, value)).transpose()?.unwrap_or_default();
     let destinations = destinations(path, fields.get("destinations").copied(), &sessions)?;
     let worlds = fields.get("worlds").map(|value| assets::worlds(path, value, root)).transpose()?.unwrap_or_default();
     let packs = fields.get("packs").map(|value| assets::packs(path, value, root)).transpose()?.unwrap_or_default();
@@ -239,6 +218,32 @@ fn parse(path: &Path, app: bool, root: &Root<'_>) -> io::Result<Declaration> {
         hooks: descriptor_names(path, fields.get("hooks").copied())?,
         commands: descriptor_names(path, fields.get("commands").copied())?,
     })
+}
+
+/// An app's `implementations`: at least one, each a valid ID unique regardless of case, at most 128.
+fn implementations(path: &Path, expression: &Expression<'_>) -> io::Result<BTreeMap<String, RuntimeRequirements>> {
+    let mut sessions = BTreeMap::new();
+    for (name, value) in object_fields(path, expression)? {
+        if !valid_id(name)
+            || sessions.len() >= 128
+            || sessions.keys().any(|existing: &String| existing.eq_ignore_ascii_case(name))
+        {
+            return Err(invalid(path, "implementations requires at most 128 valid implementation IDs"));
+        }
+        let fields = object_fields(path, value)?;
+        if fields.keys().any(|name| !["runtime", "config", "reconnect"].contains(name)) {
+            return Err(invalid(path, "unsupported implementation field"));
+        }
+        let mut requirements =
+            fields.get("runtime").map(|value| runtime_requirements(path, value)).transpose()?.unwrap_or_default();
+        requirements.reconnect =
+            fields.get("reconnect").map(|value| literal_boolean(path, "reconnect", value)).transpose()?;
+        sessions.insert(name.into(), requirements);
+    }
+    if sessions.is_empty() {
+        return Err(invalid(path, "implementations must declare at least one implementation"));
+    }
+    Ok(sessions)
 }
 
 fn destinations(
