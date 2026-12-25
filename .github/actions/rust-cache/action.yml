@@ -1,20 +1,28 @@
 name: Cache Rust and scriptc
-description: Preserve Cargo dependencies and the scriptc toolchain across CI jobs.
+description: >-
+  Restore Cargo dependencies, the scriptc toolchain and the modules it compiled. Only main saves them, so that pull
+  requests share main's caches instead of filling the repository's cache limit with their own.
 inputs:
-  profile:
-    description: Cargo output profile directory (debug or release)
-    default: debug
   key:
-    description: Separates the caches of jobs that share a runner OS and architecture, such as a build matrix
-    default: ""
+    description: Names the Cargo cache, which jobs that build the same thing share
+    required: true
+  save:
+    description: Whether this job saves the caches on main; one job per key should
+    default: "true"
 runs:
   using: composite
   steps:
     - uses: Swatinem/rust-cache@v2
       with:
-        key: ${{ inputs.key }}
-    # Backend tests and builds compile with scriptc, which installs about 220 MB on first use.
-    - uses: actions/cache@v5
+        shared-key: ${{ inputs.key }}
+        save-if: ${{ github.ref == 'refs/heads/main' && inputs.save == 'true' }}
+    # Backend tests and builds compile with scriptc, which installs about 220 MB on first use. It keeps the modules
+    # tests compiled by their content, so an older commit's cache still has most of them.
+    - uses: actions/cache/restore@v5
       with:
         path: ~/.cache/chunk/scriptc
-        key: scriptc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/chunk-build/src/scriptc/toolchain.rs') }}
+        key:
+          scriptc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/chunk-build/src/scriptc/toolchain.rs')
+          }}-${{ hashFiles('crates/*/src/**', 'crates/chunk-build/sdk/**') }}
+        restore-keys: |
+          scriptc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/chunk-build/src/scriptc/toolchain.rs') }}-

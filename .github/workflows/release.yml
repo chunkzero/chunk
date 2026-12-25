@@ -4,11 +4,12 @@ on:
   schedule:
     - cron: "23 6 * * *"
   pull_request:
-    # Drafts skip CI; run the checks locally while iterating. Marking a PR ready runs them here.
-    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - .github/workflows/release.yml
       - scripts/package-sdk.py
+      - scripts/check-sdk.py
+      - scripts/install.sh
+      - scripts/publish-maven.py
       - scripts/rust-notices.py
       - scripts/install-typescript.mjs
   workflow_dispatch:
@@ -34,7 +35,6 @@ env:
 
 jobs:
   version:
-    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -104,10 +104,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
         if: matrix.maven
       - run: rustup toolchain install --no-self-update
-      - uses: ./.github/actions/rust-cache
-        with:
-          profile: release
-          key: ${{ matrix.platform }}
       - name: Configure the vendored OpenSSL with Strawberry Perl
         if: runner.os == 'Windows'
         # Git's MSYS Perl, first on the bash PATH, cannot configure OpenSSL for MSVC.

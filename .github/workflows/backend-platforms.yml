@@ -15,8 +15,6 @@ on:
       - scripts/install-typescript.mjs
       - pnpm-lock.yaml
   pull_request:
-    # Drafts skip CI; run the checks locally while iterating. Marking a PR ready runs them here.
-    types: [opened, synchronize, reopened, ready_for_review]
     paths: *paths
   workflow_dispatch:
 
@@ -25,11 +23,10 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   scriptc:
-    if: ${{ !github.event.pull_request.draft }}
     # GitHub-hosted runners: the public repository runs them free.
     strategy:
       fail-fast: false
@@ -43,6 +40,8 @@ jobs:
       - uses: actions/checkout@v5
       - run: rustup toolchain install --no-self-update --profile minimal
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:

@@ -4,29 +4,56 @@ on:
   push:
     branches: [main]
   pull_request:
-    # Drafts skip CI; run the checks locally while iterating. Marking a PR ready runs them here.
-    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
-
-env:
-  CARGO_BUILD_JOBS: 2
-  RUST_TEST_THREADS: 2
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Line tables keep backtraces and make the caches smaller.
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
-  formatting:
-    if: ${{ !github.event.pull_request.draft }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
-    timeout-minutes: 15
+  # Pull requests skip the jobs their files can't affect. Main runs everything.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.changes.outputs.rust }}
+      management: ${{ steps.changes.outputs.management }}
+      jvm-image: ${{ steps.changes.outputs.jvm-image }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The first parent of a pull request's merge commit is the base it is tested against.
+          fetch-depth: 2
+      - id: changes
+        env:
+          PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
+        run: |
+          changed() {
+            if [ "$PULL_REQUEST" != true ] || ! git diff --quiet HEAD^1 HEAD -- .github "${@:2}"; then
+              echo "$1=true" | tee -a "$GITHUB_OUTPUT"
+            fi
+          }
+          changed rust . ':!packages' ':!docs' ':!deploy' ':!*.md'
+          changed management packages proto deploy deny.toml licenses/npm scripts package.json pnpm-lock.yaml \
+            pnpm-workspace.yaml crates/chunk-build/sdk
+          changed jvm-image crates/chunk-jvm Cargo.toml Cargo.lock rust-toolchain.toml
+
+  # Everything that needs no build.
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
       - uses: jdx/mise-action@v3
+        with:
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
       - name: Install the pinned Rust formatter
         run: rustup component add rustfmt
       - uses: actions/setup-node@v5
@@ -34,63 +61,99 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: just fmt-check
+      - run: pnpm lint
+      - run: just licenses
+      - run: just compose-check
+      - run: python3 scripts/test-publish-maven.py
+      - uses: bufbuild/buf-action@v1
+        with:
+          input: proto
+          push: false
+          pr_comment: false
 
-  rust:
-    if: ${{ !github.event.pull_request.draft }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
-    timeout-minutes: 45
+  clippy:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-      - name: Install pinned Rust toolchain
-        run: rustup toolchain install --no-self-update
+      - run: rustup toolchain install --no-self-update
       - uses: ./.github/actions/rust-cache
+        with:
+          key: clippy
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+  # Each leg builds the same tests from one cache and runs its share.
+  rust:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        tests: [1/2, 2/2, runner]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install --no-self-update --profile minimal
+      - uses: ./.github/actions/rust-cache
+        with:
+          key: test
+          save: ${{ matrix.tests == '1/2' }}
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --filter chunk-monorepo
       - run: node scripts/install-typescript.mjs
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
-      # Reruns the workspace build's backend tests with their functions on a runner. `cargo test -p` would resolve
-      # other features and rebuild.
-      - name: Run the backend tests on a function runner
-        run: |
-          tests=$(cargo test --workspace --no-run --message-format=json \
-            | jq -r 'select(.reason == "compiler-artifact" and .target.name == "chunk_backend" and .profile.test) | .executable')
-          CHUNK_TEST_FUNCTION_RUNNER=1 "$tests"
-      - run: cargo test -p chunk-proxy --no-default-features
-
-  licenses:
-    if: ${{ !github.event.pull_request.draft }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v5
-      - name: Install the pinned Rust, just and cargo-deny
-        uses: jdx/mise-action@v3
+      - uses: taiki-e/install-action@v2
         with:
-          install_args: rust just cargo-deny
-      - run: just licenses
+          tool: nextest
+      - run: cargo nextest run --workspace --partition hash:${{ matrix.tests }}
+        if: matrix.tests != 'runner'
+      # `--workspace` keeps the features, and so the build, of the other legs.
+      - name: Run the backend tests on a function runner
+        if: matrix.tests == 'runner'
+        run: cargo nextest run --workspace -E 'package(chunk-backend)'
+        env:
+          CHUNK_TEST_FUNCTION_RUNNER: "1"
+      - run: cargo test --workspace --doc
+        if: matrix.tests == 'runner'
+      - run: cargo nextest run -p chunk-proxy --no-default-features
+        if: matrix.tests == 'runner'
+      # Nearly every test that compiles a module is in the backend, which this leg runs whole.
+      - uses: actions/cache/save@v5
+        if: github.ref == 'refs/heads/main' && matrix.tests == 'runner'
+        with:
+          path: ~/.cache/chunk/scriptc
+          key:
+            scriptc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/chunk-build/src/scriptc/toolchain.rs')
+            }}-${{ hashFiles('crates/*/src/**', 'crates/chunk-build/sdk/**') }}
 
   jvm:
-    if: ${{ !github.event.pull_request.draft }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
-    timeout-minutes: 60
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     env:
-      GRADLE_OPTS: -Dorg.gradle.workers.max=2
+      # Maven Central rate-limits the addresses GitHub's runners share.
+      GRADLE_OPTS: >-
+        -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=1000
     steps:
       - uses: actions/checkout@v5
       - name: Install pinned Rust toolchain before parallel Gradle tasks
-        run: rustup toolchain install --no-self-update
+        run: rustup toolchain install --no-self-update --profile minimal
       - uses: ./.github/actions/rust-cache
+        with:
+          key: cli
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --filter chunk-monorepo
       - run: node scripts/install-typescript.mjs
       - uses: actions/setup-java@v5
         with:
@@ -115,21 +178,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  proto:
-    if: ${{ !github.event.pull_request.draft }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v5
-      - uses: bufbuild/buf-action@v1
-        with:
-          input: proto
-          push: false
-          pr_comment: false
-
   typescript:
-    if: ${{ !github.event.pull_request.draft }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    needs: changes
+    if: needs.changes.outputs.management == 'true'
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     services:
       postgres:
@@ -139,15 +191,15 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
     env:
       TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v5
-      - name: Install the pinned Bun
-        uses: jdx/mise-action@v3
+      - uses: jdx/mise-action@v3
         with:
-          install_args: bun
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
+          install_args: bun just
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -157,53 +209,41 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm test:management
-      - run: pnpm lint
-
-  image:
-    # A cold release build of the environment image is slow, so pull requests skip it.
-    if: ${{ github.event_name != 'pull_request' }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v5
-      - name: Install the pinned just
-        uses: jdx/mise-action@v3
-        with:
-          install_args: just
-      - run: just image
-
-  compose:
-    if: ${{ !github.event.pull_request.draft }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v5
-      - name: Install the pinned just
-        uses: jdx/mise-action@v3
-        with:
-          install_args: just
-      - run: just compose-check
-
-  management-image:
-    if: ${{ !github.event.pull_request.draft }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v5
-      - name: Install the pinned just
-        uses: jdx/mise-action@v3
-        with:
-          install_args: just
       - run: just management-image
 
   jvm-image:
-    if: ${{ !github.event.pull_request.draft }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    needs: changes
+    if: needs.changes.outputs.jvm-image == 'true'
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-      - name: Install the pinned just
-        uses: jdx/mise-action@v3
+      - uses: jdx/mise-action@v3
         with:
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
           install_args: just
       - run: just jvm-image
+
+  image:
+    # A cold release build of the environment image is slow, so pull requests skip it.
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: jdx/mise-action@v3
+        with:
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
+          install_args: just
+      - run: just image
+
+  # One result for the whole workflow, in which a skipped job passes.
+  check:
+    if: always()
+    needs: [changes, checks, clippy, rust, jvm, typescript, jvm-image, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: '! grep -qE "failure|cancelled" <<< "$RESULTS"'
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
