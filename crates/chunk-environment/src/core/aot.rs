@@ -6,10 +6,10 @@
 
 use crate::limits::FileQuota;
 use chunk_proto::sync::v1::{Error, JvmAotRecord, JvmAotUse, JvmAotWrite, error::Code, jvm_launch::Aot};
+use chunk_service::hex;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fmt::Write as _,
     fs::{self, File},
     io::{self, Write as _},
     path::{Path, PathBuf},
@@ -340,13 +340,6 @@ fn plain(id: &str) -> bool {
 
 fn sha256(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut hex, byte| {
-        let _ = write!(hex, "{byte:02x}");
-        hex
-    })
 }
 
 fn error(code: Code, message: impl Into<String>) -> Error {

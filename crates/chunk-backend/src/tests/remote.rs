@@ -7,7 +7,7 @@ use std::{
 };
 
 use crate::engine::DeploymentId;
-use chunk_contract::{Contracts, Deployment, Function, FunctionKind, RuntimeProfile, Schema, Visibility};
+use chunk_contract::{Contracts, Deployment, Function, FunctionKind, Schema, Visibility};
 use chunk_store::SqliteStore;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -159,7 +159,6 @@ fn deployment() -> Deployment {
     Deployment {
         contracts: Contracts::default(),
         contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: RuntimeProfile::WasmV1,
         id: "remote".into(),
         module: crate::tests::module(SOURCE),
         tables: serde_json::from_value(json!({"counts":{"fields":{"value":{"schema":{"type":"integer"}}}}})).unwrap(),

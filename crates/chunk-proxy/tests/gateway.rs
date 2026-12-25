@@ -1,5 +1,3 @@
-#![cfg(feature = "mc-26-2")]
-
 //! The gateway between a fake management service, whose route stream and wake outcomes the test drives, and players.
 
 use std::{

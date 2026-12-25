@@ -6,8 +6,6 @@ mod sync;
 pub(crate) use aot::AotCaches;
 pub(crate) use archives::Archives;
 pub use archives::ReleaseArchive;
-#[cfg(unix)]
-pub use runner::CommandLauncher;
 pub use runner::{LaunchSpec, Launcher, READINESS, RELEASE_TIMEOUT, RunnerConfig};
 
 use crate::{Running, limits::FileQuota};

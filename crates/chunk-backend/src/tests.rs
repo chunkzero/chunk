@@ -654,7 +654,17 @@ async fn rejected_commit_drains_suffix_before_reusing_revisions() {
     let mut second = Box::pin(backend.mutate("b".into(), call("bump", json!({"id":"p"}))));
     pending(second.as_mut()).await;
     backend.query(call("get", json!({"id":"other"}))).await.unwrap();
+    // The system lane's wake ends b's prepare batch, which a's commit could otherwise join, holding back b's reply.
+    let system = backend.system();
+    let opening = tokio::task::spawn_blocking({
+        let system = system.clone();
+        move || system.open(DatabaseSchema::new())
+    });
+    while system.queued() == 0 {
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
     harness.controls.prepares[0].send(()).unwrap();
+    opening.await.unwrap().unwrap();
     assert_eq!(harness.controls.notices.recv().await.unwrap(), Notice::Preparing);
     // With b's preparation held, a's commit queues before this scheduling command.
     // Scheduling ends its batch, so b's commit must belong to a later batch.

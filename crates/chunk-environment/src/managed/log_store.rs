@@ -125,9 +125,9 @@ pub(super) fn request(instance_id: &str) -> v1::AttachRequest {
     }
 }
 
-/// Runs `work` while `renewer`, if any, renews, and returns once that renewal stopped.
-pub(crate) async fn renewing<T>(renewer: Option<Renewer>, work: impl Future<Output = T>) -> T {
-    let renewal = renewer.and_then(|renewer| renewer.start(None));
+/// Runs `work` while `renewer` renews, and returns once that renewal stopped.
+pub(crate) async fn renewing<T>(renewer: Renewer, work: impl Future<Output = T>) -> T {
+    let renewal = renewer.start(None);
     let output = work.await;
     if let Some(renewal) = renewal {
         renewal.stop().await;

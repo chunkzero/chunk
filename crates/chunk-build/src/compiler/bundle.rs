@@ -319,7 +319,7 @@ fn entry_source(
     let domain_metadata = domains.metadata()?;
     let super::descriptors::Metadata { functions, methods, destinations, configurations } = descriptors.metadata();
     writeln!(source, "const destinationEntries = [{destinations}];").map_err(error)?;
-    write!(source, "function contract() {{ const methods = [{methods}]; const configurations = [{configurations}]; return {{contract_version:{},runtime_profile:'wasm_v1',tables:schema.contract,functions:Object.fromEntries([{functions}]){domain_metadata},...(destinationEntries.length ? {{destinations:{{version:1,entries:Object.fromEntries(destinationEntries)}}}} : {{}}),...(methods.length ? {{session_methods:{{version:1,methods}}}} : {{}}),...(configurations.length ? {{session_configurations:{{version:1,configurations}}}} : {{}})}}; }}", chunk_contract::CONTRACT_VERSION).map_err(error)?;
+    write!(source, "function contract() {{ const methods = [{methods}]; const configurations = [{configurations}]; return {{contract_version:{},tables:schema.contract,functions:Object.fromEntries([{functions}]){domain_metadata},...(destinationEntries.length ? {{destinations:{{version:1,entries:Object.fromEntries(destinationEntries)}}}} : {{}}),...(methods.length ? {{session_methods:{{version:1,methods}}}} : {{}}),...(configurations.length ? {{session_configurations:{{version:1,configurations}}}} : {{}})}}; }}", chunk_contract::CONTRACT_VERSION).map_err(error)?;
     Ok(source)
 }
 

@@ -52,7 +52,6 @@ fn claims_recover_unknown_with_stable_attempts_and_checked_owner_retry_retention
             .acknowledged
     );
     assert_eq!(store.job_command(JobCommand::Claim { id: "one".into(), attempt: 1, now: 10 }).unwrap().wake.running, 1);
-    assert!(store.job_command(JobCommand::Forget { id: "one".into(), caller: job("one").caller }).is_err());
     drop(store);
     let mut store = SqliteStore::open(directory.path().join("data.db"), "local").unwrap();
     let recovered = store.job_command(JobCommand::Recover).unwrap();
@@ -89,9 +88,7 @@ fn claims_recover_unknown_with_stable_attempts_and_checked_owner_retry_retention
         .unwrap();
     assert!(store.release_deployment("v1").unwrap());
     assert!(store.commit_with_jobs(commit("released-retry", 4, vec![]), vec![retry(job("one").caller, true)]).is_err());
-    let jobs = store.job_command(JobCommand::Forget { id: "one".into(), caller: job("one").caller }).unwrap();
-    assert_eq!(jobs.records.len(), 1);
-    assert_eq!(jobs.wake.due_at, None);
+    assert_eq!(store.jobs().unwrap().wake.due_at, None);
 }
 
 #[test]

@@ -40,7 +40,6 @@ typecheck:
 test: toolchain
     pnpm test
     cargo test --workspace
-    cargo test -p chunk-proxy --no-default-features
     ./gradlew test
     examples/local/gradlew test
     examples/arena/gradlew test

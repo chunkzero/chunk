@@ -24,7 +24,7 @@ fn bundle(id: &str, motd: &str) -> chunk_contract::Deployment {
     let string = serde_json::json!({"schema": {"type": "string"}});
     let integer = serde_json::json!({"schema": {"type": "integer"}});
     let mut deployment: chunk_contract::Deployment = serde_json::from_value(serde_json::json!({
-        "contract_version": 3, "runtime_profile": "wasm_v1", "id": id, "tables": {},
+        "contract_version": 3, "id": id, "tables": {},
         "functions": {"status": {
             "kind": "query", "visibility": "public", "export": "status",
             "arguments": {"type": "object", "fields": {"host": string}},
@@ -135,29 +135,19 @@ async fn gateway_credentials_hold_across_a_restart() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn core_serves_backend_and_control_until_stopped() {
+async fn core_serves_control_until_stopped() {
     let directory = tempfile::tempdir().unwrap();
-    let core = core_config(directory.path());
-    let (state, control_record) = (core.state.clone(), core.control_record.clone());
-    let stop = CancellationToken::new();
-    let running = tokio::spawn(run(Config { core: Box::new(core), management: None }, stop.clone()));
-    tokio::time::timeout(Duration::from_secs(30), async {
-        while !control_record.exists() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
+    let config = core_config(directory.path());
+    let control_record = config.control_record.clone();
+    let core = Core::start(config, || {}).await.unwrap();
     let control: ControlConnection = chunk_service::read(&control_record).unwrap();
     let mut client = CoreClient::connect(control.endpoint).await.unwrap();
     let nodes = SubscribeRequest { topic: "nodes".into(), ..SubscribeRequest::default() };
     let mut updates = client.subscribe(authorized(nodes, &control.token)).await.unwrap().into_inner();
     let snapshot = updates.message().await.unwrap().unwrap();
     assert!(snapshot.snapshot && snapshot.error.is_none());
-    assert!(!state.join("backend.json").exists());
     drop(updates);
-    stop.cancel();
-    tokio::time::timeout(Duration::from_secs(30), running).await.unwrap().unwrap().unwrap();
+    core.stop(|| {}).await.unwrap();
     assert!(!control_record.exists());
 }
 
@@ -326,6 +316,8 @@ const REMOTE: &str = "remote-1";
 struct Machines {
     stops: std::sync::atomic::AtomicBool,
     released: std::sync::Mutex<Vec<String>>,
+    /// What the launcher's own records name.
+    launched: std::collections::BTreeSet<String>,
 }
 
 #[tonic::async_trait]
@@ -343,6 +335,10 @@ impl Launcher for Machines {
     async fn release(&self, id: &str) -> std::io::Result<bool> {
         self.released.lock().unwrap().push(id.into());
         Ok(self.stops.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    async fn launched(&self) -> std::io::Result<std::collections::BTreeSet<String>> {
+        Ok(self.launched.clone())
     }
 }
 
@@ -389,7 +385,6 @@ async fn a_fresh_start_stops_every_recorded_remote_machine_before_forgetting_it(
     core.stop(|| {}).await.unwrap();
 }
 
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_machine_whose_launch_control_lost_is_released_before_control_opens() {
     let directory = tempfile::tempdir().unwrap();
@@ -397,22 +392,14 @@ async fn a_machine_whose_launch_control_lost_is_released_before_control_opens() 
     launched(&core);
     core.stop(|| {}).await.unwrap();
     // The launcher started REMOTE and another machine whose launch a restore of control's state lost.
-    let records = directory.path().join("launches");
-    std::fs::create_dir_all(&records).unwrap();
-    for id in [REMOTE, "lost-1"] {
-        std::fs::write(records.join(id), "").unwrap();
-    }
-    let released = directory.path().join("released");
-    let release = format!(r#"echo "$CHUNK_HOST_ID" >> "{}""#, released.display());
-    let launcher = std::sync::Arc::new(crate::CommandLauncher {
-        launch: vec!["false".into()],
-        release: vec!["sh".into(), "-c".into(), release],
-        records,
+    let launcher = std::sync::Arc::new(Machines {
+        stops: true.into(),
+        launched: [REMOTE.to_owned(), "lost-1".to_owned()].into(),
+        ..Machines::default()
     });
     let core = Core::start_with_launcher(core_config(directory.path()), RunnerConfig::new(launcher.clone())).await;
     let core = core.unwrap();
-    assert_eq!(std::fs::read_to_string(&released).unwrap(), "lost-1\n");
-    assert_eq!(launcher.launched().await.unwrap(), std::collections::BTreeSet::from([REMOTE.to_owned()]));
+    assert_eq!(*launcher.released.lock().unwrap(), ["lost-1"]);
     assert!(core.control().unwrap().launch(REMOTE).is_some());
     core.stop(|| {}).await.unwrap();
 }

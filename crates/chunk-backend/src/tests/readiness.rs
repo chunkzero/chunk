@@ -1,7 +1,7 @@
 use std::sync::mpsc;
 
 use crate::engine::DeploymentId;
-use chunk_contract::{Contracts, Deployment, Function, FunctionKind, RuntimeProfile, Schema, Visibility};
+use chunk_contract::{Contracts, Deployment, Function, FunctionKind, Schema, Visibility};
 use chunk_store::{IndexDefinition, SqliteStore, Work};
 use serde_json::{Value, json};
 use tokio::sync::mpsc as signals;
@@ -29,7 +29,6 @@ fn deployment(id: &str, field: &str) -> Deployment {
     Deployment {
         contracts: Contracts::default(),
         contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: RuntimeProfile::WasmV1,
         id: id.into(),
         module: crate::tests::module(SOURCE),
         tables: serde_json::from_value(json!({"scores": {

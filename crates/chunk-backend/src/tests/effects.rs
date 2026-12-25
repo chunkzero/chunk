@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, time::Duration};
 
 use crate::engine::DeploymentId;
-use chunk_contract::{Contracts, Deployment, Field, Function, FunctionKind, RuntimeProfile, Schema, Visibility};
+use chunk_contract::{Contracts, Deployment, Field, Function, FunctionKind, Schema, Visibility};
 use chunk_store::SqliteStore;
 use serde_json::{Value, json};
 use tokio::{
@@ -118,7 +118,6 @@ fn deployment(id: &str) -> Deployment {
     Deployment {
         contracts: Contracts { env, ..Contracts::default() },
         contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: RuntimeProfile::WasmV1,
         id: id.into(),
         tables: BTreeMap::new(),
         module: crate::tests::module(

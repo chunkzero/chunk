@@ -79,7 +79,7 @@ export function releaseArchive(
     };
   });
   files.push([`backend/${"a".repeat(120)}.txt`, encoder.encode("hello")]);
-  const contract = { contract_version: 2, runtime_profile: "wasm_v1", tables: {}, functions: {} };
+  const contract = { contract_version: 2, tables: {}, functions: {} };
   files.push(
     ["backend.wasm", new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0])],
     ["contract.json", encoder.encode(JSON.stringify(contract))],

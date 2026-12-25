@@ -8,8 +8,8 @@ use std::{
 
 use crate::engine::DeploymentId;
 use chunk_contract::{
-    Contracts, DatabaseSchema, Deployment, Function, FunctionKind, Migration, MigrationKind, MigrationTable,
-    RuntimeProfile, Schema, Visibility,
+    Contracts, DatabaseSchema, Deployment, Function, FunctionKind, Migration, MigrationKind, MigrationTable, Schema,
+    Visibility,
 };
 use chunk_store::SqliteStore;
 use serde_json::{Value, json};
@@ -76,7 +76,6 @@ fn deployment(id: &str, length: usize) -> Deployment {
     Deployment {
         contracts: Contracts { migrations: migrations.clone(), ..Contracts::default() },
         contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: RuntimeProfile::WasmV1,
         id: id.into(),
         module: crate::tests::module(SOURCE),
         tables: migrations.last().unwrap().schema.clone(),
@@ -314,7 +313,6 @@ export function writeDisplay(ctx, id) { ctx.db.put('fighters', id, {name: id, di
     Deployment {
         contracts: Contracts { migrations: migrations.clone(), ..Contracts::default() },
         contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: RuntimeProfile::WasmV1,
         id: id.into(),
         module: crate::tests::module(source),
         tables: migrations.last().unwrap().schema.clone(),

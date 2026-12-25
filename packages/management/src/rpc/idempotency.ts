@@ -1,6 +1,6 @@
 import { type DescMessage, type DescMethodUnary, fromBinary, type MessageShape, toBinary } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { and, eq } from "drizzle-orm";
+import { and, eq, lt, sql } from "drizzle-orm";
 
 import type { Keys } from "../crypto.ts";
 import type { Database, Db } from "../db.ts";
@@ -27,7 +27,7 @@ export interface Outcome<O extends DescMessage> {
 /**
  * Runs a mutation once per request_id. The mutation and the recorded response share one transaction, so a failed
  * attempt leaves nothing behind and a concurrent retry waits for the first attempt, then returns its response. A
- * replay returns it only while the caller still reaches the project the mutation names.
+ * replay returns it only while the caller still reaches the project the mutation names. Requests are kept for a day.
  */
 export async function idempotent<I extends DescMessage, O extends DescMessage>(
   { db, keys, caller, method, request, sealed = false }: Options<I, O>,
@@ -42,6 +42,7 @@ export async function idempotent<I extends DescMessage, O extends DescMessage>(
   const fingerprint = keys.fingerprint(Buffer.concat([Buffer.from(`${name}\n`), toBinary(method.input, request)]));
   const context = `idempotent/${scope}/${requestId}`;
   const thisRequest = and(eq(idempotentRequests.scope, scope), eq(idempotentRequests.request_id, requestId));
+  await db.delete(idempotentRequests).where(lt(idempotentRequests.create_time, sql`now() - interval '1 day'`));
   return db.transaction(async (tx) => {
     const claimed = await tx
       .insert(idempotentRequests)

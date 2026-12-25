@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use chunk_contract::{Contracts, Deployment, Function, FunctionKind, RuntimeProfile, Schema, Visibility};
+use chunk_contract::{Contracts, Deployment, Function, FunctionKind, Schema, Visibility};
 use chunk_store::SqliteStore;
 use serde_json::{Value, json};
 
@@ -47,7 +47,6 @@ fn deployment(tag: &str) -> Deployment {
     Deployment {
         contracts: Contracts::default(),
         contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: RuntimeProfile::WasmV1,
         id: "tenant".into(),
         module: crate::tests::module(&format!("{SOURCE}\nexport function tag() {{ return '{tag}'; }}")),
         tables: serde_json::from_value(json!({

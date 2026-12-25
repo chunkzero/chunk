@@ -305,7 +305,7 @@ fn publish(root: &Path, status: u8) -> std::path::PathBuf {
          export function wait(ctx) {{ ctx.sleep(30000); return null; }}"
     );
     fs::write(backend.join("backend.wasm"), crate::tests::module(&source)).unwrap();
-    fs::write(backend.join("contract.json"), r#"{"contract_version":3,"runtime_profile":"wasm_v1","tables":{},"functions":{"status":{"kind":"query","visibility":"public","export":"status","arguments":{"type":"null"},"result":{"type":"integer"}},"hold":{"kind":"mutation","visibility":"public","export":"hold","arguments":{"type":"object","fields":{"at":{"schema":{"type":"integer"}}}},"result":{"type":"string"}},"flow":{"kind":"action","visibility":"internal","export":"flow","arguments":{"type":"null"},"result":{"type":"null"}},"wait":{"kind":"action","visibility":"public","export":"wait","arguments":{"type":"null"},"result":{"type":"null"}}},"domains":{"version":1,"scopes":{"":{"parent":null},"lobby":{"parent":""}},"apps":{"lobby":"lobby"},"hooks":{}}}"#).unwrap();
+    fs::write(backend.join("contract.json"), r#"{"contract_version":3,"tables":{},"functions":{"status":{"kind":"query","visibility":"public","export":"status","arguments":{"type":"null"},"result":{"type":"integer"}},"hold":{"kind":"mutation","visibility":"public","export":"hold","arguments":{"type":"object","fields":{"at":{"schema":{"type":"integer"}}}},"result":{"type":"string"}},"flow":{"kind":"action","visibility":"internal","export":"flow","arguments":{"type":"null"},"result":{"type":"null"}},"wait":{"kind":"action","visibility":"public","export":"wait","arguments":{"type":"null"},"result":{"type":"null"}}},"domains":{"version":1,"scopes":{"":{"parent":null},"lobby":{"parent":""}},"apps":{"lobby":"lobby"},"hooks":{}}}"#).unwrap();
     let mut jar = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let class = vec![0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 69, 1];
     for (name, bytes) in [
@@ -493,7 +493,6 @@ impl Harness {
             let bundle = chunk_contract::Deployment {
                 contracts: chunk_contract::Contracts::default(),
                 contract_version: chunk_contract::CONTRACT_VERSION,
-                runtime_profile: chunk_contract::RuntimeProfile::WasmV1,
                 id: format!("dep_abandoned_{index}"),
                 module: crate::tests::module("export function status() { return 1; }"),
                 tables: BTreeMap::new(),
@@ -513,8 +512,7 @@ impl Harness {
         release_bound: Duration,
     ) -> (CancellationToken, tokio::task::JoinHandle<std::io::Result<()>>) {
         let stop = CancellationToken::new();
-        let management = Some(self.management_config());
-        let running = crate::run_core(self.core(), management, stop.clone(), release_bound);
+        let running = crate::run_core(self.core(), self.management_config(), stop.clone(), release_bound);
         (stop, tokio::spawn(running))
     }
 

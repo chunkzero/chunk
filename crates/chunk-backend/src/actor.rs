@@ -388,7 +388,6 @@ impl Actor {
             Command::JobStatus { id, caller, reply } => reply.finish(self.scheduled.get(&id, &caller)),
             Command::WakeHandoff { reply } => reply.finish(Ok(self.scheduled.snapshot.wake.clone())),
             Command::JobControl { command, reply } => self.job_control(command, reply),
-            Command::ActionStatus { id, caller, reply } => reply.finish(self.actions.status(&id, &caller)),
             Command::Install { deployment, reply } => {
                 if reply.cancellation.is_cancelled() {
                     reply.finish(Err(Error::Cancelled));

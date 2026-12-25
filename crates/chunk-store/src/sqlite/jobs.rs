@@ -234,14 +234,6 @@ pub(super) fn command(transaction: &Connection, command: JobCommand, limits: &Jo
                 changed(transaction)?;
             }
         }
-        JobCommand::Forget { id, caller } => {
-            let job = get(transaction, &id)?;
-            if !job.state.terminal() || job.caller != caller {
-                return Err(Error::Invalid("only owner may forget terminal job"));
-            }
-            transaction.execute("DELETE FROM _chunk_jobs WHERE id=?1", [id])?;
-            changed(transaction)?;
-        }
         JobCommand::CancelDeployment { deployment } => {
             super::deployments::retire(transaction, &deployment)?;
             let mut cancelled = false;

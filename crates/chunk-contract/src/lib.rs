@@ -51,8 +51,7 @@ pub use session_methods::{SessionMethodDeclaration, SessionMethods};
 pub use connections::ControlConnection;
 
 pub use deployment::{
-    CONTRACT_VERSION, Contracts, Deployment, Function, FunctionKind, MODULE_BYTES, RuntimeProfile, Visibility,
-    validate_wire_value,
+    CONTRACT_VERSION, Contracts, Deployment, Function, FunctionKind, MODULE_BYTES, Visibility, validate_wire_value,
 };
 pub use index::{IndexQuery, compare_index_values};
 pub use schema::{

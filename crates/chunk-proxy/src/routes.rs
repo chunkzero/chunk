@@ -51,11 +51,9 @@ impl fmt::Debug for Route {
 }
 
 /// The machine addresses of an environment's route as it is now, which follow later changes to the route.
-#[cfg(feature = "mc-26-2")]
 #[derive(Clone)]
 pub(crate) struct Machines(watch::Receiver<MachineAddresses>);
 
-#[cfg(feature = "mc-26-2")]
 impl Machines {
     /// Addresses that never change.
     #[cfg(any(test, feature = "test-support"))]
@@ -201,7 +199,7 @@ impl StaticRoutes {
     }
 }
 
-#[cfg(all(test, feature = "mc-26-2"))]
+#[cfg(test)]
 impl StaticRoutes {
     pub(crate) fn replace(&self, table: RouteTable) {
         self.0.send_replace(table);

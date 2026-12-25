@@ -121,8 +121,6 @@ jobs:
           CHUNK_TEST_FUNCTION_RUNNER: "1"
       - run: cargo test --workspace --doc
         if: matrix.tests == 'runner'
-      - run: cargo nextest run -p chunk-proxy --no-default-features
-        if: matrix.tests == 'runner'
       # Nearly every test that compiles a module is in the backend, which this leg runs whole.
       - uses: actions/cache/save@v5
         if: github.ref == 'refs/heads/main' && matrix.tests == 'runner'

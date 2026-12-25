@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use chunk_wasm::{CallError, Config, Pooling};
+use chunk_wasm::{CallError, Config};
 use common::{PROXY, TestHost, in_ms, load};
 
 #[tokio::test]
@@ -143,19 +143,18 @@ async fn a_trap_fails_only_its_own_call() {
 
 #[tokio::test]
 async fn many_calls_park_on_one_thread() {
-    const CALLS: u32 = 500;
-    let config = Config { pooling: Some(Pooling { max_instances: CALLS }), ..Config::default() };
-    let (_runtime, module) = load(&config, PROXY);
+    const CALLS: usize = 500;
+    let (_runtime, module) = load(&Config::default(), PROXY);
     let host = TestHost::default();
     let mut calls = tokio::task::JoinSet::new();
     for _ in 0..CALLS {
         let (module, host) = (module.clone(), host.clone());
         calls.spawn(async move { module.call(host, "gate", b"{}", in_ms(10_000)).await });
     }
-    while host.parked.load(Ordering::SeqCst) < CALLS as usize {
+    while host.parked.load(Ordering::SeqCst) < CALLS {
         tokio::task::yield_now().await;
     }
-    host.gate.add_permits(CALLS as usize);
+    host.gate.add_permits(CALLS);
     for reply in calls.join_all().await {
         assert_eq!(reply.unwrap(), b"open");
     }

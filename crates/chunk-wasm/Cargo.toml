@@ -15,7 +15,6 @@ wasmtime = { version = "=51.0.1", default-features = false, features = [
   "async",
   "cranelift",
   "parallel-compilation",
-  "pooling-allocator",
   "runtime",
   "std",
 ] }

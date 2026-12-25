@@ -40,7 +40,7 @@ impl Fixture {
         fs::write(root.join("fixture/backend.wasm"), b"\0asm\x01\0\0\0").unwrap();
         fs::write(
             root.join("fixture/contract.json"),
-            br#"{"contract_version":3,"runtime_profile":"wasm_v1","tables":{},"functions":{},"domains":{"version":1,"scopes":{"":{"parent":null},"lobby":{"parent":""}},"apps":{"lobby":"lobby"},"hooks":{}}}"#,
+            br#"{"contract_version":3,"tables":{},"functions":{},"domains":{"version":1,"scopes":{"":{"parent":null},"lobby":{"parent":""}},"apps":{"lobby":"lobby"},"hooks":{}}}"#,
         )
         .unwrap();
         fs::write(

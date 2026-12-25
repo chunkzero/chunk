@@ -79,17 +79,6 @@ async fn mutation_admission_charges_retained_operation_ids() {
 }
 
 #[tokio::test]
-async fn action_status_admission_charges_retained_ids_and_callers() {
-    let (backend, _incoming, memory) = Backend::held_ingress();
-    let id = crate::ActionId { incarnation: "test-incarnation".into(), sequence: 1 };
-    let caller: crate::engine::Json = json!({"player": "x".repeat(4096)}).into();
-    let bytes = id.incarnation.len() + caller.as_str().len();
-    let mut status = Box::pin(backend.action_status(id, caller));
-    super::pending(status.as_mut()).await;
-    assert_request_charge(&memory, bytes);
-}
-
-#[tokio::test]
 async fn job_status_admission_charges_retained_ids_and_callers() {
     let (backend, _incoming, memory) = Backend::held_ingress();
     let id = "j".repeat(256);
@@ -97,17 +86,6 @@ async fn job_status_admission_charges_retained_ids_and_callers() {
     let bytes = id.len() + caller.as_str().len();
     let mut status = Box::pin(backend.job(id, caller));
     super::pending(status.as_mut()).await;
-    assert_request_charge(&memory, bytes);
-}
-
-#[tokio::test]
-async fn forget_job_admission_charges_retained_ids_and_callers() {
-    let (backend, _incoming, memory) = Backend::held_ingress();
-    let id = "j".repeat(256);
-    let caller: crate::engine::Json = json!({"player": "x".repeat(4096)}).into();
-    let bytes = id.len() + caller.as_str().len();
-    let mut forgotten = Box::pin(backend.forget_job(id, caller));
-    super::pending(forgotten.as_mut()).await;
     assert_request_charge(&memory, bytes);
 }
 

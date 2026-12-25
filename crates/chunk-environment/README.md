@@ -7,29 +7,28 @@ beside a [gateway](../chunk-proxy/README.md); this crate's `chunk-environment` b
 
 ## Configuration
 
-| Variable                              | Default                                 | Meaning                                                                                          |
-| ------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `CHUNK_ENVIRONMENT_ID`                | required                                | The environment's ID; `CHUNK_ENVIRONMENT` is accepted too.                                       |
-| `CHUNK_STATE`                         | required (`/data` in the image)         | Core's directory: the store, unpacked releases, control's files and `control.json`.              |
-| `CHUNK_MANAGEMENT_URL`                | unset                                   | The management service that deploys this environment.                                            |
-| `CHUNK_ENVIRONMENT_TOKEN`             | required with `CHUNK_MANAGEMENT_URL`    | The environment's bearer token for management.                                                   |
-| `CHUNK_SUSPEND_AFTER_SECONDS`         | unset                                   | Seconds idle, at least 1, before core reports that it may be suspended. Never if unset.          |
-| `CHUNK_BUNDLE`                        | required without `CHUNK_MANAGEMENT_URL` | A backend deployment to serve, such as a release's `backend.json`.                               |
-| `CHUNK_CONTROL_BIND`                  | `127.0.0.1:25567`                       | Core's loopback listener, for `chunk players` / `chunk nodes`.                                   |
-| `CHUNK_CORE_BIND`                     | unset                                   | Core's listener for gateways and other machines. It drops peers that aren't loopback or private. |
-| `CHUNK_PRIVATE_ADDRESS`               | see below                               | This machine's private address, where other machines reach core and its JVMs serve players.      |
-| `CHUNK_FUNCTION_RUNNER`               | unset                                   | A function runner's endpoint for backend functions; unset runs them in process.                  |
-| `CHUNK_FUNCTION_RUNNER_CREDENTIAL`    | required with a function runner         | The credential the runner's key signed for this environment.                                     |
-| `CHUNK_REPLICATION_BUCKET`            | unset                                   | An S3-compatible bucket core replicates its store to. Unset turns replication off.               |
-| `CHUNK_REPLICATION_ACCESS_KEY_ID`     | required with a bucket                  | The bucket's credentials.                                                                        |
-| `CHUNK_REPLICATION_SECRET_ACCESS_KEY` | required with a bucket                  | The secret for the access key.                                                                   |
-| `CHUNK_REPLICATION_REGION`            | `us-east-1`                             | The bucket's region.                                                                             |
-| `CHUNK_REPLICATION_ENDPOINT`          | AWS                                     | The endpoint URL, for other S3-compatible stores; an `http://` URL allows plain HTTP.            |
-| `CHUNK_REPLICATION_PREFIX`            | unset                                   | A key prefix within the bucket.                                                                  |
-| `CHUNK_MEMORY_MIB`                    | `256` under management, else unset      | The memory core's backend budgets share; the machine's or cgroup's applies when lower.           |
-| `CHUNK_DISK_MIB`                      | `2048` under management, else unset     | Core's disk quota for `CHUNK_STATE`. Unset, the disk is the limit.                               |
-| `CHUNK_UPLOAD_KIB_PER_SECOND`         | `4096` under management, else unset     | How fast the log uploads to the bucket. Unset, as fast as the bucket takes it.                   |
-| `RUST_LOG`                            | `info`                                  | The log filter.                                                                                  |
+| Variable                              | Default                         | Meaning                                                                                          |
+| ------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `CHUNK_ENVIRONMENT_ID`                | required                        | The environment's ID; `CHUNK_ENVIRONMENT` is accepted too.                                       |
+| `CHUNK_STATE`                         | required (`/data` in the image) | Core's directory: the store, unpacked releases, control's files and `control.json`.              |
+| `CHUNK_MANAGEMENT_URL`                | required                        | The management service that deploys this environment.                                            |
+| `CHUNK_ENVIRONMENT_TOKEN`             | required                        | The environment's bearer token for management.                                                   |
+| `CHUNK_SUSPEND_AFTER_SECONDS`         | unset                           | Seconds idle, at least 1, before core reports that it may be suspended. Never if unset.          |
+| `CHUNK_CONTROL_BIND`                  | `127.0.0.1:25567`               | Core's loopback listener, for `chunk players` / `chunk nodes`.                                   |
+| `CHUNK_CORE_BIND`                     | unset                           | Core's listener for gateways and other machines. It drops peers that aren't loopback or private. |
+| `CHUNK_PRIVATE_ADDRESS`               | see below                       | This machine's private address, where other machines reach core and its JVMs serve players.      |
+| `CHUNK_FUNCTION_RUNNER`               | unset                           | A function runner's endpoint for backend functions; unset runs them in process.                  |
+| `CHUNK_FUNCTION_RUNNER_CREDENTIAL`    | required with a function runner | The credential the runner's key signed for this environment.                                     |
+| `CHUNK_REPLICATION_BUCKET`            | unset                           | An S3-compatible bucket core replicates its store to. Unset turns replication off.               |
+| `CHUNK_REPLICATION_ACCESS_KEY_ID`     | required with a bucket          | The bucket's credentials.                                                                        |
+| `CHUNK_REPLICATION_SECRET_ACCESS_KEY` | required with a bucket          | The secret for the access key.                                                                   |
+| `CHUNK_REPLICATION_REGION`            | `us-east-1`                     | The bucket's region.                                                                             |
+| `CHUNK_REPLICATION_ENDPOINT`          | AWS                             | The endpoint URL, for other S3-compatible stores; an `http://` URL allows plain HTTP.            |
+| `CHUNK_REPLICATION_PREFIX`            | unset                           | A key prefix within the bucket.                                                                  |
+| `CHUNK_MEMORY_MIB`                    | `256`                           | The memory core's backend budgets share; the machine's or cgroup's applies when lower.           |
+| `CHUNK_DISK_MIB`                      | `2048`                          | Core's disk quota for `CHUNK_STATE`.                                                             |
+| `CHUNK_UPLOAD_KIB_PER_SECOND`         | `4096`                          | How fast the log uploads to the bucket.                                                          |
+| `RUST_LOG`                            | `info`                          | The log filter.                                                                                  |
 
 chunk sends credentials between machines in the clear, so `CHUNK_CORE_BIND` and a
 [function runner](../chunk-runner/README.md) belong on a private, encrypted network, such as WireGuard; prefer that
@@ -87,8 +86,7 @@ over.
 
 ## Without management
 
-With `CHUNK_BUNDLE` instead of `CHUNK_MANAGEMENT_URL`, core serves that backend deployment, but control gets no release,
-so no player can be placed in a session. Use `chunk dev` to run a whole project on one machine.
+Use `chunk dev` to run a whole project on one machine.
 
 SIGTERM or SIGINT stops control and its JVMs, then the backend.
 

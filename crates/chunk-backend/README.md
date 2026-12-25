@@ -159,8 +159,7 @@ The backend's timer starts due jobs, using up to a quarter of the live-action bu
 deadline or a restart is `unknown`, is never restarted automatically, and needs an explicit `retry` that acknowledges
 possible earlier effects. Its attempts run as `job/<jobId>/attempt/<n>`. The queue holds the jobs budget's bytes and one
 job per 2 KiB of it, at most 20,000 (`chunk_store::JobLimits`), with up to 16 intents per mutation and times at most 366
-days ahead; a full queue fails the whole mutation. Finished jobs are kept until `forget_job` or 24 hours after their
-last change.
+days ahead; a full queue fails the whole mutation. Finished jobs are kept until 24 hours after their last change.
 
 The timer only runs while the process does. To wake a suspended host, read `Backend::wake_handoff()`, which holds the
 earliest due time under a generation, install that alarm durably outside the process, and then call

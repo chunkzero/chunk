@@ -1,5 +1,3 @@
-#![cfg(feature = "mc-26-2")]
-
 use std::{io, num::NonZeroUsize, sync::Arc, time::Duration};
 
 use bytes::BytesMut;

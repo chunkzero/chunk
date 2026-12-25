@@ -15,7 +15,7 @@ chunk-contract = { path = "../chunk-contract" }
 chunk-control = { path = "../chunk-control" }
 chunk-management = { path = "../chunk-management" }
 chunk-proto = { path = "../chunk-proto" }
-chunk-proxy = { path = "../chunk-proxy", default-features = false }
+chunk-proxy = { path = "../chunk-proxy" }
 chunk-service = { path = "../chunk-service" }
 chunk-store = { path = "../chunk-store" }
 futures-util = "0.3"
@@ -34,11 +34,11 @@ url = "2"
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["process", "time"] }
+rustix = { version = "1", features = ["time"] }
 
 [dev-dependencies]
 chunk-build = { path = "../chunk-build" }
-chunk-proxy = { path = "../chunk-proxy", default-features = false, features = ["test-support"] }
+chunk-proxy = { path = "../chunk-proxy", features = ["test-support"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 http-body-util = "0.1"
 hyper = { version = "1", features = ["server", "http1"] }

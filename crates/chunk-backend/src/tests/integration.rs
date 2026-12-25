@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use crate::engine::DeploymentId;
-use chunk_contract::{Contracts, Deployment, Function, FunctionKind, RuntimeProfile, Schema, Visibility};
+use chunk_contract::{Contracts, Deployment, Function, FunctionKind, Schema, Visibility};
 use chunk_store::{SqliteStore, Storage};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
@@ -21,7 +21,6 @@ pub(super) fn deployment(id: &str) -> Deployment {
     Deployment {
         contracts: Contracts::default(),
         contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: RuntimeProfile::WasmV1,
         id: id.into(),
         module: crate::tests::module(SOURCE),
         tables: serde_json::from_value(json!({"counters": {"fields": {"value": {"schema": {"type": "integer"}}}}}))

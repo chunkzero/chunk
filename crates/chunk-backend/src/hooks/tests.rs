@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::engine::DeploymentId;
-use chunk_contract::{Contracts, DomainManifest, RuntimeProfile};
+use chunk_contract::{Contracts, DomainManifest};
 use chunk_store::SqliteStore;
 use serde_json::json;
 
@@ -20,7 +20,6 @@ fn deployment() -> Deployment {
     Deployment {
         contracts: Contracts { domains: Some(domains), ..Default::default() },
         contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: RuntimeProfile::WasmV1,
         id: "hooks".into(),
         module: crate::tests::module(
             r"

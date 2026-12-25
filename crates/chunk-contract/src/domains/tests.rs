@@ -101,7 +101,6 @@ fn command_metadata_preserves_legacy_encoding_and_rejects_invalid_identity_or_ex
     let mut deployment = crate::Deployment {
         contracts: crate::Contracts { domains: Some(contract), ..Default::default() },
         contract_version: crate::CONTRACT_VERSION,
-        runtime_profile: crate::RuntimeProfile::WasmV1,
         id: "domain-commands".into(),
         module: b"\0asm\x01\0\0\0".to_vec(),
         tables: BTreeMap::new(),
