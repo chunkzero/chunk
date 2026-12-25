@@ -16,6 +16,8 @@ runs:
       with:
         shared-key: ${{ inputs.key }}
         save-if: ${{ github.ref == 'refs/heads/main' && inputs.save == 'true' }}
+        # A failing test on main shouldn't leave every later run without a cache.
+        cache-on-failure: true
     # Backend tests and builds compile with scriptc, which installs about 220 MB on first use. It keeps the modules
     # tests compiled by their content, so an older commit's cache still has most of them.
     - uses: actions/cache/restore@v5
