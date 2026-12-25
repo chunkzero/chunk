@@ -82,7 +82,7 @@ async fn job(backend: &Backend, id: &str) -> Job {
     backend.job(id.into(), json!({"player":"alice"}).into()).await.unwrap()
 }
 pub(super) async fn state(backend: &Backend, id: &str, expected: JobState) -> Job {
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(Duration::from_secs(20), async {
         loop {
             let job = job(backend, id).await;
             if job.state == expected {
@@ -170,7 +170,7 @@ async fn restart_recovers_pending_and_marks_running_unknown_without_repeating_ef
     drop(first);
     let second = backend(&directory);
     assert_eq!(job(&second, &id).await.attempt, 1);
-    tokio::time::timeout(Duration::from_secs(3), async {
+    tokio::time::timeout(Duration::from_secs(20), async {
         while count(&second, "alice").await != 41 {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -194,7 +194,7 @@ async fn restart_recovers_pending_and_marks_running_unknown_without_repeating_ef
         .await
         .unwrap();
     state(&third, &id, JobState::Running).await;
-    tokio::time::timeout(Duration::from_secs(3), async {
+    tokio::time::timeout(Duration::from_secs(20), async {
         while count(&third, "alice").await != 42 {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }

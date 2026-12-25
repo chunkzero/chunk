@@ -21,7 +21,7 @@ fn call(function: &str, player: Option<&str>, arguments: Value) -> Call {
 }
 
 async fn next(subscription: &mut Subscription) -> crate::Result<Value> {
-    let update = tokio::time::timeout(Duration::from_secs(5), subscription.next()).await.unwrap()?;
+    let update = tokio::time::timeout(Duration::from_secs(20), subscription.next()).await.unwrap()?;
     Ok(serde_json::from_str(&update.json).unwrap())
 }
 

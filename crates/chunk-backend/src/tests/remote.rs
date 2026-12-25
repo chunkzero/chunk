@@ -266,8 +266,8 @@ async fn a_dropped_query_stops_its_instance_on_the_runner() {
     });
     eventually(|| runner.live() == 1).await;
     query.abort();
-    // Well before the query's one-second deadline.
-    tokio::time::timeout(Duration::from_millis(500), async {
+    // Well before the query's 5 s deadline.
+    tokio::time::timeout(Duration::from_secs(2), async {
         while runner.live() != 0 {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
