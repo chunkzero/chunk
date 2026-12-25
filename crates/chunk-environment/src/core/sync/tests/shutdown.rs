@@ -9,6 +9,8 @@ use super::{
 };
 use chunk_proto::sync::v1::{ClaimPhase, ClaimRefusal, ClaimResult, JvmDeliveryPhase, WithdrawResult, claim_result};
 
+const OTHER_PLAYER: &str = "00000000-0000-0000-0000-0000000000ff";
+
 /// Gateway `proxy`'s calls on its current stream, each through a client of its own.
 #[derive(Clone)]
 struct Gateway {
@@ -42,16 +44,19 @@ fn draining(response: &CallResponse) -> bool {
     matches!(&response.outcome, Some(Outcome::Error(error)) if error.message.ends_with("control draining"))
 }
 
-/// Logs the fake player in again under a new operation until core refuses it as draining. Until then control refuses
-/// it at once, since the player already holds a claim.
+/// Logs another player in until core refuses it as draining. Until then the login names an unknown deployment, so
+/// control tells the gateway to route it again and reserves nothing.
 async fn refused(gateway: &Gateway) {
+    let mut arguments = login("other");
+    arguments.login.as_mut().unwrap().deployment = "unknown".into();
+    arguments.login.as_mut().unwrap().player.as_mut().unwrap().player_id = OTHER_PLAYER.into();
     loop {
-        let response = gateway.call("reconnect", "chunk:claim", &login("reconnect")).await;
+        let response = gateway.call("other", "chunk:claim", &arguments).await;
         if draining(&response) {
             return;
         }
         let refusal = result::<ClaimResult>(&response).outcome;
-        assert_eq!(refusal, Some(claim_result::Outcome::Refusal(ClaimRefusal::AlreadyConnected.into())));
+        assert_eq!(refusal, Some(claim_result::Outcome::Refusal(ClaimRefusal::RouteAgain.into())));
     }
 }
 
