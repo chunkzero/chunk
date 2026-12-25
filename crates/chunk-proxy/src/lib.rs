@@ -1,4 +1,4 @@
-//! The gateway: owns player sockets, serves status, authenticates login, and hosts a packet-simulated limbo. One gateway
+//! The gateway: owns player sockets, serves status, and authenticates login. One gateway
 //! serves many environments, each a tenant of its own, which the route of a connection's hostname names. The
 //! `chunk-gateway` binary ([`gateway`]) follows management's routes; `chunk dev` routes every hostname to its one core.
 
@@ -40,12 +40,11 @@ use std::{num::NonZeroUsize, sync::Arc, time::Duration};
 /// The longest login deadline, in seconds; a larger one could overflow the deadline's `Instant`.
 pub const MAX_CONNECTION_TIMEOUT_SECONDS: u64 = 3600;
 
-/// Limits for login and configuration, and the server-list response.
+/// What a gateway serves, and its limits for login and configuration.
 #[derive(Clone)]
 pub struct Config {
-    /// The environments this gateway serves. Without routes, status answers with `motd` and logins wait in limbo.
-    pub routes: Option<Arc<dyn RouteSource>>,
-    pub motd: String,
+    /// The environments this gateway serves. The default routes none.
+    pub routes: Arc<dyn RouteSource>,
     /// Open connections across every environment.
     pub max_connections: NonZeroUsize,
     /// What each environment may use, unless its route says otherwise.
@@ -66,8 +65,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            routes: None,
-            motd: "chunk — sessions coming soon".into(),
+            routes: Arc::new(StaticRoutes::new(RouteTable::default())),
             max_connections: NonZeroUsize::new(1024).unwrap(),
             limits: Limits::default(),
             connection_timeout: Duration::from_secs(10),
