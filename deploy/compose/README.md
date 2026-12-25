@@ -109,10 +109,10 @@ To see what is running:
 chunk environments            # state, players and join address
 chunk deployments --env prod  # recent deployments
 chunk apps --env prod         # the active release's apps and session types
+chunk logs --env prod         # recent logs from the environment
 ```
 
-Environments don't send their logs to management yet, so `chunk logs` prints nothing here. Read them from the engine
-instead: `docker ps --filter label=chunk.environment` lists the machines, and `docker logs` shows each one's.
+`docker ps --filter label=chunk.environment` lists the machines, and `docker logs` shows each one's raw output.
 
 `just managed-smoke`, from the repository root, deploys the local example to a throwaway install like this one, plays it
 with offline test players, and removes everything it created. It refuses to run while another install uses the engine.

@@ -145,9 +145,6 @@ packets![
     ("play", "toClient", "position", "SynchronizePosition", []),
     ("play", "toServer", "teleport_confirm", "ConfirmTeleport", []),
     ("play", "toServer", "position", "MovePosition", []),
-    ("play", "toServer", "position_look", "MovePositionLook", []),
-    ("play", "toServer", "look", "MoveLook", []),
-    ("play", "toServer", "flying", "MoveStatus", []),
     ("play", "toServer", "player_loaded", "PlayerLoaded", []),
     ("play", "toServer", "tick_end", "TickEnd", []),
     ("play", "toClient", "start_configuration", "StartConfiguration", []),
@@ -160,5 +157,4 @@ packets![
     ("play", "toServer", "chunk_batch_received", "ChunkBatchReceived", []),
     ("play", "toServer", "ping_request", "PlayPing", []),
     ("play", "toClient", "ping_response", "PlayPong", []),
-    ("play", "toServer", "custom_payload", "PlayPluginMessage", [bounded("channel", 32767), bounded("data", 32767)]),
 ];

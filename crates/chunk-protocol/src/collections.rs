@@ -18,11 +18,6 @@ impl<T, const N: usize> BoundedArray<T, N> {
     pub fn as_slice(&self) -> &[T] {
         &self.0
     }
-
-    #[must_use]
-    pub fn into_vec(self) -> Vec<T> {
-        self.0
-    }
 }
 
 impl<T: Encode, const N: usize> Encode for BoundedArray<T, N> {

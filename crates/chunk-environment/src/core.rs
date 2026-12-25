@@ -15,7 +15,8 @@ use chunk_contract::ControlConnection;
 use chunk_proxy::{GatewayCredential, MachineAddresses, Route};
 use std::{
     collections::BTreeSet,
-    fs, io,
+    fs,
+    io::{self, Write},
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
     sync::Arc,
@@ -665,8 +666,12 @@ fn gateway_id(state: &Path) -> io::Result<String> {
             let id = uuid::Uuid::new_v4().to_string();
             fs::create_dir_all(state)?;
             let written = path.with_extension("tmp");
-            fs::write(&written, &id)?;
+            // Synced before the rename, so a crash can't leave an empty ID.
+            let mut file = fs::File::create(&written)?;
+            file.write_all(id.as_bytes())?;
+            file.sync_all()?;
             fs::rename(written, path)?;
+            fs::File::open(state)?.sync_all()?;
             Ok(id)
         }
         Err(error) => Err(error),

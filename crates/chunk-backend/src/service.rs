@@ -429,7 +429,7 @@ impl Backend {
 
     /// Storage must hold the environment's exclusive writer authority. Construction waits for the initial snapshot and engine.
     /// # Errors
-    /// Reports thread, snapshot or JS engine initialization failures.
+    /// Reports thread, snapshot or engine initialization failures.
     pub fn new(environment: String, store: Box<dyn Storage>) -> Result<Self> {
         Self::with_action_effects(environment.clone(), store, ActionEffects::new(environment)?)
     }
@@ -437,7 +437,7 @@ impl Backend {
     /// Construct with `effects`, which bind the exact environment and select the variables deployments read, and
     /// budgets sized from the machine's memory.
     /// # Errors
-    /// Reports invalid scope, thread, snapshot or JS initialization failures.
+    /// Reports invalid scope, thread, snapshot or engine initialization failures.
     pub fn with_action_effects(environment: String, store: Box<dyn Storage>, effects: ActionEffects) -> Result<Self> {
         Self::with_budgets(environment, store, effects, Budgets::detect(None))
     }
@@ -587,7 +587,7 @@ impl Backend {
     /// once that is done. Installing a resident deployment that is not ready installs it again and
     /// retries its failed work. Restart reloads retained bundles and resumes their work.
     /// # Errors
-    /// Rejects incompatible metadata, invalid JS, pending commits or retention limits.
+    /// Rejects incompatible metadata, invalid modules, pending commits or retention limits.
     pub async fn install(&self, deployment: Deployment) -> Result<()> {
         deployment.validate().map_err(Error::Invalid)?;
         let bytes = serde_json::to_vec(&deployment)?.len() + deployment.module.len();
