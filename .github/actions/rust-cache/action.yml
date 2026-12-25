@@ -21,6 +21,8 @@ runs:
     - uses: actions/cache/restore@v5
       with:
         path: ~/.cache/chunk/scriptc
-        key: scriptc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/chunk-build/src/scriptc/toolchain.rs') }}-${{ hashFiles('crates/*/src/**', 'crates/chunk-build/sdk/**') }}
+        key:
+          scriptc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/chunk-build/src/scriptc/toolchain.rs')
+          }}-${{ hashFiles('crates/*/src/**', 'crates/chunk-build/sdk/**') }}
         restore-keys: |
           scriptc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/chunk-build/src/scriptc/toolchain.rs') }}-
