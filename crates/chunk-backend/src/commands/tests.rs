@@ -8,7 +8,10 @@ use chunk_store::SqliteStore;
 use serde_json::json;
 
 use super::*;
-use crate::{ActionHandle, Backend, Call, Error};
+use crate::{
+    ActionHandle, Backend, Call, Error,
+    tests::{ControlledStore, Notice},
+};
 
 mod compiled;
 
@@ -179,6 +182,33 @@ async fn permission_is_fresh_at_dispatch_and_before_later_effects() {
     fixture.revoke("permission-1-again", 1).await;
     assert!(outcome(&mut action).await.is_err());
     assert_eq!(fixture.count().await, 1);
+}
+
+#[tokio::test]
+async fn commands_run_under_durable_permissions_while_a_commit_is_pending() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = SqliteStore::open(directory.path().join("commands.db"), "test").unwrap();
+    let (notices, mut commits) = tokio::sync::mpsc::unbounded_channel();
+    let (gate, held) = std::sync::mpsc::channel();
+    let mut store = ControlledStore::new(store, notices);
+    store.commits.push(held);
+    let backend = Backend::new("test".into(), Box::new(store)).unwrap();
+    backend.deploy(deployment()).await.unwrap();
+    let fixture = Fixture { _directory: directory, backend };
+    // Drops before the backend, so a failed assertion cannot strand its join.
+    let gate = gate;
+
+    let mut revoked = Box::pin(fixture.revoke("permission-1", 1));
+    crate::tests::pending(revoked.as_mut()).await;
+    assert_eq!(commits.recv().await, Some(Notice::Commit(0)));
+    // The staged revocation may still roll back, so until it's durable the command stays allowed.
+    assert_eq!(fixture.catalog(scope()).await.unwrap().allowed_ids, [COMMAND]);
+    assert_eq!(fixture.suggest("choices", "notify o").await.unwrap(), ["one", "two"]);
+    crate::tests::pending(revoked.as_mut()).await;
+    gate.send(()).unwrap();
+    revoked.await;
+    assert!(fixture.catalog(scope()).await.unwrap().allowed_ids.is_empty());
+    assert!(matches!(fixture.start("notify one").await, Err(Error::Unknown)));
 }
 
 #[tokio::test]

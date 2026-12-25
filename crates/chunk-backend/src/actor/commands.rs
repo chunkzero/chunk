@@ -9,9 +9,11 @@ use chunk_store::Revision;
 use serde_json::{Value, json};
 
 use super::Actor;
-use crate::{Call, CommandCatalog, CommandScope, CommandSuggestionRequest, Error, Result, commands::CommandBinding};
+use crate::{
+    Call, CommandCatalog, CommandScope, CommandSuggestionRequest, Error, Result, commands::CommandBinding, reads::View,
+};
 
-/// A catalog stays valid while the deployment, scope and committed view it was
+/// A catalog stays valid while the deployment, scope and durable view it was
 /// computed against are unchanged; permission queries are pure over those.
 pub(super) struct CachedCatalog {
     scope: CommandScope,
@@ -37,14 +39,12 @@ impl Actor {
         arguments: Value,
         cancellation: &Cancellation,
     ) -> Result<Value> {
-        // Never authorize effects using permission writes that may still roll back.
-        if !self.pending.is_empty() || self.recovering {
-            return Err(Error::Busy);
-        }
         let mut call =
             Call { deployment: deployment.clone(), function, arguments: arguments.into(), caller: caller.clone() };
         self.normalize_scoped_call(&mut call, true)?;
-        let execution = self.evaluate(&call, self.view.clone(), cancellation)?;
+        // The durable view, as staged permission writes may still roll back.
+        let view = Arc::new(View::new(self.view.base.clone()));
+        let execution = self.evaluate(&call, view, cancellation)?;
         Ok(serde_json::from_str(&execution.value)?)
     }
 
@@ -78,7 +78,7 @@ impl Actor {
         let deployment = self.command_deployment(id)?;
         let key = (id.clone(), scope.scope_id.clone());
         if let Some(cached) = self.catalogs.get(&key)
-            && cached.revision == self.view.revision
+            && cached.revision == self.view.base.revision
             && Arc::ptr_eq(&cached.deployment, &deployment)
             && cached.scope == *scope
             && cached.caller.as_str() == caller.as_str()
@@ -115,7 +115,7 @@ impl Actor {
             CachedCatalog {
                 scope: scope.clone(),
                 caller: caller.clone(),
-                revision: self.view.revision,
+                revision: self.view.base.revision,
                 deployment,
                 catalog: catalog.clone(),
             },
