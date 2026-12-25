@@ -223,20 +223,23 @@ async fn command_messages_stay_charged_while_http2_holds_them_for_a_stalled_clie
 
 /// Follows commands on a client that never reads, whose streams have room for `window` bytes.
 async fn stalled_subscriptions_stay_charged(window: u32) {
-    let arrived = arrived().await;
+    let mut arrived = arrived().await;
     let (gateway, backend) = (&arrived.gateway, arrived.fixture.backend.clone());
     let send = backend.send_budget().streams();
     let stalled = stalled(&arrived, window).await;
     let (idle, sending) = (backend.request_bytes(), send.bytes());
-    let finished = start(gateway, "say big").await;
-    assert!(failed(&outcome(&mut gateway.follow(&finished).await).await));
 
     // Commands that finish while followed hold a copy of their outcomes in their streams until the streams drop. With
     // no room, their topics never hand the copy over, so the commands hold their outcomes too.
     let mut streams = Vec::new();
+    let mut finished = String::new();
     for _ in 0..2 {
-        streams.push(stalled.follow(&start(gateway, "say big").await).await);
+        finished = start(gateway, "say big").await;
+        streams.push(stalled.follow(&finished).await);
     }
+    // Both are followed, so `say big` may finish.
+    let cli = arrived.fixture.cli.clone();
+    arrived.fixture.call(&cli, "open", "add", "1").await;
     let held = || send.bytes() >= sending + 2 * BIG && (window > 0 || backend.request_bytes() >= idle + 2 * BIG);
     until(held).await;
     tokio::time::sleep(Duration::from_millis(200)).await;

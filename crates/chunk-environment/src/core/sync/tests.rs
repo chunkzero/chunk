@@ -69,7 +69,7 @@ export function say(ctx, {arguments: {text}}) {
     const sent = ctx.platform({kind: 'session_send', method, arguments: {limit: 0, pad: 'x'.repeat(32 * 1024)}});
     if (sent.state !== 'accepted') throw new Error(`unexpected receipt ${JSON.stringify(sent)}`);
   } else if (text === 'big') {
-    ctx.sleep(300);
+    while (ctx.runQuery('get', null) === 0) ctx.sleep(20);
     throw new Error('x'.repeat(64 * 1024));
   } else if (text === 'pending') {
     ctx.platform({kind: 'message', text: '€'.repeat(4096)});
