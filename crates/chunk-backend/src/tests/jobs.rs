@@ -129,8 +129,8 @@ async fn jobs_commit_with_mutations_and_timer_dispatch_preserves_origin_and_fore
             .is_err()
     );
     let at = now() + 2000;
-    let id = schedule(&backend, "one", at, 500).await;
-    assert_eq!(schedule(&backend, "one", at, 500).await, id);
+    let id = schedule(&backend, "one", at, 2000).await;
+    assert_eq!(schedule(&backend, "one", at, 2000).await, id);
     assert_eq!(count(&backend, "alice").await, 40);
     assert_eq!(job(&backend, &id).await.state, JobState::Pending);
     assert!(backend.job(id.clone(), json!({"player":"mallory"}).into()).await.is_err());
@@ -144,14 +144,10 @@ async fn jobs_commit_with_mutations_and_timer_dispatch_preserves_origin_and_fore
     updates.next().await.unwrap();
     let update = tokio::time::timeout(Duration::from_secs(10), updates.next()).await.unwrap().unwrap();
     assert_eq!(&*update.json, "41");
-    let foreground = tokio::time::timeout(
-        Duration::from_millis(250),
-        backend.mutate("foreground".into(), call("new", "foreground", "bob", json!(null))),
-    )
-    .await
-    .unwrap()
-    .unwrap();
+    let foreground = backend.mutate("foreground".into(), call("new", "foreground", "bob", json!(null))).await.unwrap();
     assert_eq!(&*foreground.json, "10");
+    // The job sleeps for two seconds between its mutations, which didn't hold the foreground one back.
+    assert_eq!(job(&backend, &id).await.state, JobState::Running);
     let completed = state(&backend, &id, JobState::Succeeded).await;
     assert_eq!(completed.result, Some(json!(completed.invocation_id())));
     assert_eq!(count(&backend, "alice").await, 42);
