@@ -4,8 +4,8 @@ use chunk_protocol::{
     Decode, Encode, Packet, VarInt, decode_packet,
     versions::v26_2::{
         AcknowledgeConfiguration, ConfigurationClientInformation, ConfigurationClientInformationParticleStatus,
-        ConfigurationKeepAlive, ConfigurationKeepAliveResponse, ConfigurationPluginResponse, KnownPacks,
-        PlayClientInformation, PlayClientInformationParticleStatus,
+        ConfigurationKeepAlive, ConfigurationKeepAliveResponse, ConfigurationPluginResponse, PlayClientInformation,
+        PlayClientInformationParticleStatus,
     },
 };
 use tokio::{
@@ -15,7 +15,7 @@ use tokio::{
 
 use super::{
     authentication::Authenticated,
-    transport::{PreparedPackets, Transport, WRITE_TIMEOUT, invalid_data, timed_out, within},
+    transport::{Transport, WRITE_TIMEOUT, invalid_data, timed_out, within},
 };
 
 pub(super) const FRAME_LIMIT: usize = 65536;
@@ -146,7 +146,7 @@ where
                         information = Some(decode_packet::<ConfigurationClientInformation>(&frame).map_err(invalid_data)?);
                     }
                     ConfigurationPluginResponse::ID => {
-                        // Brand and channel announcements do not need a response while parked.
+                        // Brand and channel announcements do not need a response while waiting.
                         decode_packet::<ConfigurationPluginResponse>(&frame).map_err(invalid_data)?;
                     }
                     ConfigurationKeepAliveResponse::ID => {
@@ -175,47 +175,6 @@ pub(super) async fn disconnect<S: AsyncRead + AsyncWrite + Unpin>(
     body.extend(u16::try_from(text.len()).map_err(invalid_data)?.to_be_bytes());
     body.extend(text);
     within(WRITE_TIMEOUT, transport.write_body(&body)).await
-}
-
-pub(super) async fn finish<S: AsyncRead + AsyncWrite + Unpin>(
-    transport: &mut Transport<S>,
-    settings: &mut ConfigurationClientInformation,
-    known_packs: &PreparedPackets,
-    registry_and_finish: &PreparedPackets,
-) -> io::Result<()> {
-    within(WRITE_TIMEOUT, transport.write_prepared(known_packs)).await?;
-    loop {
-        let frame = transport.read_frame(FRAME_LIMIT).await?;
-        match packet_id(&frame)? {
-            KnownPacks::ID => {
-                if !decode_packet::<KnownPacks>(&frame).map_err(invalid_data)?.packs.as_slice().is_empty() {
-                    return Err(invalid_data("client selected an unoffered pack"));
-                }
-                break;
-            }
-            _ => configuration_message(&frame, settings)?,
-        }
-    }
-    within(WRITE_TIMEOUT, transport.write_prepared(registry_and_finish)).await?;
-    loop {
-        let frame = transport.read_frame(FRAME_LIMIT).await?;
-        if packet_id(&frame)? == AcknowledgeConfiguration::ID {
-            decode_packet::<AcknowledgeConfiguration>(&frame).map_err(invalid_data)?;
-            return Ok(());
-        }
-        configuration_message(&frame, settings)?;
-    }
-}
-
-fn configuration_message(frame: &[u8], settings: &mut ConfigurationClientInformation) -> io::Result<()> {
-    match packet_id(frame)? {
-        ConfigurationClientInformation::ID => *settings = decode_packet(frame).map_err(invalid_data)?,
-        ConfigurationPluginResponse::ID => {
-            decode_packet::<ConfigurationPluginResponse>(frame).map_err(invalid_data)?;
-        }
-        _ => return Err(invalid_data("unexpected configuration packet")),
-    }
-    Ok(())
 }
 
 pub(super) fn packet_id(mut frame: &[u8]) -> io::Result<i32> {

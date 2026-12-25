@@ -26,7 +26,7 @@ struct Gateway {
 impl Gateway {
     async fn start(routes: RouteTable) -> Self {
         let config = Config {
-            routes: Some(Arc::new(StaticRoutes::new(routes))),
+            routes: Arc::new(StaticRoutes::new(routes)),
             offline_logins: true,
             compression_threshold: None,
             ..Config::default()

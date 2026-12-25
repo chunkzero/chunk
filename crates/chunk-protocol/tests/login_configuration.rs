@@ -108,10 +108,6 @@ fn configuration_settings_keepalives_and_negotiation_match_wire() {
         b"\x0e\x01\x09minecraft\x04core\x0426.2",
     );
     check_wire(&KnownPacks { packs: BoundedArray::new(vec![]).unwrap() }, &[7, 0]);
-    check_wire(
-        &FeatureFlags { features: BoundedArray::new(vec![McString::new("minecraft:vanilla").unwrap()]).unwrap() },
-        b"\x0c\x01\x11minecraft:vanilla",
-    );
 }
 
 #[test]
@@ -143,11 +139,9 @@ fn optional_plugin_payload_distinguishes_absent_from_empty() {
 }
 
 #[test]
-fn generated_limbo_packets_match_wire() {
+fn generated_play_packets_match_wire() {
     fn requires_eq<T: Eq>() {}
 
-    check_wire(&GameEvent { reason: GameEventReason::LevelChunksLoadStart, value: 0.0 }, &[0x26, 13, 0, 0, 0, 0]);
-    assert!(decode_packet::<GameEvent>(&[0x26, 255, 0, 0, 0, 0]).is_err());
     check_wire(&TitleTimes { fade_in: 10, stay: 200, fade_out: 20 }, &[0x73, 0, 0, 0, 10, 0, 0, 0, 200, 0, 0, 0, 20]);
     check_wire(
         &PlayClientInformation {

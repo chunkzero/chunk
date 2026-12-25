@@ -24,7 +24,7 @@ impl Proxy {
         let defaults = chunk_proxy::Config::default();
         let routes = chunk_proxy::StaticRoutes::new(chunk_proxy::RouteTable::any(route));
         let config = chunk_proxy::Config {
-            routes: Some(Arc::new(routes)),
+            routes: Arc::new(routes),
             offline_logins: settings.offline_logins,
             connection_timeout: settings.connection_timeout.unwrap_or(defaults.connection_timeout),
             ..defaults

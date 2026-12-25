@@ -11,7 +11,7 @@ use super::{
     limits::Metered,
     managed::{self, Joined},
     sleeping,
-    tenants::{Refusal, Tenant, Tenants},
+    tenants::{Refusal, Tenant},
     transport::{WRITE_TIMEOUT, within},
 };
 use crate::Route;
@@ -21,7 +21,8 @@ type Stream = Metered<TcpStream>;
 /// What a status answer keeps of its connection's deadline for itself once it stops waiting for core.
 const STATUS_MARGIN: Duration = Duration::from_secs(1);
 
-pub(super) async fn serve(stream: Stream, shared: &Shared, tenants: &Arc<Tenants>, permit: Permit) -> io::Result<()> {
+pub(super) async fn serve(stream: Stream, shared: &Shared, permit: Permit) -> io::Result<()> {
+    let tenants = &shared.tenants;
     let deadline = Instant::now() + shared.config.connection_timeout;
     let mut opened = connection::within(deadline, connection::open(stream)).await?;
     let host = opened.host().to_owned();
@@ -41,7 +42,7 @@ pub(super) async fn serve(stream: Stream, shared: &Shared, tenants: &Arc<Tenants
     tenant.meter(opened.transport.stream_mut());
     let connection = Connection { host, route, deadline, permit };
     tokio::select! {
-        served = serve_tenant(opened, connection, tenant, shared, tenants) => served,
+        served = serve_tenant(opened, connection, tenant, shared) => served,
         () = tenant.closed() => Err(io::Error::new(io::ErrorKind::ConnectionAborted, "the environment's link closed")),
     }
 }
@@ -59,8 +60,8 @@ async fn serve_tenant(
     connection: Connection,
     tenant: &Arc<Tenant>,
     shared: &Shared,
-    tenants: &Arc<Tenants>,
 ) -> io::Result<()> {
+    let tenants = &shared.tenants;
     let Connection { host, route, deadline, permit } = connection;
     if opened.status() {
         let status = async {
@@ -84,8 +85,13 @@ async fn serve_tenant(
     };
     let port = opened.handshake.server_port;
     let config = &shared.config;
-    let login =
-        connection::login(opened, &shared.responses, &shared.authentication, config.compression_threshold, deadline);
+    let login = connection::login(
+        opened,
+        &shared.unsupported_version,
+        &shared.authentication,
+        config.compression_threshold,
+        deadline,
+    );
     let Some(authenticated) = connection::within(deadline, login).await? else { return Ok(()) };
     drop((authenticating, permit));
     let joined = Joined { host, port, handoff: shared.drain.register() };

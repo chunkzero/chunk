@@ -97,9 +97,6 @@ packets or roll back.
   `handoff` and sent a Minecraft transfer to the hostname they joined. After five minutes, what remains is closed and
   each tenant tells its core the gateway is leaving. `RUST_LOG=debug` logs individual connection failures.
 
-A library caller can leave `Config::routes` unset; the gateway then sends every player to a waiting world (an empty End
-sky over 5×5 empty chunks) and disconnects them sixty seconds after login. The tests use it.
-
 ## Testing
 
 `cargo test -p chunk-proxy` runs the listener tests, and `cargo test -p chunk-proxy --no-default-features` checks the

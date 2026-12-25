@@ -1,6 +1,7 @@
 use super::*;
-use crate::Config;
-use chunk_protocol::encode_packet;
+use std::time::Duration;
+
+use chunk_protocol::versions::v26_2::StatusResponse;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 #[tokio::test]
@@ -17,9 +18,9 @@ async fn status_allows_clean_eof_but_rejects_truncated_ping() {
         client.write_all(&encode_packet(&StatusRequest {}).unwrap()).await.unwrap();
         client.write_all(suffix).await.unwrap();
         client.shutdown().await.unwrap();
-        let responses = Responses::new(&Config::default()).unwrap();
-        let result =
-            serve(server, &responses, &Authentication::new(false).await.unwrap(), Duration::from_secs(10), None).await;
+        let answer = encode_packet(&StatusResponse { json: McString::new("{}").unwrap() }).unwrap();
+        let opened = open(server).await.unwrap();
+        let result = status(opened.transport, async { Ok(answer.clone()) }).await;
         if suffix.is_empty() {
             result.unwrap();
         } else {
@@ -27,7 +28,7 @@ async fn status_allows_clean_eof_but_rejects_truncated_ping() {
         }
         let mut received = Vec::new();
         client.read_to_end(&mut received).await.unwrap();
-        assert_eq!(received, responses.status);
+        assert_eq!(received, answer);
     }
 }
 
@@ -35,11 +36,8 @@ async fn status_allows_clean_eof_but_rejects_truncated_ping() {
 async fn incomplete_handshake_has_a_total_deadline() {
     let (mut client, server) = tokio::io::duplex(64);
     client.write_all(&[0x80]).await.unwrap();
-    let responses = Responses::new(&Config::default()).unwrap();
-    let error = serve(server, &responses, &Authentication::new(false).await.unwrap(), Duration::from_secs(10), None)
-        .await
-        .err()
-        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let error = within(deadline, open(server)).await.err().unwrap();
     assert_eq!(error.kind(), io::ErrorKind::TimedOut);
     assert_eq!(client.read(&mut [0]).await.unwrap(), 0);
 }

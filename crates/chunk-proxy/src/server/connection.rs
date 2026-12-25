@@ -1,4 +1,4 @@
-use std::{future::Future, io, time::Duration};
+use std::{future::Future, io};
 
 use chunk_protocol::{
     McString, decode_packet, encode_packet,
@@ -13,7 +13,6 @@ use tokio::{
 };
 
 use super::{
-    Responses,
     authentication::{Authenticated, Authentication},
     transport::{Transport, invalid_data},
 };
@@ -35,27 +34,6 @@ impl<S> Opened<S> {
     pub fn host(&self) -> &str {
         self.handshake.server_address.as_str()
     }
-}
-
-/// Answers status, or authenticates a login, with the gateway's own status and no route. The deadline bounds the
-/// whole exchange.
-pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
-    stream: S,
-    responses: &Responses,
-    authentication: &Authentication,
-    deadline: Duration,
-    compression: Option<usize>,
-) -> io::Result<Option<Authenticated<S>>> {
-    let deadline = Instant::now() + deadline;
-    within(deadline, async {
-        let opened = open(stream).await?;
-        if opened.status() {
-            status(opened.transport, async { Ok(responses.status.clone()) }).await?;
-            return Ok(None);
-        }
-        login(opened, responses, authentication, compression, deadline).await
-    })
-    .await
 }
 
 /// Reads the handshake, which must ask for status, a login, or a login transferred from another server.
@@ -91,7 +69,7 @@ pub(super) async fn status<S: AsyncRead + AsyncWrite + Unpin>(
 /// Authenticates a login of a supported version; another version is told which ones are, and yields `None`.
 pub(super) async fn login<S: AsyncRead + AsyncWrite + Unpin>(
     opened: Opened<S>,
-    responses: &Responses,
+    unsupported_version: &[u8],
     authentication: &Authentication,
     compression: Option<usize>,
     deadline: Instant,
@@ -99,7 +77,7 @@ pub(super) async fn login<S: AsyncRead + AsyncWrite + Unpin>(
     let Opened { mut transport, handshake } = opened;
     let protocol = handshake.protocol_version.0;
     if !SUPPORTED.iter().any(|version| version.protocol == protocol) {
-        transport.write_encoded(&responses.unsupported_version).await?;
+        transport.write_encoded(unsupported_version).await?;
         transport.shutdown().await?;
         return Ok(None);
     }

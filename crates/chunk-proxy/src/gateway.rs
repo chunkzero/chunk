@@ -126,7 +126,7 @@ impl Gateway {
     pub async fn bind(config: Config) -> io::Result<Self> {
         let management = Client::new(&config.management_url).with_token(&config.token);
         let routes = Arc::new(ManagementRoutes::new(management.clone(), config.id, config.proxy.limits));
-        let proxy = Proxy::bind(config.bind, crate::Config { routes: Some(routes.clone()), ..config.proxy }).await?;
+        let proxy = Proxy::bind(config.bind, crate::Config { routes: routes.clone(), ..config.proxy }).await?;
         let health = match config.health_bind {
             Some(address) => {
                 let health = TcpListener::bind(address).await?;

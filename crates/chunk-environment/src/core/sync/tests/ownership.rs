@@ -165,7 +165,7 @@ fn gateway_config(fixture: &Fixture, id: &str, credential: String) -> chunk_prox
         sleeping: chunk_proxy::Sleeping::default(),
     };
     let routes = chunk_proxy::StaticRoutes::new(chunk_proxy::RouteTable::any(route));
-    chunk_proxy::Config { routes: Some(std::sync::Arc::new(routes)), ..chunk_proxy::Config::default() }
+    chunk_proxy::Config { routes: std::sync::Arc::new(routes), ..chunk_proxy::Config::default() }
 }
 
 /// Serves `config` until the returned token is cancelled.
@@ -173,7 +173,7 @@ async fn serve(
     config: chunk_proxy::Config,
 ) -> (std::net::SocketAddr, chunk_proxy::testing::Tenants, CancellationToken, tokio::task::JoinHandle<io::Result<()>>) {
     let proxy = chunk_proxy::Proxy::bind("127.0.0.1:0".parse().unwrap(), config).await.unwrap();
-    let (address, tenants) = (proxy.local_addr().unwrap(), proxy.tenants().unwrap());
+    let (address, tenants) = (proxy.local_addr().unwrap(), proxy.tenants());
     let stop = CancellationToken::new();
     let stopped = stop.clone();
     let running = tokio::spawn(proxy.run(async move {

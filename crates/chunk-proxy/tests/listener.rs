@@ -1,13 +1,13 @@
 #![cfg(feature = "mc-26-2")]
 
-use std::{io, time::Duration};
+use std::{io, num::NonZeroUsize, sync::Arc, time::Duration};
 
 use bytes::BytesMut;
 use chunk_protocol::{
     decode_frame, decode_packet,
     versions::v26_2::{EncryptionRequest, LoginDisconnect, StatusResponse},
 };
-use chunk_proxy::{Config, Proxy};
+use chunk_proxy::{Config, GatewayCredential, MachineAddresses, Proxy, Route, RouteTable, Sleeping, StaticRoutes};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
@@ -39,14 +39,22 @@ async fn closed(stream: &mut TcpStream) {
     }
 }
 
+/// Routes every hostname to a sleeping environment.
+fn sleeping() -> Arc<StaticRoutes> {
+    Arc::new(StaticRoutes::new(RouteTable::any(Route {
+        environment: "sleeping".into(),
+        core: None,
+        gateway: GatewayCredential { id: "gateway".into(), credential: String::new() },
+        machines: MachineAddresses::Private,
+        limits: None,
+        sleeping: Sleeping { asleep: true, ..Sleeping::default() },
+    })))
+}
+
 #[tokio::test]
 async fn status_handles_fragmentation_and_multiple_protocol_versions() {
-    let proxy = Proxy::bind(
-        "127.0.0.1:0".parse().unwrap(),
-        Config { motd: "hello \"player\"\nwelcome".into(), ..Config::default() },
-    )
-    .await
-    .unwrap();
+    let proxy =
+        Proxy::bind("127.0.0.1:0".parse().unwrap(), Config { routes: sleeping(), ..Config::default() }).await.unwrap();
     let address = proxy.local_addr().unwrap();
     let (stop, stopped) = oneshot::channel();
     let server = tokio::spawn(proxy.run(async {
@@ -67,7 +75,7 @@ async fn status_handles_fragmentation_and_multiple_protocol_versions() {
         let frame = read_frame(&mut client).await;
         let status = decode_packet::<StatusResponse>(&frame).unwrap();
         let json: serde_json::Value = serde_json::from_str(status.json.as_str()).unwrap();
-        assert_eq!(json["description"]["text"], "hello \"player\"\nwelcome");
+        assert_eq!(json["description"]["text"], "This server is sleeping. Join to wake it up.");
         assert_eq!(json["version"]["protocol"], 776);
         assert_eq!(json["version"]["name"], "26.2");
         assert_eq!(json["enforcesSecureChat"], false);
@@ -82,7 +90,7 @@ async fn status_handles_fragmentation_and_multiple_protocol_versions() {
 async fn challenges_login_and_rejects_malformed_clients_and_closes_idle_sockets_on_shutdown() {
     let proxy = Proxy::bind(
         "127.0.0.1:0".parse().unwrap(),
-        Config { max_connections: std::num::NonZeroUsize::new(1).unwrap(), ..Config::default() },
+        Config { routes: sleeping(), max_connections: NonZeroUsize::MIN, ..Config::default() },
     )
     .await
     .unwrap();

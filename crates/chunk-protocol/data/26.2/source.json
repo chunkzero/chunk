@@ -13,10 +13,6 @@
     "UPSTREAM-README.md": {
       "path": "README.md",
       "sha256": "1ec84097bae67536ecda5fb9098dc11d4ef8f11f54946f597f827566ef888c5f"
-    },
-    "loginPacket.json": {
-      "path": "data/pc/26.2/loginPacket.json",
-      "sha256": "85a01488a5648ae815baa50e921814df4fb4d92bfb864eb28ba907dbed2b05cf"
     }
   }
 }

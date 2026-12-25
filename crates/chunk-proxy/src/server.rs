@@ -5,7 +5,6 @@ mod configuration;
 mod connection;
 mod drain;
 mod gameplay;
-mod limbo;
 mod limits;
 mod managed;
 mod platform;
@@ -48,27 +47,19 @@ use tokio::{
 
 use crate::{Config, Reports};
 
-struct Responses {
-    status: Vec<u8>,
-    unsupported_version: Vec<u8>,
-}
-
-impl Responses {
-    fn new(config: &Config) -> io::Result<Self> {
-        let status = status_packet(&config.motd, 0, 0)?;
-        let supported_names = SUPPORTED.iter().map(|version| version.name).collect::<Vec<_>>().join(", ");
-        let unsupported_version = encode_packet(&LoginDisconnect {
-            reason: McString::new(
-                serde_json::json!({
-                    "text": format!("Unsupported Minecraft version. This server supports {supported_names}.")
-                })
-                .to_string(),
-            )
-            .map_err(invalid_config)?,
-        })
-        .map_err(invalid_config)?;
-        Ok(Self { status, unsupported_version })
-    }
+/// The login refusal that names the supported versions.
+fn unsupported_version() -> io::Result<Vec<u8>> {
+    let supported_names = SUPPORTED.iter().map(|version| version.name).collect::<Vec<_>>().join(", ");
+    encode_packet(&LoginDisconnect {
+        reason: McString::new(
+            serde_json::json!({
+                "text": format!("Unsupported Minecraft version. This server supports {supported_names}.")
+            })
+            .to_string(),
+        )
+        .map_err(invalid_config)?,
+    })
+    .map_err(invalid_config)
 }
 
 /// A status response advertising the newest supported version.
@@ -109,10 +100,9 @@ const UNAUTHENTICATED_PER_CLIENT: usize = 32;
 struct Shared {
     config: Config,
     admission: Admission,
-    responses: Responses,
+    unsupported_version: Vec<u8>,
     authentication: Authentication,
-    limbo: limbo::Cache,
-    tenants: Option<Arc<Tenants>>,
+    tenants: Arc<Tenants>,
     drain: Drain,
     reports: Arc<Reports>,
 }
@@ -152,7 +142,7 @@ impl Retarget {
 }
 
 impl Proxy {
-    /// Validates responses before binding the listener.
+    /// Validates `config` before binding the listener.
     ///
     /// # Errors
     /// Returns configuration validation or socket binding errors.
@@ -166,21 +156,20 @@ impl Proxy {
         if config.compression_threshold.is_some_and(|threshold| threshold > chunk_protocol::MAX_FRAME_SIZE) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "compression threshold exceeds frame limit"));
         }
-        let responses = Responses::new(&config)?;
+        let unsupported_version = unsupported_version()?;
         if config.offline_logins {
             tracing::warn!(
                 "OFFLINE LOGINS ENABLED: players are not authenticated and can join under any name; for local testing only"
             );
         }
         let authentication = Authentication::new(config.offline_logins).await?;
-        let limbo = limbo::Cache::new(config.compression_threshold)?;
         let reports = Arc::<Reports>::default();
-        let tenants = config.routes.clone().map(|routes| Tenants::new(routes, config.limits, reports.clone()));
+        let tenants = Tenants::new(config.routes.clone(), config.limits, reports.clone());
         let listener = TcpListener::bind(address).await?;
         tracing::info!(address = %listener.local_addr()?, "Minecraft listener ready");
         let drain = Drain::default();
         let admission = Admission::new(UNAUTHENTICATED_PER_CLIENT);
-        let shared = Shared { config, admission, responses, authentication, limbo, tenants, drain, reports };
+        let shared = Shared { config, admission, unsupported_version, authentication, tenants, drain, reports };
         Ok(Self { listener, shared: Arc::new(shared) })
     }
 
@@ -196,11 +185,11 @@ impl Proxy {
         self.shared.drain.clone()
     }
 
-    /// The tenants of the environments this gateway serves, when it has routes.
+    /// The tenants of the environments this gateway serves.
     #[cfg(feature = "test-support")]
     #[must_use]
-    pub fn tenants(&self) -> Option<testing::Tenants> {
-        self.shared.tenants.clone().map(testing::Tenants)
+    pub fn tenants(&self) -> testing::Tenants {
+        testing::Tenants(self.shared.tenants.clone())
     }
 
     /// The statuses this gateway answered, for management to keep.
@@ -219,12 +208,7 @@ impl Proxy {
     pub async fn run(self, shutdown: impl Future<Output = io::Result<()>>) -> io::Result<()> {
         let Self { listener, shared } = self;
         tokio::pin!(shutdown);
-        let maintain = async {
-            match &shared.tenants {
-                Some(tenants) => tenants.maintain().await,
-                None => std::future::pending().await,
-            }
-        };
+        let maintain = shared.tenants.maintain();
         let hand_off = shared.drain.hand_off();
         let drain_deadline = async {
             shared.drain.started().await;
@@ -279,24 +263,18 @@ impl Proxy {
         };
         drop(listener);
         connections.shutdown().await;
-        if let Some(tenants) = &shared.tenants {
-            tenants.close().await;
-        }
+        shared.tenants.close().await;
         result
     }
 }
 
-/// Serves one player connection, through its route when the gateway has routes, once its client holds few enough
+/// Serves one player connection, through its route, once its client holds few enough
 /// unauthenticated connections.
 async fn serve(mut stream: TcpStream, peer: SocketAddr, shared: Arc<Shared>) {
     let deadline = shared.config.connection_timeout;
     let Some(peer) = player_address(&mut stream, peer, &shared.config.trusted_proxies, deadline).await else { return };
     let Some(permit) = shared.admission.admit(peer.ip()) else { return };
-    let result = match &shared.tenants {
-        Some(tenants) => Box::pin(routed::serve(Metered::new(stream), &shared, tenants, permit)).await,
-        None => unrouted(stream, &shared, permit).await,
-    };
-    if let Err(error) = result {
+    if let Err(error) = Box::pin(routed::serve(Metered::new(stream), &shared, permit)).await {
         tracing::debug!(%peer, %error, "connection closed");
     }
 }
@@ -320,21 +298,4 @@ async fn player_address(
             None
         }
     }
-}
-
-/// Answers with the gateway's own status, and holds logins in limbo.
-async fn unrouted(stream: TcpStream, shared: &Shared, permit: Permit) -> io::Result<()> {
-    let config = &shared.config;
-    let authenticated = connection::serve(
-        stream,
-        &shared.responses,
-        &shared.authentication,
-        config.connection_timeout,
-        config.compression_threshold,
-    )
-    .await?;
-    let Some(authenticated) = authenticated else { return Ok(()) };
-    drop(permit);
-    let pending = std::future::pending::<io::Result<()>>();
-    limbo::wait_for_destination(authenticated, pending, config.configuration_timeout, &shared.limbo).await.map(drop)
 }

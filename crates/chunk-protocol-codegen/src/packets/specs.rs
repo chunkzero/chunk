@@ -88,13 +88,6 @@ packets![
     ("configuration", "toServer", "pong", "ConfigurationPong", []),
     (
         "configuration",
-        "toClient",
-        "custom_payload",
-        "ConfigurationPluginMessage",
-        [bounded("channel", 32767), bounded("data", 1_048_576)]
-    ),
-    (
-        "configuration",
         "toServer",
         "custom_payload",
         "ConfigurationPluginResponse",
@@ -128,17 +121,9 @@ packets![
             bounded("packs.version", 32767),
         ]
     ),
-    (
-        "configuration",
-        "toClient",
-        "feature_flags",
-        "FeatureFlags",
-        [bounded("features", 1024), bounded("features[]", 32767)]
-    ),
     ("play", "toServer", "chat_command", "UnsignedCommand", [bounded("command", 1024)]),
     ("play", "toServer", "tab_complete", "CommandSuggestionsRequest", [bounded("text", 1025)]),
     ("play", "toServer", "settings", "PlayClientInformation", [bounded("locale", 16)]),
-    ("play", "toClient", "game_state_change", "GameEvent", [renamed("gameMode", "value", None)]),
     ("play", "toClient", "set_title_time", "TitleTimes", []),
     ("play", "toClient", "keep_alive", "PlayKeepAlive", []),
     ("play", "toServer", "keep_alive", "PlayKeepAliveResponse", []),
@@ -146,13 +131,9 @@ packets![
     ("play", "toServer", "teleport_confirm", "ConfirmTeleport", []),
     ("play", "toServer", "position", "MovePosition", []),
     ("play", "toServer", "player_loaded", "PlayerLoaded", []),
-    ("play", "toServer", "tick_end", "TickEnd", []),
     ("play", "toClient", "start_configuration", "StartConfiguration", []),
     ("play", "toClient", "transfer", "PlayTransfer", [bounded("host", 32767)]),
     ("play", "toServer", "configuration_acknowledged", "ConfigurationAcknowledged", []),
-    ("play", "toClient", "abilities", "PlayerAbilities", []),
-    ("play", "toClient", "update_view_position", "SetChunkCenter", []),
-    ("play", "toClient", "chunk_batch_start", "ChunkBatchStart", []),
     ("play", "toClient", "chunk_batch_finished", "ChunkBatchFinished", []),
     ("play", "toServer", "chunk_batch_received", "ChunkBatchReceived", []),
     ("play", "toServer", "ping_request", "PlayPing", []),

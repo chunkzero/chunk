@@ -75,7 +75,7 @@ pub(crate) struct LocalGateway {
 impl LocalGateway {
     pub(crate) async fn start(route: chunk_proxy::Route) -> Self {
         let routes = chunk_proxy::StaticRoutes::new(chunk_proxy::RouteTable::any(route));
-        let config = chunk_proxy::Config { routes: Some(std::sync::Arc::new(routes)), ..Default::default() };
+        let config = chunk_proxy::Config { routes: std::sync::Arc::new(routes), ..Default::default() };
         let proxy = chunk_proxy::Proxy::bind("127.0.0.1:0".parse().unwrap(), config).await.unwrap();
         let address = proxy.local_addr().unwrap();
         let stop = CancellationToken::new();

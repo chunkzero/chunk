@@ -56,27 +56,6 @@ pub(super) struct Transport<S> {
     compression: Option<usize>,
 }
 
-/// Framed packets compressed once for a listener's negotiated threshold.
-/// Encryption remains connection-specific and is applied only when writing.
-pub(super) struct PreparedPackets {
-    compression: Option<usize>,
-    wire: Vec<u8>,
-}
-
-impl PreparedPackets {
-    pub(super) fn new(compression: Option<usize>) -> Self {
-        Self { compression, wire: Vec::new() }
-    }
-
-    pub(super) fn push<P: Packet + Encode>(&mut self, packet: &P) -> io::Result<()> {
-        self.push_frame(&encode_packet(packet).map_err(invalid_data)?)
-    }
-
-    pub(super) fn push_frame(&mut self, frame: &[u8]) -> io::Result<()> {
-        encode_frame(&mut self.wire, unframe(frame)?, self.compression)
-    }
-}
-
 impl<S: AsyncRead + AsyncWrite + Unpin> Transport<S> {
     pub(super) fn new(stream: S) -> Self {
         Self {
@@ -163,17 +142,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Transport<S> {
 
     pub(super) async fn write_encoded(&mut self, frame: &[u8]) -> io::Result<()> {
         self.queue_encoded(frame)?;
-        self.flush().await
-    }
-
-    pub(super) async fn write_prepared(&mut self, packets: &PreparedPackets) -> io::Result<()> {
-        if packets.compression != self.compression {
-            return Err(invalid_data("prepared packets have a different compression threshold"));
-        }
-        self.compact();
-        let start = self.output.len();
-        self.output.extend_from_slice(&packets.wire);
-        self.seal(start)?;
         self.flush().await
     }
 

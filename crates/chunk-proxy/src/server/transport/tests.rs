@@ -4,49 +4,6 @@ use chunk_protocol::{
     versions::v26_2::{ConfigurationKeepAliveResponse, LoginAcknowledged},
 };
 
-#[tokio::test]
-async fn prepared_packets_are_reusable_across_connections_and_compression_modes() {
-    use chunk_protocol::{McString, RemainingBytes, versions::v26_2::ConfigurationPluginMessage};
-
-    let large = ConfigurationPluginMessage {
-        channel: McString::new("minecraft:brand").unwrap(),
-        data: RemainingBytes::new(vec![42; 1024]).unwrap(),
-    };
-    for compression in [None, Some(0), Some(256)] {
-        let mut prepared = PreparedPackets::new(compression);
-        prepared.push(&LoginAcknowledged).unwrap();
-        prepared.push(&large).unwrap();
-        for secret in [[1; 16], [2; 16]] {
-            let (client, server) = tokio::io::duplex(4096);
-            let mut client = Transport::new(client);
-            let mut server = Transport::new(server);
-            for transport in [&mut client, &mut server] {
-                transport.enable_encryption(&secret).unwrap();
-                if let Some(threshold) = compression {
-                    transport.enable_compression(threshold);
-                }
-            }
-            for _ in 0..2 {
-                server.write_prepared(&prepared).await.unwrap();
-                server.write_packet(&ConfigurationKeepAliveResponse { keep_alive_id: 123 }).await.unwrap();
-                decode_packet::<LoginAcknowledged>(&client.read_frame(4096).await.unwrap()).unwrap();
-                assert_eq!(
-                    decode_packet::<ConfigurationPluginMessage>(&client.read_frame(4096).await.unwrap()).unwrap(),
-                    large
-                );
-                assert_eq!(
-                    decode_packet::<ConfigurationKeepAliveResponse>(&client.read_frame(4096).await.unwrap())
-                        .unwrap()
-                        .keep_alive_id,
-                    123
-                );
-            }
-            let mismatch = PreparedPackets::new(Some(17));
-            assert_eq!(server.write_prepared(&mismatch).await.unwrap_err().kind(), io::ErrorKind::InvalidData);
-        }
-    }
-}
-
 #[test]
 fn compressed_frames_enforce_threshold_and_exact_size() {
     let body = [1; 4096];

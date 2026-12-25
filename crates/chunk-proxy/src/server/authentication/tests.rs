@@ -1,5 +1,6 @@
+use super::super::connection;
 use super::*;
-use chunk_protocol::versions::v26_2::ConfigurationKeepAliveResponse;
+use chunk_protocol::versions::v26_2::{ConfigurationKeepAliveResponse, Handshake};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -56,6 +57,27 @@ fn encrypt_response(request: &EncryptionRequest, secret: &[u8], token: &[u8]) ->
         ByteArray::new(bytes).unwrap()
     };
     EncryptionResponse { shared_secret: encrypt(secret), verify_token: encrypt(token) }
+}
+
+fn login_handshake() -> Handshake {
+    Handshake {
+        protocol_version: VarInt(776),
+        server_address: McString::new("localhost").unwrap(),
+        server_port: 25565,
+        next_state: VarInt(2),
+    }
+}
+
+/// Reads a connection's handshake and authenticates its login within ten seconds, as the listener does.
+async fn open_and_login<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: S,
+    auth: &Authentication,
+) -> io::Result<Option<Authenticated<S>>> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    connection::within(deadline, async {
+        connection::login(connection::open(stream).await?, &[], auth, None, deadline).await
+    })
+    .await
 }
 
 async fn begin_login<S: AsyncRead + AsyncWrite + Unpin>(client: &mut Transport<S>) -> EncryptionRequest {
@@ -215,24 +237,14 @@ async fn a_client_that_answers_the_encryption_request_with_anything_but_a_valid_
 
 #[tokio::test(start_paused = true)]
 async fn a_client_silent_until_the_login_deadline_failed() {
-    use super::super::{Responses, connection};
-    use chunk_protocol::versions::v26_2::Handshake;
-
     let auth = Authentication::new(false).await.unwrap();
-    let responses = Responses::new(&crate::Config::default()).unwrap();
     // Silent after the handshake, then after the encryption request.
     for sends_login_start in [false, true] {
         let (client, server) = tokio::io::duplex(8192);
         let mut client = Transport::new(client);
-        let server = connection::serve(server, &responses, &auth, Duration::from_secs(10), None);
+        let server = open_and_login(server, &auth);
         let client = async {
-            let handshake = Handshake {
-                protocol_version: VarInt(776),
-                server_address: McString::new("localhost").unwrap(),
-                server_port: 25565,
-                next_state: VarInt(2),
-            };
-            client.write_packet(&handshake).await.unwrap();
+            client.write_packet(&login_handshake()).await.unwrap();
             if sends_login_start {
                 begin_login(&mut client).await;
             }
@@ -296,27 +308,15 @@ fn session_identity_is_validated_and_properties_preserved() {
 
 #[tokio::test]
 async fn total_login_deadline_includes_acknowledgment_and_closes_the_socket() {
-    use super::super::{Responses, connection};
-    use chunk_protocol::versions::v26_2::Handshake;
-
     let (auth, request_task) = mock_session(http_response("200 OK", &profile_json())).await;
-    let responses = Responses::new(&crate::Config::default()).unwrap();
     let (client, server) = tokio::io::duplex(8192);
     let mut client = Transport::new(client);
     let server = async {
-        let result = connection::serve(server, &responses, &auth, Duration::from_secs(10), None).await;
+        let result = open_and_login(server, &auth).await;
         assert_eq!(result.err().unwrap().kind(), io::ErrorKind::TimedOut);
     };
     let client = async {
-        client
-            .write_packet(&Handshake {
-                protocol_version: VarInt(776),
-                server_address: McString::new("localhost").unwrap(),
-                server_port: 25565,
-                next_state: VarInt(2),
-            })
-            .await
-            .unwrap();
+        client.write_packet(&login_handshake()).await.unwrap();
         let request = begin_login(&mut client).await;
         let secret = [9; 16];
         client.write_packet(&encrypt_response(&request, &secret, request.verify_token.as_slice())).await.unwrap();
@@ -331,17 +331,46 @@ async fn total_login_deadline_includes_acknowledgment_and_closes_the_socket() {
 }
 
 #[tokio::test]
-async fn listener_parks_authenticated_connections_and_closes_them_on_shutdown() {
-    use crate::{Config, Proxy};
-    use chunk_protocol::versions::v26_2::{ConfigurationKeepAlive, Handshake};
+async fn listener_holds_authenticated_connections_while_their_environment_wakes_and_closes_them_on_shutdown() {
+    use crate::{
+        Config, GatewayCredential, MachineAddresses, Pending, Proxy, Route, RouteSource, RouteTable, WakeReason,
+    };
+    use chunk_protocol::versions::v26_2::ConfigurationKeepAlive;
     use std::sync::Arc;
-    use tokio::{net::TcpStream, sync::oneshot};
+    use tokio::{
+        net::TcpStream,
+        sync::{oneshot, watch},
+    };
+
+    /// Routes every hostname to a sleeping environment that never finishes waking.
+    struct Sleeping(watch::Sender<RouteTable>);
+    impl RouteSource for Sleeping {
+        fn routes(&self) -> watch::Receiver<RouteTable> {
+            self.0.subscribe()
+        }
+
+        fn wake(&self, _: &str, _: WakeReason) -> Pending<'_> {
+            Box::pin(std::future::pending())
+        }
+    }
 
     timeout(Duration::from_secs(5), async {
         let (auth, request_task) = mock_session(http_response("200 OK", &profile_json())).await;
+        let route = Route {
+            environment: "sleeping".into(),
+            core: None,
+            gateway: GatewayCredential { id: "gateway".into(), credential: String::new() },
+            machines: MachineAddresses::Private,
+            limits: None,
+            sleeping: crate::Sleeping { asleep: true, ..Default::default() },
+        };
         let mut proxy = Proxy::bind(
             "127.0.0.1:0".parse().unwrap(),
-            Config { max_connections: std::num::NonZeroUsize::new(1).unwrap(), ..Config::default() },
+            Config {
+                routes: Arc::new(Sleeping(watch::Sender::new(RouteTable::any(route)))),
+                max_connections: std::num::NonZeroUsize::MIN,
+                ..Config::default()
+            },
         )
         .await
         .unwrap();
@@ -350,15 +379,7 @@ async fn listener_parks_authenticated_connections_and_closes_them_on_shutdown() 
         let (stop, stopped) = oneshot::channel();
         let server = tokio::spawn(proxy.run(async { stopped.await.map_err(io::Error::other) }));
         let mut client = Transport::new(TcpStream::connect(address).await.unwrap());
-        client
-            .write_packet(&Handshake {
-                protocol_version: VarInt(776),
-                server_address: McString::new("localhost").unwrap(),
-                server_port: 25565,
-                next_state: VarInt(2),
-            })
-            .await
-            .unwrap();
+        client.write_packet(&login_handshake()).await.unwrap();
         let request = begin_login(&mut client).await;
         let secret = [5; 16];
         client.write_packet(&encrypt_response(&request, &secret, request.verify_token.as_slice())).await.unwrap();
