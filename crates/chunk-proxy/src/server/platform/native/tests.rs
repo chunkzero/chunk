@@ -281,7 +281,7 @@ async fn an_expired_notification_batch_cancels_its_running_hook() {
         },
         ..claim("login")
     };
-    assert!(fixture.platform.manifest().await.unwrap().is_some());
+    fixture.platform.manifest().await.unwrap();
     let mut lifecycle = Lifecycle::new(fixture.platform.clone());
     lifecycle.arrived(&arena).unwrap();
     fixture.platform.cleanup.close();
@@ -322,7 +322,7 @@ export function ban(ctx) { ctx.db.put('state','ban',{value:'yes'}); return null;
     .enumerate()
     {
         let export = format!("hook{index}");
-        let prefix = if scope.is_empty() { "shared/domains".into() } else { format!("shared/domains/{scope}") };
+        let prefix = if scope.is_empty() { "scopes".into() } else { format!("scopes/{scope}") };
         manifest.hooks.insert(
             format!("{prefix}/hooks/{name}"),
             chunk_contract::Hook {

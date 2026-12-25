@@ -62,8 +62,6 @@ export type {
 
 export { sessionMethod } from "./sessions.ts";
 export type { SessionMethodDeclaration, SessionMethodReference } from "./sessions.ts";
-export { defineDestination } from "./destinations.ts";
-export type { DestinationDefinition, DestinationOptions } from "./destinations.ts";
 export { defineMigration } from "./migrations.ts";
 export type { MigrationDefinition, Migrations } from "./migrations.ts";
 

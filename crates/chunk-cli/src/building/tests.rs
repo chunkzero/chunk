@@ -23,9 +23,10 @@ impl Fixture {
         fs::create_dir_all(root.join("apps/lobby")).unwrap();
         let root = root.canonicalize().unwrap();
         fs::create_dir(root.join("fixture")).unwrap();
-        for name in ["chunk.toml", "apps/lobby/app.toml", "apps/lobby/build.gradle.kts"] {
+        for name in ["chunk.toml", "apps/lobby/build.gradle.kts"] {
             fs::write(root.join(name), "").unwrap();
         }
+        fs::write(root.join("apps/lobby/app.ts"), "export default defineApp({id:'lobby'});").unwrap();
         let mut jar = ZipWriter::new(Cursor::new(Vec::new()));
         let options = SimpleFileOptions::default();
         for (name, bytes) in [
@@ -39,7 +40,7 @@ impl Fixture {
         fs::write(root.join("fixture/backend.wasm"), b"\0asm\x01\0\0\0").unwrap();
         fs::write(
             root.join("fixture/contract.json"),
-            br#"{"contract_version":3,"runtime_profile":"wasm_v1","tables":{},"functions":{}}"#,
+            br#"{"contract_version":3,"runtime_profile":"wasm_v1","tables":{},"functions":{},"domains":{"version":1,"scopes":{"":{"parent":null},"lobby":{"parent":""}},"apps":{"lobby":"lobby"},"hooks":{}}}"#,
         )
         .unwrap();
         fs::write(

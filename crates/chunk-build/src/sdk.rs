@@ -95,34 +95,26 @@ pub(crate) fn generated(inventory: &Inventory, journal: &Journal) -> io::Result<
 fn app_references(inventory: &Inventory) -> io::Result<String> {
     let mut references = serde_json::Map::new();
     for app in &inventory.apps {
-        let mut implementations = Vec::new();
+        let module = inventory
+            .modules
+            .iter()
+            .find(|module| module.app && module.namespace == format!("apps/{}/app", app.id))
+            .ok_or_else(|| io::Error::other("missing authored app metadata"))?;
+        let implementations =
+            if app.sessions.is_empty() { vec!["default".to_string()] } else { app.sessions.keys().cloned().collect() };
         let mut destinations = serde_json::Map::new();
-        if let Some(module) =
-            inventory.modules.iter().find(|module| module.app && module.namespace == format!("apps/{}/app", app.id))
-        {
-            implementations = if app.sessions.is_empty() {
-                vec!["default".to_string()]
-            } else {
-                app.sessions.keys().cloned().collect()
-            };
-            for (name, destination) in &module.destinations {
-                let profile = destination
-                    .machine_profile
-                    .as_ref()
-                    .or_else(|| {
-                        app.sessions
-                            .get(&destination.implementation)
-                            .and_then(|runtime| runtime.machine_profile.as_ref())
-                    })
-                    .or(app.runtime.machine_profile.as_ref())
-                    .ok_or_else(|| {
-                        io::Error::other(format!(
-                            "{}: destination {name} requires a machineProfile",
-                            module.path.display()
-                        ))
-                    })?;
-                destinations.insert(name.clone(), json!({"key":destination.key,"session_type":format!("{}/{}", app.id, destination.implementation),"machine_profile":profile}));
-            }
+        for (name, destination) in &module.destinations {
+            let profile = destination
+                .machine_profile
+                .as_ref()
+                .or_else(|| {
+                    app.sessions.get(&destination.implementation).and_then(|runtime| runtime.machine_profile.as_ref())
+                })
+                .or(app.runtime.machine_profile.as_ref())
+                .ok_or_else(|| {
+                    io::Error::other(format!("{}: destination {name} requires a machineProfile", module.path.display()))
+                })?;
+            destinations.insert(name.clone(), json!({"key":destination.key,"session_type":format!("{}/{}", app.id, destination.implementation),"machine_profile":profile}));
         }
         references.insert(app.id.clone(), json!({"id": app.id,"implementations":implementations.into_iter().map(|session| (session.clone(),json!({"app":app.id,"session":session}))).collect::<serde_json::Map<String,Value>>(),"destinations":destinations}));
     }

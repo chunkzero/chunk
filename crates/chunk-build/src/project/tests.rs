@@ -21,10 +21,15 @@ memory_mib = 1024
 max_sessions = 4
 "#;
 
-fn app(root: &Path, id: &str, manifest: &str) {
+/// The source of an app named `id` with further `defineApp` `fields`.
+fn declaration(id: &str, fields: &str) -> String {
+    format!("export default defineApp({{id:'{id}',{fields}}});")
+}
+
+fn app(root: &Path, id: &str, fields: &str) {
     let directory = root.join("apps").join(id);
     fs::create_dir_all(&directory).unwrap();
-    fs::write(directory.join("app.toml"), manifest).unwrap();
+    fs::write(directory.join("app.ts"), declaration(id, fields)).unwrap();
     fs::write(directory.join("build.gradle.kts"), "error(\"inspection must not run Gradle\")").unwrap();
 }
 
@@ -34,8 +39,7 @@ fn inspection_resolves_sorted_apps_without_building_or_repeating_inventory() {
     let root = project.path();
     fs::write(root.join("chunk.toml"), LOCAL).unwrap();
     app(root, "lobby", "");
-    app(root, "arena", "[runtime]\nmachine_profile = 'large'\ncapacity = 32");
-    app(&root.join("apps/lobby"), "nested", "");
+    app(root, "arena", "runtime:{machineProfile:'large',maxPlayers:32}");
     fs::create_dir_all(root.join("apps/ignored/server")).unwrap();
     fs::write(root.join("apps/ignored/server/broken.ts"), "invalid TypeScript").unwrap();
 
@@ -44,9 +48,9 @@ fn inspection_resolves_sorted_apps_without_building_or_repeating_inventory() {
     assert_eq!(
         encoded["apps"],
         json!([
-            {"id": "arena", "directory": "apps/arena", "gradle_project": ":apps:arena",
+            {"id": "arena", "directory": "apps/arena", "gradle_project": ":apps:arena", "domain": "arena",
              "runtime": {"machine_profile": "large", "capacity": 32}},
-            {"id": "lobby", "directory": "apps/lobby", "gradle_project": ":apps:lobby",
+            {"id": "lobby", "directory": "apps/lobby", "gradle_project": ":apps:lobby", "domain": "lobby",
              "runtime": {"machine_profile": "small", "capacity": 16}}
         ])
     );
@@ -55,7 +59,7 @@ fn inspection_resolves_sorted_apps_without_building_or_repeating_inventory() {
     assert!(!root.join(".chunk").exists());
 
     fs::write(root.join("chunk.toml"), "").unwrap();
-    fs::write(root.join("apps/arena/app.toml"), "[runtime]\ncapacity = 32").unwrap();
+    app(root, "arena", "runtime:{maxPlayers:32}");
     let metadata = inspect(root).unwrap();
     assert!(metadata.local.is_none());
     assert_eq!(metadata.apps[0].runtime.capacity, Some(32));
@@ -71,16 +75,16 @@ fn manifest_errors_identify_file_and_reject_unimplemented_fields() {
     fs::write(root.join("chunk.toml"), "").unwrap();
     app(root, "lobby", "");
     for (filename, content, expected) in [
-        ("chunk.toml", "[local", "TOML parse error at line 1"),
-        ("chunk.toml", "apps = ['lobby']", "unknown field `apps`"),
-        ("apps/lobby/app.toml", "domain = 'games'", "unknown field `domain`"),
-        ("apps/lobby/app.toml", "name = 'lobby'", "unknown field `name`"),
-        ("apps/lobby/app.toml", "[runtime]\njava = 25", "unknown field `java`"),
+        ("chunk.toml", "[local".to_owned(), "TOML parse error at line 1"),
+        ("chunk.toml", "apps = ['lobby']".to_owned(), "unknown field `apps`"),
+        ("apps/lobby/app.ts", declaration("lobby", "domain:'games'"), "unsupported defineApp field \"domain\""),
+        ("apps/lobby/app.ts", declaration("lobby", "runtime:{java:25}"), "unsupported runtime field \"java\""),
     ] {
+        let original = fs::read_to_string(root.join(filename)).unwrap();
         fs::write(root.join(filename), content).unwrap();
         let error = inspect(root).unwrap_err().to_string();
         assert!(error.contains(filename) && error.contains(expected), "{error}");
-        fs::write(root.join(filename), "").unwrap();
+        fs::write(root.join(filename), original).unwrap();
     }
     fs::remove_file(root.join("apps/lobby/build.gradle.kts")).unwrap();
     let error = inspect(root).unwrap_err().to_string();
@@ -106,20 +110,20 @@ fn local_defaults_and_app_overrides_are_validated_against_profiles_and_limits() 
         assert!(error.contains("chunk.toml") && error.contains(expected), "{error}");
     }
     fs::write(root.join("chunk.toml"), LOCAL).unwrap();
-    for (manifest, expected) in [
-        ("[runtime]\nmachine_profile = 'missing'", "unknown profile"),
-        ("[runtime]\ncapacity = 0", "capacity"),
-        ("[runtime]\ncapacity = 129", "capacity"),
-        ("[sessions.default]\nmachine_profile = 'missing'", "unknown profile"),
-        ("[sessions.default]\ncapacity = 0", "capacity"),
-        ("[sessions.invalid-name]\ncapacity = 8", "session type IDs"),
+    for (fields, expected) in [
+        ("runtime:{machineProfile:'missing'}", "unknown profile"),
+        ("runtime:{maxPlayers:0}", "maxPlayers"),
+        ("runtime:{maxPlayers:129}", "maxPlayers"),
+        ("implementations:{default:{runtime:{machineProfile:'missing'}}}", "unknown profile"),
+        ("implementations:{default:{runtime:{maxPlayers:0}}}", "maxPlayers"),
+        ("implementations:{'invalid-name':{}}", "implementation IDs"),
     ] {
-        fs::write(root.join("apps/lobby/app.toml"), manifest).unwrap();
+        app(root, "lobby", fields);
         let error = inspect(root).unwrap_err().to_string();
-        assert!(error.contains("apps/lobby/app.toml") && error.contains(expected), "{error}");
+        assert!(error.contains("apps/lobby/app.ts") && error.contains(expected), "{error}");
     }
     fs::write(root.join("chunk.toml"), "").unwrap();
-    fs::write(root.join("apps/lobby/app.toml"), "[runtime]\nmachine_profile = 'small'").unwrap();
+    app(root, "lobby", "runtime:{machineProfile:'small'}");
     let error = inspect(root).unwrap_err().to_string();
     assert!(error.contains("requires profiles in chunk.toml"), "{error}");
 }
@@ -129,16 +133,15 @@ fn app_ids_are_validated_before_becoming_wire_or_gradle_names() {
     let project = tempfile::tempdir().unwrap();
     let root = project.path();
     assert!(discover_apps(root).unwrap().is_empty());
-    app(root, "invalid-name", "");
+    app(root, "lobby", "");
+    fs::write(root.join("apps/lobby/app.ts"), declaration("invalid-name", "")).unwrap();
     let error = discover_apps(root).unwrap_err().to_string();
-    assert!(error.contains("invalid-name/app.toml") && error.contains("ASCII identifier"), "{error}");
-    fs::rename(root.join("apps/invalid-name"), root.join("apps/lobby")).unwrap();
-    app(root, "Lobby", "");
-    // Case-insensitive filesystems refer to the same directory.
-    if fs::read_dir(root.join("apps")).unwrap().count() == 2 {
-        let error = discover_apps(root).unwrap_err().to_string();
-        assert!(error.contains("app.toml") && error.contains("differ only by case"), "{error}");
-    }
+    assert!(error.contains("lobby/app.ts") && error.contains("ASCII identifier"), "{error}");
+    app(root, "lobby", "");
+    app(root, "other", "");
+    fs::write(root.join("apps/other/app.ts"), declaration("Lobby", "")).unwrap();
+    let error = discover_apps(root).unwrap_err().to_string();
+    assert!(error.contains("differ only by case"), "{error}");
 }
 
 #[cfg(unix)]
@@ -149,7 +152,7 @@ fn discovery_rejects_symlinked_app_inputs() {
     let project = tempfile::tempdir().unwrap();
     let root = project.path();
     app(root, "lobby", "");
-    for name in ["app.toml", "build.gradle.kts"] {
+    for name in ["app.ts", "build.gradle.kts"] {
         let path = root.join("apps/lobby").join(name);
         let original = path.with_extension("original");
         fs::rename(&path, &original).unwrap();
@@ -172,12 +175,9 @@ fn scopes_come_from_authored_directories_with_implicit_root_and_ancestors() {
     fs::create_dir_all(root.join("apps/games/duels")).unwrap();
     fs::write(root.join("apps/games/duels/scope.ts"), "export default defineScope({});").unwrap();
     let inventory = discover(root).unwrap();
-    assert_eq!(inventory.apps[0].domain, "");
+    assert_eq!(inventory.apps[0].domain, "lobby");
     assert_eq!(inventory.scopes[""].parent, None);
     assert_eq!(inventory.scopes["games/duels"].parent.as_deref(), Some("games"));
-    fs::create_dir_all(root.join("server/domains")).unwrap();
-    let error = discover(root).err().unwrap().to_string();
-    assert!(error.contains("server/domains is no longer supported"), "{error}");
 }
 
 #[test]

@@ -19,13 +19,13 @@ pub(crate) fn module(source: &str) -> Vec<u8> {
     std::thread::scope(|scope| scope.spawn(|| chunk_build::compile_script(source).unwrap()).join().unwrap())
 }
 
-/// A deployment whose `shared/proxy/status` hook answers with `motd`.
+/// A deployment whose `status` query answers with `motd`.
 fn bundle(id: &str, motd: &str) -> chunk_contract::Deployment {
     let string = serde_json::json!({"schema": {"type": "string"}});
     let integer = serde_json::json!({"schema": {"type": "integer"}});
     let mut deployment: chunk_contract::Deployment = serde_json::from_value(serde_json::json!({
         "contract_version": 3, "runtime_profile": "wasm_v1", "id": id, "tables": {},
-        "functions": {"shared/proxy/status": {
+        "functions": {"status": {
             "kind": "query", "visibility": "public", "export": "status",
             "arguments": {"type": "object", "fields": {"host": string}},
             "result": {"type": "object", "fields": {"motd": string, "online": integer, "max": integer}}

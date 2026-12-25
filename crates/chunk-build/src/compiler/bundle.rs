@@ -277,7 +277,6 @@ fn entry_source(
     let mut bindings = 0;
     for (index, entry) in entries.iter().enumerate() {
         writeln!(source, "import * as m{index} from {};", quote(entry.path.to_string_lossy())).map_err(error)?;
-        descriptors.add_module(entry)?;
         if let Some(module) = entry.authoring {
             let value = format!("m{index}.default");
             domains.add_authored(module, &value, &mut source)?;
@@ -308,12 +307,11 @@ fn entry_source(
             let binding = format!("f{bindings}");
             domains.add_export(entry, &exported, &value, &mut source)?;
             if exported == "default" {
-                descriptors.add_default(entry, &value, &mut source)?;
                 continue;
             }
             writeln!(source, "functions.{binding} = (ctx,args) => isHook({value}) ? invokeHook({value},ctx,args) : isCommand({value}) ? invokeCommand({value},ctx,args) : {value}.handler(ctx,args);").map_err(error)?;
             bindings += 1;
-            descriptors.add_export(entry, &exported, &value, &binding, &mut source)?;
+            descriptors.add_export(entry, &exported, &value, &binding);
         }
     }
     source.push_str("if (schema === null || typeof schema !== 'object' || schema.contract === null || typeof schema.contract !== 'object' || Array.isArray(schema.contract)) throw new Error('server/schema/index.ts must default-export a schema created with defineSchema()');\n");

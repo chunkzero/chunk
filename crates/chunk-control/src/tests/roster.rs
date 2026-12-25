@@ -12,9 +12,9 @@ fn fixture() -> Fixture {
     fixture.release.session_types.get_mut("bridge/default").unwrap().capacity = 4;
     fixture.release.max_processes = 4;
     fixture.release.contracts.destinations = Some(
-        serde_json::from_value(serde_json::json!({"version":1,"entries":{"shared/destinations/arena":{
+        serde_json::from_value(serde_json::json!({"version":1,"entries":{"apps/bridge/destinations/arena":{
             "destination":{"key":"arena","session_type":"bridge/default","machine_profile":"local"},
-            "overflow":"reject","empty_timeout_seconds":60},"shared/destinations/lobby":{
+            "overflow":"reject","empty_timeout_seconds":60},"apps/bridge/destinations/lobby":{
             "destination":{"key":"lobby","session_type":"bridge/default","machine_profile":"local"},
             "overflow":"replicate","empty_timeout_seconds":60}}}))
         .unwrap(),

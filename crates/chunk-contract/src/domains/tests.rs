@@ -45,37 +45,35 @@ fn static_ancestry_and_app_bindings_are_validated_at_the_contract_boundary() {
 #[test]
 fn multiple_admission_hooks_require_distinct_explicit_order_within_each_scope() {
     let mut contract = manifest();
-    contract.hooks.insert("shared/domains/hooks/checkBan".into(), hook("", HookEvent::PlayerLogin, "h0", None));
-    contract
-        .hooks
-        .insert("shared/domains/games/hooks/checkRank".into(), hook("games", HookEvent::PlayerLogin, "h1", None));
+    contract.hooks.insert("scopes/hooks/checkBan".into(), hook("", HookEvent::PlayerLogin, "h0", None));
+    contract.hooks.insert("scopes/games/hooks/checkRank".into(), hook("games", HookEvent::PlayerLogin, "h1", None));
     contract.validate().unwrap();
-    contract.hooks.insert("shared/domains/hooks/checkCapacity".into(), hook("", HookEvent::PlayerLogin, "h2", None));
+    contract.hooks.insert("scopes/hooks/checkCapacity".into(), hook("", HookEvent::PlayerLogin, "h2", None));
     assert_eq!(contract.validate(), Err("same-scope admission hooks require distinct explicit order values"));
-    contract.hooks.get_mut("shared/domains/hooks/checkBan").unwrap().order = Some(10);
-    contract.hooks.get_mut("shared/domains/hooks/checkCapacity").unwrap().order = Some(10);
+    contract.hooks.get_mut("scopes/hooks/checkBan").unwrap().order = Some(10);
+    contract.hooks.get_mut("scopes/hooks/checkCapacity").unwrap().order = Some(10);
     assert!(contract.validate().is_err());
-    contract.hooks.get_mut("shared/domains/hooks/checkCapacity").unwrap().order = Some(20);
+    contract.hooks.get_mut("scopes/hooks/checkCapacity").unwrap().order = Some(20);
     contract.validate().unwrap();
-    contract.hooks.get_mut("shared/domains/hooks/checkBan").unwrap().follow_player = true;
+    contract.hooks.get_mut("scopes/hooks/checkBan").unwrap().follow_player = true;
     assert_eq!(contract.validate(), Err("hook event cannot follow a player"));
 }
 
 #[test]
 fn single_responders_require_root_and_notifications_do_not_imply_order() {
     let mut contract = manifest();
-    contract.hooks.insert("shared/domains/hooks/status".into(), hook("", HookEvent::ServerPing, "h0", None));
+    contract.hooks.insert("scopes/hooks/status".into(), hook("", HookEvent::ServerPing, "h0", None));
     contract.validate().unwrap();
-    contract.hooks.insert("shared/domains/hooks/other".into(), hook("", HookEvent::ServerPing, "h1", None));
+    contract.hooks.insert("scopes/hooks/other".into(), hook("", HookEvent::ServerPing, "h1", None));
     assert_eq!(contract.validate(), Err("ambiguous single-result hook responders"));
-    contract.hooks.remove("shared/domains/hooks/other");
-    contract.hooks.insert("shared/domains/games/hooks/route".into(), hook("games", HookEvent::PlayerRoute, "h2", None));
+    contract.hooks.remove("scopes/hooks/other");
+    contract.hooks.insert("scopes/games/hooks/route".into(), hook("games", HookEvent::PlayerRoute, "h2", None));
     assert_eq!(contract.validate(), Err("ping and routing responders require the root domain"));
-    let notification = contract.hooks.get_mut("shared/domains/games/hooks/route").unwrap();
+    let notification = contract.hooks.get_mut("scopes/games/hooks/route").unwrap();
     notification.event = HookEvent::DomainEnter;
     notification.follow_player = true;
     contract.validate().unwrap();
-    contract.hooks.get_mut("shared/domains/games/hooks/route").unwrap().order = Some(1);
+    contract.hooks.get_mut("scopes/games/hooks/route").unwrap().order = Some(1);
     assert_eq!(contract.validate(), Err("only admission hooks accept ordering"));
 }
 
@@ -95,7 +93,7 @@ fn command_metadata_preserves_legacy_encoding_and_rejects_invalid_identity_or_ex
         follow_player: false,
         routes: vec![crate::CommandRoute { literals: Vec::new(), arguments: Vec::new() }],
     };
-    contract.commands.insert("shared/domains/commands/hub".into(), command.clone());
+    contract.commands.insert("scopes/commands/hub".into(), command.clone());
     contract.validate().unwrap();
     let mut invalid = contract.clone();
     invalid.commands.insert("wrong/hub".into(), command);
@@ -122,12 +120,12 @@ fn command_metadata_preserves_legacy_encoding_and_rejects_invalid_identity_or_ex
     assert_eq!(deployment.validate(), Err("domain handler export collides with function export"));
     deployment.functions.get_mut("query").unwrap().export = "queryExport".into();
     let domain = deployment.contracts.domains.as_mut().unwrap();
-    domain.commands.get_mut("shared/domains/commands/hub").unwrap().permission = Some("query".into());
+    domain.commands.get_mut("scopes/commands/hub").unwrap().permission = Some("query".into());
     deployment.validate().unwrap();
     deployment.functions.get_mut("query").unwrap().kind = crate::FunctionKind::Mutation;
     assert_eq!(deployment.validate(), Err("unknown command query reference"));
     deployment.functions.get_mut("query").unwrap().kind = crate::FunctionKind::Query;
-    deployment.contracts.domains.as_mut().unwrap().commands.get_mut("shared/domains/commands/hub").unwrap().routes[0]
+    deployment.contracts.domains.as_mut().unwrap().commands.get_mut("scopes/commands/hub").unwrap().routes[0]
         .arguments
         .push(crate::CommandArgument {
             name: "target".into(),

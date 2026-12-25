@@ -129,7 +129,7 @@ impl Service {
                 let manifest = manifest.unwrap_or_else(|| {
                     serde_json::json!({
                         "version":1, "apps":{"lobby":""}, "scopes":{"":{"parent":null}},
-                        "hooks":{"shared/domains/hooks/route":{"domain":"","event":"player.route","export":"route"}}
+                        "hooks":{"scopes/hooks/route":{"domain":"","event":"player.route","export":"route"}}
                     })
                 });
                 let manifest_json = serde_json::to_vec(&manifest).unwrap();
@@ -139,14 +139,14 @@ impl Service {
                 let operation_id = format!("prep:{}", self.prepared.fetch_add(1, Ordering::SeqCst));
                 Ok(PrepareResult { operation_id }.encode_to_vec())
             }
-            hook if hook.starts_with("shared/domains/hooks/") && hook != "shared/domains/hooks/route" => {
+            hook if hook.starts_with("scopes/hooks/") && hook != "scopes/hooks/route" => {
                 let mut placement = self.placement.lock().unwrap();
                 let arguments = serde_json::from_slice(&call.arguments).unwrap();
                 placement.hooks.push((call.deployment.clone(), hook.into(), arguments));
                 Ok(serde_json::to_vec(&serde_json::json!({"allow": !placement.denying.contains(&call.deployment)}))
                     .unwrap())
             }
-            "shared/domains/hooks/route" => {
+            "scopes/hooks/route" => {
                 assert!(call.operation_id.starts_with("prep:"));
                 let arguments = serde_json::from_slice(&call.arguments).unwrap();
                 let app = {

@@ -17,14 +17,11 @@ export {
   commandRoute,
   commandArg,
   sessionMethod,
-  defineDestination,
   defineMigration,
 } from "../sdk/index.ts";
 export type {
   SessionMethodDeclaration,
   SessionMethodReference,
-  DestinationDefinition,
-  DestinationOptions,
   MigrationDefinition,
   AppDefinition,
   AppRuntime,

@@ -66,8 +66,7 @@ export default defineApp({
 is one `default`). `runtime` sets the machine profile and players per session, which an implementation or destination
 can override. `destinations` name the sessions other code can send players to, with their creation config.
 `apps/scope.ts` and any `scope.ts` in a directory under it declare hooks and commands with `defineScope`; policy
-composes down the directory tree. An app's own backend functions live in its `server/` directory. Apps with a legacy
-`apps/<name>/app.toml` are still read and belong to the root scope; an app can't have both.
+composes down the directory tree. An app's own backend functions live in its `server/` directory.
 
 An app's `worlds` and the `packs` of apps and scopes name assets by `source`: a path inside the app's `assets/`, or for
 a scope the project's `assets/`, with no symlinks. A world is a `.polar` file; Chunk doesn't convert Anvil saves. A pack

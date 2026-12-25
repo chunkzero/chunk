@@ -3,7 +3,7 @@ use super::*;
 fn policy(fixture: &mut Fixture, overflow: &str) {
     fixture.release.contracts.destinations = Some(
         serde_json::from_value(serde_json::json!({
-            "version":1,"entries":{"shared/destinations/lobby":{
+            "version":1,"entries":{"apps/bridge/destinations/lobby":{
                 "destination":{"key":"lobby","session_type":"bridge/default","machine_profile":"local"},
                 "overflow":overflow,"empty_timeout_seconds":1
             }}

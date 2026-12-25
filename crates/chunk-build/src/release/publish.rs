@@ -58,8 +58,7 @@ pub fn publish_release(inputs: &ReleaseInputs, dist: &Path) -> io::Result<Releas
         Metadata { version: 4, java_version: jvm.java.version, apps: Vec::new(), profiles: BTreeMap::new(), assets };
     for app in &project.apps {
         let input = descriptor_apps[app.id.as_str()];
-        let artifact =
-            app_artifact(&inputs.project, app, input, project.local.as_ref(), &mut files, &mut metadata.profiles)?;
+        let artifact = app_artifact(app, input, project.local.as_ref(), &mut files, &mut metadata.profiles)?;
         metadata.apps.push(artifact);
     }
     destination_profiles(&backend, project.local.as_ref(), &mut metadata)?;
@@ -106,7 +105,6 @@ pub fn publish_release(inputs: &ReleaseInputs, dist: &Path) -> io::Result<Releas
 
 /// Adds `app`'s JAR to `files` and declares its session types, adding the machine profiles they use to `profiles`.
 fn app_artifact(
-    root: &Path,
     app: &project::AppMetadata,
     input: &descriptor::App,
     local: Option<&project::LocalConfig>,
@@ -116,7 +114,7 @@ fn app_artifact(
     let bytes = executable_jar(input, files)?;
     let sha256 = content_digest(&bytes);
     let jar = format!("apps/{}/{}.jar", app.id, sha256);
-    validate_implementations(root, app, &input.sessions)?;
+    validate_implementations(app, &input.sessions)?;
     let mut sessions = BTreeMap::new();
     for id in &input.sessions {
         let requirements = app.sessions.get(id).unwrap_or(&app.runtime);
@@ -179,21 +177,14 @@ fn assemble_launcher(main: &str, jars: impl IntoIterator<Item = Vec<u8>>, files:
     launcher::write(main, &classpath)
 }
 
-fn validate_implementations(root: &Path, app: &project::AppMetadata, actual: &[String]) -> io::Result<()> {
-    if root.join(&app.directory).join("app.ts").is_file() {
-        let expected: BTreeSet<_> = if app.sessions.is_empty() {
-            ["default"].into()
-        } else {
-            app.sessions.keys().map(String::as_str).collect()
-        };
-        if expected != actual.iter().map(String::as_str).collect() {
-            return Err(io::Error::other(format!(
-                "app {} implementations must exactly match its packaged session providers",
-                app.id
-            )));
-        }
-    } else if app.sessions.keys().any(|id| !actual.contains(id)) {
-        return Err(io::Error::other(format!("app {} configures an unknown session type", app.id)));
+fn validate_implementations(app: &project::AppMetadata, actual: &[String]) -> io::Result<()> {
+    let expected: BTreeSet<_> =
+        if app.sessions.is_empty() { ["default"].into() } else { app.sessions.keys().map(String::as_str).collect() };
+    if expected != actual.iter().map(String::as_str).collect() {
+        return Err(io::Error::other(format!(
+            "app {} implementations must exactly match its packaged session providers",
+            app.id
+        )));
     }
     Ok(())
 }

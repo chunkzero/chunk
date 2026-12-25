@@ -1,10 +1,10 @@
 use std::{io, sync::Arc, time::Duration};
 
 use chunk_contract::DomainManifest;
-use chunk_proto::sync::v1::{ActiveArguments, CallRequest, Caller, Position, PrepareResult, SessionDemand};
+use chunk_proto::sync::v1::{ActiveArguments, CallRequest, Caller, Position, PrepareResult};
 use prost::Message;
-use serde::{Deserialize, de::DeserializeOwned};
-use serde_json::{Value, json};
+use serde::Deserialize;
+use serde_json::Value;
 use tokio::sync::{OnceCell, Semaphore};
 use tonic::{
     Request,
@@ -46,7 +46,7 @@ pub(super) struct Platform {
     hooks: Arc<Semaphore>,
     status_hooks: Arc<Semaphore>,
     /// The domain manifest of the target's deployment, read once.
-    manifest: Arc<OnceCell<Option<Arc<DomainManifest>>>>,
+    manifest: Arc<OnceCell<Arc<DomainManifest>>>,
     sync: Arc<sync::Connection>,
     /// Where each status answered is kept for management.
     pub reports: Reporter,
@@ -183,54 +183,17 @@ impl Platform {
         self.sync.holds_claims()
     }
 
-    /// Queries the app's legacy `shared/proxy/<phase>` hook.
-    async fn hook<T: DeserializeOwned>(&self, phase: &str, arguments: &Value, player: Option<&str>) -> io::Result<T> {
-        let hooks = if phase == "status" { &self.status_hooks } else { &self.hooks };
-        let _permit = hooks.try_acquire().map_err(|_| io::Error::other("backend hook capacity exhausted"))?;
-        let result = self.call_app(String::new(), &format!("shared/proxy/{phase}"), arguments, player).await?;
-        serde_json::from_value(result).map_err(invalid_data)
-    }
-
-    async fn legacy_route(&self, uuid: &str, username: &str) -> io::Result<SessionDemand> {
-        let arguments = json!({"uuid": uuid, "username": username});
-        self.admit(&arguments, None).await?;
-        let route: Route = self.hook("route", &arguments, None).await?;
-        Ok(SessionDemand { key: route.key, session_type: route.session_type, machine_profile: route.machine_profile })
-    }
-
-    async fn admit(&self, arguments: &Value, player: Option<&str>) -> io::Result<()> {
-        self.hook::<Admission>("admit", arguments, player).await?.check()
-    }
-
-    async fn legacy_approve_move(&self, claim: &Claim) -> io::Result<()> {
-        let (identity, demand) = (&claim.player, &claim.demand);
-        let player = Some(identity.player_id.as_str());
-        self.admit(&json!({"uuid": identity.player_id, "username": identity.display_name}), player).await?;
-        let route: Route = self.hook("move", &json!({
-            "uuid": identity.player_id, "username": identity.display_name,
-            "destination": {"key": demand.key, "session_type": demand.session_type, "machine_profile": demand.machine_profile}
-        }), player).await?;
-        if route.key != demand.key
-            || route.session_type != demand.session_type
-            || route.machine_profile != demand.machine_profile
-        {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Move destination denied"));
-        }
-        Ok(())
-    }
-
     /// The status packet for `host`, from the app's hooks. Each one they answer is kept for core to report.
     pub async fn status(&self, host: &str) -> io::Result<Vec<u8>> {
-        let result = match self.manifest().await {
-            Ok(Some(manifest)) => self.native_status(&manifest, host).await,
-            Ok(None) => self.hook("status", &json!({"host": host}), None).await,
-            Err(error) => Err(error),
-        };
+        let result = async {
+            let manifest = self.manifest().await?;
+            let status = self.native_status(&manifest, host).await?;
+            Ok::<_, io::Error>((manifest, status))
+        }
+        .await;
         match result {
-            Ok(Status { motd, online, max }) => {
-                let manifest = self.manifest.get().and_then(Option::as_ref);
-                let favicon = manifest.and_then(|manifest| manifest.favicon.as_deref());
-                let status = super::status_json(&motd, online, max, favicon)?;
+            Ok((manifest, Status { motd, online, max })) => {
+                let status = super::status_json(&motd, online, max, manifest.favicon.as_deref())?;
                 self.reports.ping(host, &status);
                 super::encode_status(status)
             }

@@ -137,7 +137,11 @@ fn clean_typescript_compilation_produces_deterministic_executable_contracts() {
     let output = tempfile::tempdir().unwrap();
     fs::create_dir_all(project.path().join("server/schema")).unwrap();
     fs::create_dir_all(project.path().join("apps/duels/server")).unwrap();
-    fs::write(project.path().join("apps/duels/app.toml"), "").unwrap();
+    fs::write(
+        project.path().join("apps/duels/app.ts"),
+        "import {defineApp} from '#chunk'; export default defineApp({id:'duels'});",
+    )
+    .unwrap();
     fs::write(project.path().join("apps/duels/build.gradle.kts"), "").unwrap();
     fs::write(project.path().join("server/schema/index.ts"), "import {defineSchema,defineTable,v} from '#chunk/schema'; export default defineSchema({profiles:defineTable({player:v.player(),nick:v.string()}).index('by_player',['player'])});").unwrap();
     fs::write(project.path().join("apps/duels/server/match.ts"), "import {query,internalMutation,v} from '#chunk'; export function helper(n:number){return n+1} export const score=query({args:{value:v.integer()},returns:v.integer(),handler:(_,a)=>helper(a.value)}); export const hidden=internalMutation({args:{},returns:v.null(),handler:()=>null});").unwrap();
@@ -177,7 +181,7 @@ fn clean_typescript_compilation_produces_deterministic_executable_contracts() {
     for file in [
         "server/schema/index.ts",
         "apps/duels/server/match.ts",
-        "apps/duels/app.toml",
+        "apps/duels/app.ts",
         "apps/duels/build.gradle.kts",
         "server/migrations/0002_rename_nick.ts",
         "server/migrations/meta/journal.json",
@@ -202,7 +206,11 @@ fn generated_helpers_infer_the_live_schema_and_resolve_package_imports() {
     let output = tempfile::tempdir().unwrap();
     fs::create_dir_all(project.path().join("server/schema")).unwrap();
     fs::create_dir_all(project.path().join("apps/duels/server")).unwrap();
-    fs::write(project.path().join("apps/duels/app.toml"), "").unwrap();
+    fs::write(
+        project.path().join("apps/duels/app.ts"),
+        "import {defineApp} from '#chunk'; export default defineApp({id:'duels'});",
+    )
+    .unwrap();
     fs::write(project.path().join("apps/duels/build.gradle.kts"), "").unwrap();
     let schema = project.path().join("server/schema/index.ts");
     let schema_source = "import {defineSchema,defineTable,v} from '#chunk/schema'; export default defineSchema({profiles:defineTable({wins:v.integer(),note:v.optional(v.string())}).index('by_wins',['wins']),matches:defineTable({score:v.integer()}).index('by_score',['score'])});";
@@ -250,7 +258,11 @@ fn session_contracts_compile_from_authored_refs_before_jvm_outputs_exist() {
     let root = project.path();
     fs::create_dir_all(root.join("server/schema")).unwrap();
     fs::create_dir_all(root.join("apps/duels/server")).unwrap();
-    fs::write(root.join("apps/duels/app.toml"), "").unwrap();
+    fs::write(
+        root.join("apps/duels/app.ts"),
+        "import {defineApp} from '#chunk'; export default defineApp({id:'duels'});",
+    )
+    .unwrap();
     fs::write(root.join("apps/duels/build.gradle.kts"), "").unwrap();
     fs::write(
         root.join("server/schema/index.ts"),
@@ -295,4 +307,3 @@ fn check_editor(project: &Path) {
 }
 
 mod authoring;
-mod destinations;

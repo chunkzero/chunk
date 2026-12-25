@@ -48,7 +48,6 @@ pub struct AppMetadata {
     /// Project-relative path with forward slashes.
     pub directory: String,
     pub gradle_project: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
     pub domain: String,
     pub runtime: RuntimeRequirements,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -110,15 +109,6 @@ struct EnvironmentSection {
 #[serde(deny_unknown_fields)]
 struct SecretsSection {
     required: BTreeSet<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AppManifest {
-    #[serde(default)]
-    runtime: RuntimeRequirements,
-    #[serde(default)]
-    sessions: BTreeMap<String, RuntimeRequirements>,
 }
 
 /// Reads `chunk.toml` and discovered app manifests without executing project code or build tools.
@@ -193,97 +183,20 @@ pub(crate) fn load(root: &Path) -> io::Result<Inventory> {
     if root.join("chunk.toml").exists() { inspect_inventory(root) } else { discover(root) }
 }
 
-/// Discovers recursive `apps/**/app.ts` declarations and legacy immediate `apps/*/app.toml` children, plus the
-/// scopes and modules authored under `apps/`. Unmanifested directories are ignored.
+/// Discovers recursive `apps/**/app.ts` declarations and the scopes and modules authored under `apps/`. Unmanifested
+/// directories are ignored.
 pub(crate) fn discover(root: &Path) -> io::Result<Inventory> {
     discover_with(root, true)
 }
 
 fn discover_with(root: &Path, require_sources: bool) -> io::Result<Inventory> {
-    let domains = root.join("server/domains");
-    if fs::symlink_metadata(&domains).is_ok() {
-        return Err(invalid(
-            &domains,
-            "server/domains is no longer supported; declare scopes in apps/**/scope.ts and bind hooks and commands in defineScope or defineApp",
-        ));
-    }
-    let mut inventory = authoring::discover(root, require_sources)?;
-    legacy_apps(root, &mut inventory)?;
+    let inventory = authoring::discover(root, require_sources)?;
     assets::check_unique_packs(root, &inventory)?;
     Ok(inventory)
 }
 
-fn legacy_apps(root: &Path, inventory: &mut Inventory) -> io::Result<()> {
-    let directory = root.join("apps");
-    match fs::symlink_metadata(&directory) {
-        Ok(metadata) if !metadata.is_dir() => {
-            return Err(invalid(&directory, "expected a directory, not a symlink or file"));
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(invalid(&directory, error)),
-        _ => {}
-    }
-    let mut entries = fs::read_dir(&directory)?.collect::<io::Result<Vec<_>>>()?;
-    entries.sort_by_key(fs::DirEntry::file_name);
-    let mut names = BTreeSet::new();
-    for entry in entries {
-        let kind = entry.file_type()?;
-        if kind.is_symlink() {
-            return Err(invalid(&entry.path(), "app symlinks are unsupported"));
-        }
-        if !kind.is_dir() {
-            continue;
-        }
-        let manifest_path = entry.path().join("app.toml");
-        match fs::symlink_metadata(&manifest_path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(invalid(&manifest_path, error)),
-            Ok(_) => {}
-        }
-        let id = entry.file_name().into_string().map_err(|_| invalid(&entry.path(), "app IDs must be UTF-8"))?;
-        if !valid_id(&id) {
-            return Err(invalid(
-                &manifest_path,
-                "app directory ID must be an ASCII identifier of at most 128 characters",
-            ));
-        }
-        if !names.insert(id.to_ascii_lowercase()) {
-            return Err(invalid(&manifest_path, "app IDs must not differ only by case"));
-        }
-        let manifest: AppManifest = read_manifest(&manifest_path, 65_536)?;
-        if manifest.sessions.len() > 128 || manifest.sessions.keys().any(|id| !valid_id(id)) {
-            return Err(invalid(&manifest_path, "sessions requires at most 128 valid session type IDs"));
-        }
-        for requirements in std::iter::once(&manifest.runtime).chain(manifest.sessions.values()) {
-            if requirements.capacity.is_some_and(|capacity| !(1..=128).contains(&capacity)) {
-                return Err(invalid(&manifest_path, "capacity must be between 1 and 128"));
-            }
-        }
-        require_file(&entry.path().join("build.gradle.kts"))?;
-        inventory.apps.push(AppMetadata {
-            directory: format!("apps/{id}"),
-            gradle_project: format!(":apps:{id}"),
-            id,
-            domain: String::new(),
-            runtime: manifest.runtime,
-            sessions: manifest.sessions,
-            worlds: BTreeMap::new(),
-            packs: BTreeMap::new(),
-        });
-    }
-    inventory.apps.sort_by(|left, right| left.id.cmp(&right.id));
-    let mut names = BTreeSet::new();
-    for app in &inventory.apps {
-        if !names.insert(app.id.to_ascii_lowercase()) {
-            return Err(invalid(&root.join(&app.directory), "app IDs must be unique and must not differ only by case"));
-        }
-    }
-    Ok(())
-}
-
 fn app_manifest_path(root: &Path, app: &AppMetadata) -> PathBuf {
-    let directory = root.join(&app.directory);
-    if directory.join("app.ts").exists() { directory.join("app.ts") } else { directory.join("app.toml") }
+    root.join(&app.directory).join("app.ts")
 }
 
 impl LocalConfig {

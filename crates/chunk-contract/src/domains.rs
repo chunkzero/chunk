@@ -120,10 +120,7 @@ impl DomainManifest {
 
     fn handler_identity(&self, identity: &str, domain: &str, kind: &str) -> bool {
         let suffix = if domain.is_empty() { format!("{kind}/") } else { format!("{domain}/{kind}/") };
-        if ["shared/domains/", "scopes/"]
-            .iter()
-            .any(|prefix| identity.strip_prefix(&format!("{prefix}{suffix}")).is_some_and(identifier))
-        {
+        if identity.strip_prefix(&format!("scopes/{suffix}")).is_some_and(identifier) {
             return true;
         }
         let Some((app, path)) = identity.strip_prefix("apps/").and_then(|path| path.split_once('/')) else {
