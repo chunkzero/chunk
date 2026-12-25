@@ -3,7 +3,6 @@
 
 use std::{
     collections::BTreeSet,
-    fmt::Write as _,
     io,
     path::{Path, PathBuf},
     time::Duration,
@@ -133,10 +132,7 @@ pub(super) async fn follow_until_stopped(
 async fn upload(client: &Client, project_id: &str, release_id: &str, archive: PathBuf) -> io::Result<()> {
     let (bytes, sha256) = tokio::task::spawn_blocking(move || {
         let bytes = std::fs::read(&archive)?;
-        let mut sha256 = String::with_capacity(64);
-        for byte in Sha256::digest(&bytes) {
-            write!(sha256, "{byte:02x}").expect("writing to a string");
-        }
+        let sha256 = chunk_service::hex(&Sha256::digest(&bytes));
         Ok::<_, io::Error>((bytes, sha256))
     })
     .await

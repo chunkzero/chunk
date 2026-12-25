@@ -28,7 +28,7 @@ pub use sdk::generate_sdk;
 
 use std::collections::BTreeMap;
 
-use chunk_contract::{AssetContract, Contracts, DatabaseSchema, Function, RuntimeProfile};
+use chunk_contract::{AssetContract, Contracts, DatabaseSchema, Function};
 use publication::read_limited;
 use serde::{Deserialize, Serialize};
 
@@ -36,7 +36,6 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 struct BackendMetadata {
     contract_version: u32,
-    runtime_profile: RuntimeProfile,
     tables: DatabaseSchema,
     functions: BTreeMap<String, Function>,
     /// The project's world and pack declarations, which generated clients name and releases pin.

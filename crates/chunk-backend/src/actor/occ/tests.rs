@@ -246,7 +246,6 @@ fn a_reexecuted_mutation_schedules_once_and_a_retry_returns_its_stored_outcome()
     let deployment = Deployment {
         contracts: chunk_contract::Contracts::default(),
         contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: chunk_contract::RuntimeProfile::WasmV1,
         id: "build".into(),
         module: crate::tests::module(SOURCE),
         tables: serde_json::from_value(json!({"profiles": {"fields": {
@@ -382,7 +381,6 @@ fn ranks(id: &str, length: usize) -> Deployment {
     Deployment {
         contracts: Contracts { migrations: migrations.clone(), ..Contracts::default() },
         contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: chunk_contract::RuntimeProfile::WasmV1,
         id: id.into(),
         module: crate::tests::module(RANKS),
         tables: migrations.last().unwrap().schema.clone(),

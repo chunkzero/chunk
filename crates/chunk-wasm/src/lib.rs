@@ -13,7 +13,7 @@ mod host;
 mod runtime;
 mod wasi;
 
-pub use config::{Config, Pooling};
+pub use config::Config;
 pub use error::{CallError, Error};
 pub use host::{Clock, Host, HostError, LogStream};
 pub use runtime::{Module, Runtime};

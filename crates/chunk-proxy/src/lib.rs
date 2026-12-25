@@ -2,15 +2,11 @@
 //! serves many environments, each a tenant of its own, which the route of a connection's hostname names. The
 //! `chunk-gateway` binary ([`gateway`]) follows management's routes; `chunk dev` routes every hostname to its one core.
 
-#[cfg(feature = "mc-26-2")]
 mod command_tree;
 
-#[cfg(feature = "mc-26-2")]
 mod server;
-#[cfg(feature = "mc-26-2")]
 pub use server::{Drain, Proxy};
 
-#[cfg(feature = "mc-26-2")]
 pub mod gateway;
 
 #[cfg(feature = "bench-support")]
@@ -21,13 +17,9 @@ pub use server::benchmark;
 #[doc(hidden)]
 pub use server::testing;
 
-#[cfg(not(feature = "mc-26-2"))]
-mod disabled;
 mod reports;
 mod routes;
 mod trusted_proxies;
-#[cfg(not(feature = "mc-26-2"))]
-pub use disabled::{Drain, Proxy};
 pub use reports::{Reports, Status};
 pub use routes::{
     GatewayCredential, Limits, MachineAddresses, Pending, Route, RouteSource, RouteTable, Sleeping, StaticRoutes,

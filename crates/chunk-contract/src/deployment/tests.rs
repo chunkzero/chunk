@@ -5,7 +5,6 @@ fn deployment() -> Deployment {
     Deployment {
         contracts: Contracts::default(),
         contract_version: CONTRACT_VERSION,
-        runtime_profile: RuntimeProfile::WasmV1,
         id: "v1".into(),
         module: b"\0asm\x01\0\0\0".to_vec(),
         tables: BTreeMap::new(),
@@ -41,9 +40,6 @@ fn versioned_contract_round_trip_and_namespace_validation() {
     let mut invalid = original;
     invalid.contract_version += 1;
     assert!(invalid.validate().is_err());
-    let mut encoded = serde_json::to_value(deployment()).unwrap();
-    encoded["runtime_profile"] = json!("unknown");
-    assert!(serde_json::from_value::<Deployment>(encoded).is_err());
     let mut encoded = serde_json::to_value(deployment()).unwrap();
     encoded["unknown"] = json!(1);
     assert!(serde_json::from_value::<Deployment>(encoded).is_err());

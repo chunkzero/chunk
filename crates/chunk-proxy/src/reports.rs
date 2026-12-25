@@ -1,7 +1,5 @@
 //! The server-list statuses a gateway answered, for management to keep: gateways answer an environment's pings with
 //! them while it sleeps.
-// Without a protocol version there is no gateway to record anything.
-#![cfg_attr(not(feature = "mc-26-2"), allow(dead_code))]
 
 use std::{
     collections::HashMap,

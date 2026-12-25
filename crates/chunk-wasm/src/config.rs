@@ -21,8 +21,6 @@ pub struct Config {
     /// How often the engine's epoch advances. Deadlines are checked, and busy
     /// guests yield to the executor, once per tick.
     pub epoch_tick: Duration,
-    /// Preallocates instance slots instead of mapping memory per call.
-    pub pooling: Option<Pooling>,
 }
 
 impl Default for Config {
@@ -35,37 +33,14 @@ impl Default for Config {
             max_wasm_stack: 512 << 10,
             async_stack_size: 2 << 20,
             epoch_tick: Duration::from_millis(10),
-            pooling: None,
         }
     }
-}
-
-/// Pooling allocator sizing. Each slot reserves one instance, its memory,
-/// its tables and one fiber stack.
-#[derive(Clone, Copy, Debug)]
-pub struct Pooling {
-    /// Most calls that may hold an instance at once. A call beyond it fails
-    /// with [`CallError::Instantiate`](crate::CallError::Instantiate).
-    pub max_instances: u32,
 }
 
 impl Config {
     pub(crate) fn engine(&self) -> wasmtime::Config {
         let mut config = wasmtime::Config::new();
         config.epoch_interruption(true).max_wasm_stack(self.max_wasm_stack).async_stack_size(self.async_stack_size);
-        if let Some(pooling) = self.pooling {
-            let n = pooling.max_instances;
-            let mut pool = wasmtime::PoolingAllocationConfig::default();
-            pool.total_core_instances(n)
-                .total_memories(n)
-                .total_tables(n.saturating_mul(self.max_tables))
-                .total_stacks(n)
-                .max_memories_per_module(1)
-                .max_tables_per_module(self.max_tables)
-                .max_memory_size(self.max_memory)
-                .table_elements(self.max_table_elements);
-            config.allocation_strategy(wasmtime::InstanceAllocationStrategy::Pooling(pool));
-        }
         config
     }
 }

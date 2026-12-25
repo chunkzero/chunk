@@ -46,7 +46,7 @@ fn publish(root: &Path) -> PathBuf {
     fs::write(project.join("apps/lobby/app.ts"), "export default defineApp({id:'lobby'});").unwrap();
     fs::write(project.join("apps/lobby/build.gradle.kts"), "").unwrap();
     fs::write(backend.join("backend.wasm"), b"\0asm\x01\0\0\0").unwrap();
-    fs::write(backend.join("contract.json"), r#"{"contract_version":3,"runtime_profile":"wasm_v1","tables":{},"functions":{"status":{"kind":"query","visibility":"public","export":"status","arguments":{"type":"null"},"result":{"type":"integer"}}},"domains":{"version":1,"scopes":{"":{"parent":null},"lobby":{"parent":""}},"apps":{"lobby":"lobby"},"hooks":{}}}"#).unwrap();
+    fs::write(backend.join("contract.json"), r#"{"contract_version":3,"tables":{},"functions":{"status":{"kind":"query","visibility":"public","export":"status","arguments":{"type":"null"},"result":{"type":"integer"}}},"domains":{"version":1,"scopes":{"":{"parent":null},"lobby":{"parent":""}},"apps":{"lobby":"lobby"},"hooks":{}}}"#).unwrap();
     let mut jar = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for (name, bytes) in [
         ("META-INF/MANIFEST.MF", b"Manifest-Version: 1.0\r\nMain-Class: sample.lobby.Provider\r\n\r\n".to_vec()),

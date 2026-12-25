@@ -3,8 +3,7 @@
 The gateway: the listener players connect to. It answers server-list pings, authenticates players with Mojang, owns
 their connection's encryption and compression, and relays each player to a session in a gameplay JVM over a native
 Minecraft connection. It can move a player between sessions and JVMs without reconnecting them. It supports Minecraft
-Java Edition 26.2 (protocol 776), selected by the default `mc-26-2` feature; without a version feature the proxy refuses
-to start.
+Java Edition 26.2 (protocol 776).
 
 Under management, the `chunk-gateway` binary runs it as one member of the install's gateway fleet, which serves every
 environment. `chunk dev` runs it in process for its one environment, with its own flags. It reaches each environment's
@@ -99,5 +98,5 @@ packets or roll back.
 
 ## Testing
 
-`cargo test -p chunk-proxy` runs the listener tests, and `cargo test -p chunk-proxy --no-default-features` checks the
-build without a version feature. Packet codecs are documented in [`chunk-protocol`](../chunk-protocol/src/lib.rs).
+`cargo test -p chunk-proxy` runs the crate's tests. Packet codecs are documented in
+[`chunk-protocol`](../chunk-protocol/src/lib.rs).

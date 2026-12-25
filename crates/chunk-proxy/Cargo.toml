@@ -8,15 +8,12 @@ license.workspace = true
 publish = false
 
 [features]
-default = ["mc-26-2"]
-bench-support = ["mc-26-2"]
-test-support = ["mc-26-2"]
-mc-26-2 = ["chunk-protocol/mc-26-2", "dep:openssl", "dep:reqwest", "dep:serde", "dep:libdeflater", "dep:zeroize"]
+bench-support = []
+test-support = []
 
 [[bin]]
 name = "chunk-gateway"
 path = "src/main.rs"
-required-features = ["mc-26-2"]
 
 [dependencies]
 tokio-util = { version = "0.7", features = ["io", "rt"] }
@@ -29,22 +26,22 @@ chunk-service = { path = "../chunk-service" }
 tonic = "0.14.6"
 prost = "0.14.4"
 uuid = { version = "1", features = ["v4"] }
-chunk-protocol = { path = "../chunk-protocol", default-features = false }
+chunk-protocol = { path = "../chunk-protocol" }
 chunk-proto = { path = "../chunk-proto" }
 bytes = "1"
 serde_json = "1"
-serde = { version = "1", features = ["derive"], optional = true }
-openssl = { version = "0.10", optional = true }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"], optional = true }
-libdeflater = { version = "1", optional = true }
-zeroize = { version = "1", optional = true }
+serde = { version = "1", features = ["derive"] }
+openssl = "0.10"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+libdeflater = "1"
+zeroize = "1"
 tokio = { version = "1", features = ["io-util", "net", "rt", "rt-multi-thread", "macros", "sync", "time"] }
 tracing = "0.1"
 ipnet = "2"
 
 # macOS and Windows have no system OpenSSL to link, so `chunk` builds there carry their own.
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
-openssl = { version = "0.10", features = ["vendored"], optional = true }
+openssl = { version = "0.10", features = ["vendored"] }
 
 [dev-dependencies]
 chunk-backend = { path = "../chunk-backend" }

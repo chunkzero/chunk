@@ -107,7 +107,6 @@ fn failed_activation_rolls_back_metadata_ddl_catalog_and_revision() {
     let deployment = chunk_contract::Deployment {
         contracts: chunk_contract::Contracts::default(),
         contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: chunk_contract::RuntimeProfile::WasmV1,
         id: "new".into(),
         module: b"\0asm".to_vec(),
         tables: expanded.clone(),
@@ -168,7 +167,7 @@ fn obsolete_deployment_contracts_report_incompatible_state_without_changing_it()
         let (_directory, store) = open();
         let contract = json!({
             "contract_version": 1,
-            "runtime_profile": "wasm_v1",
+
             "id": "old",
             "source": "export function get() { return null; }",
             "tables": {},

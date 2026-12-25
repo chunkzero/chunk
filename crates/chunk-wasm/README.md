@@ -43,8 +43,6 @@ instead, so the embedder can make it wait its turn.
 - **Stacks.** `max_wasm_stack` bounds native wasm frames. Each call's fiber stack is `async_stack_size` bytes, and host
   futures are polled on it too. A guest language's own stack, such as scriptc's 16 MiB shadow stack, lives in linear
   memory and counts toward `max_memory`.
-- **Pooling.** `Config::pooling` preallocates `max_instances` slots, each sized to the limits above. A call that finds
-  no free slot fails with `Instantiate`.
 
 ## Guest ABI
 

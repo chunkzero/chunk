@@ -3,7 +3,7 @@
 //! `CHUNK_E2E_RELEASE` to a release archive of `examples/local`.
 
 use super::*;
-use crate::{CommandLauncher, Core, RunnerConfig, managed::Managed};
+use crate::{Core, LaunchSpec, Launcher, RunnerConfig, managed::Managed};
 use chunk_proto::{
     control::v1::{ClaimRequest, Identity, SessionDemand, ShutdownNodeRequest},
     sync::v1::NodePhase,
@@ -28,6 +28,43 @@ impl Drop for Cleanup {
 fn podman(arguments: &[&str]) -> String {
     let output = Command::new("podman").args(arguments).output().expect("podman runs");
     String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// Runs each host's runner in a podman container, and keeps its log once it's removed.
+struct Podman {
+    image: String,
+    /// Starts each container's name.
+    prefix: String,
+    logs: std::path::PathBuf,
+}
+
+#[tonic::async_trait]
+impl Launcher for Podman {
+    async fn launch(
+        &self,
+        id: &str,
+        credential: &str,
+        spec: &LaunchSpec,
+        _: &CancellationToken,
+    ) -> std::io::Result<()> {
+        let mut run = tokio::process::Command::new("podman");
+        run.args(["run", "-d", "--rm", "--network", "host", "--name", &format!("{}{id}", self.prefix)]);
+        for (name, value) in spec.env(credential) {
+            run.args(["-e", &format!("{name}={value}")]);
+        }
+        // Java logs its AOT cache use.
+        let output = run.args(["-e", "JAVA_TOOL_OPTIONS=-Xlog:aot=info", &self.image]).output().await?;
+        if output.status.success() { Ok(()) } else { Err(std::io::Error::other("podman couldn't start the runner")) }
+    }
+
+    async fn release(&self, id: &str) -> std::io::Result<bool> {
+        let container = format!("{}{id}", self.prefix);
+        let log = fs::File::create(self.logs.join(format!("{id}.log")))?;
+        let mut logs = tokio::process::Command::new("podman");
+        logs.args(["logs", &container]).stdout(log.try_clone()?).stderr(log).status().await?;
+        let mut remove = tokio::process::Command::new("podman");
+        Ok(remove.args(["rm", "-f", "-t", "20", "--ignore", &container]).output().await?.status.success())
+    }
 }
 
 /// This machine's address on its default route, which must be private.
@@ -134,22 +171,9 @@ async fn a_managed_core_runs_its_jvm_in_the_chunk_jvm_image() {
     let address = lan_address();
     let free = std::net::TcpListener::bind((address, 0)).unwrap().local_addr().unwrap();
     let config = CoreConfig { core_bind: Some(free), ..harness.core() };
-    let sh = |script: &str| vec!["sh".to_owned(), "-c".to_owned(), script.to_owned(), image.clone()];
-    // Java logs its AOT cache use, and each container's log is kept once the release removes it.
     let logs = harness.directory.path().join("logs");
     fs::create_dir_all(&logs).unwrap();
-    let launcher = CommandLauncher {
-        launch: sh(&format!(
-            r#"exec podman run -d --rm --network host --name "{prefix}$CHUNK_HOST_ID" -e CHUNK_CORE_ENDPOINT \
-            -e CHUNK_JVM_CREDENTIAL -e CHUNK_ENVIRONMENT_ID -e JAVA_TOOL_OPTIONS=-Xlog:aot=info "$0" >/dev/null"#
-        )),
-        release: sh(&format!(
-            r#"podman logs "{prefix}$CHUNK_HOST_ID" > "{logs}/$CHUNK_HOST_ID.log" 2>&1
-            exec podman rm -f -t 20 --ignore "{prefix}$CHUNK_HOST_ID" >/dev/null"#,
-            logs = logs.display()
-        )),
-        records: harness.directory.path().join("launches"),
-    };
+    let launcher = Podman { image, prefix: prefix.clone(), logs: logs.clone() };
     let core = Core::start_with_launcher(config, RunnerConfig::new(Arc::new(launcher))).await.unwrap();
     let lease = watch::Sender::new(crate::managed::Lease::Waiting);
     let managed = Managed::new(

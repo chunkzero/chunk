@@ -42,7 +42,7 @@ impl Fixture {
         write_jar(&root.path().join("library.jar"), &[("sample/Library.class", class(21, 1))]);
         write_jar(&root.path().join("generated.jar"), &[("generated/BackendTypes.class", class(21, 1))]);
         fs::write(backend.join("backend.wasm"), b"\0asm\x01\0\0\0").unwrap();
-        fs::write(backend.join("contract.json"), br#"{"contract_version":3,"runtime_profile":"wasm_v1","tables":{},"functions":{"status":{"kind":"query","visibility":"public","export":"status","arguments":{"type":"null"},"result":{"type":"integer"}}},"domains":{"version":1,"scopes":{"":{"parent":null},"arena":{"parent":""},"lobby":{"parent":""}},"apps":{"arena":"arena","lobby":"lobby"},"hooks":{}}}"#).unwrap();
+        fs::write(backend.join("contract.json"), br#"{"contract_version":3,"tables":{},"functions":{"status":{"kind":"query","visibility":"public","export":"status","arguments":{"type":"null"},"result":{"type":"integer"}}},"domains":{"version":1,"scopes":{"":{"parent":null},"arena":{"parent":""},"lobby":{"parent":""}},"apps":{"arena":"arena","lobby":"lobby"},"hooks":{}}}"#).unwrap();
         fs::create_dir_all(backend.join(".sdk")).unwrap();
         fs::write(backend.join(".sdk/cache"), b"build cache").unwrap();
         let descriptor = json!({

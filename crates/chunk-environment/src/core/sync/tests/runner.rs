@@ -290,7 +290,6 @@ async fn a_hosts_archive_read_holds_it_until_the_read_ends_even_if_its_caller_le
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn only_the_hosts_jvm_machine_credential_launches_it_until_revoked() {
     let (fixture, credential, _) = runner().await;
-    fixture.control.add_machine("gateway-1", MachineKind::Gateway).unwrap();
     let gateway = Issuer::new("test", None, &fixture.cli).machine(MachineKind::Gateway, "gateway-1");
     // `host-1` has a launch too, so its process credential is refused for what it is.
     fixture.control.record_launch("host-1", launch()).unwrap();
@@ -300,7 +299,7 @@ async fn only_the_hosts_jvm_machine_credential_launches_it_until_revoked() {
     }
     result::<JvmLaunch>(&fixture.launch(&credential, "boot-1").await);
 
-    fixture.control.revoke_machine(HOST, MachineKind::Jvm).unwrap();
+    fixture.control.revoke_launch(HOST).unwrap();
     let message = CallRequest { method: "chunk:launch".into(), ..CallRequest::default() };
     let status = fixture.client.clone().call(authorized(message, &credential)).await.unwrap_err();
     assert_eq!(status.code(), tonic::Code::Unauthenticated);
@@ -322,7 +321,7 @@ async fn a_jvm_machine_credential_registers_and_follows_its_topic_until_revoked(
     let snapshot = next(&mut updates).await;
     assert!(snapshot.snapshot && snapshot.error.is_none());
 
-    fixture.control.revoke_machine(HOST, MachineKind::Jvm).unwrap();
+    fixture.control.revoke_launch(HOST).unwrap();
     assert_eq!(next(&mut updates).await.error.map(|error| error.code()), Some(Code::Stopped));
     drop((foreign, updates));
     fixture.stop().await;

@@ -2,7 +2,7 @@ use crate::{
     Commit, DatabaseSchema, DocumentKey, Error, IndexRange, Job, JobState, KeyRange, Operation, Revision, Storage,
     Write,
 };
-use chunk_contract::{Contracts, Deployment, Function, FunctionKind, RuntimeProfile, Schema, Visibility};
+use chunk_contract::{Contracts, Deployment, Function, FunctionKind, Schema, Visibility};
 use serde_json::json;
 
 pub(crate) fn schema() -> DatabaseSchema {
@@ -52,7 +52,6 @@ pub(crate) fn committed(result: &crate::Result<crate::Reply>) -> Revision {
 pub(crate) fn target() -> Deployment {
     Deployment {
         contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: RuntimeProfile::WasmV1,
         contracts: Contracts::default(),
         id: "v1".into(),
         module: b"\0asm".to_vec(),

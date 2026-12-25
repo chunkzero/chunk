@@ -17,7 +17,7 @@ use chunk_store::{Revision, Snapshot, Storage};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc as queue, oneshot, watch};
 
 use crate::{
-    ActionEffects, ActionHandle, ActionId, ActionStatus, Error, Result, SendBudget,
+    ActionEffects, ActionHandle, ActionId, Error, Result, SendBudget,
     actor::Actor,
     limits::{Budgets, EngineQueue, Limit, REQUEST_OVERHEAD},
 };
@@ -183,11 +183,6 @@ pub(crate) enum Command {
         call: Call,
         reply: Request<ActionHandle>,
     },
-    ActionStatus {
-        id: ActionId,
-        caller: Json,
-        reply: Request<ActionStatus>,
-    },
     Install {
         deployment: Arc<Deployment>,
         reply: Request<()>,
@@ -252,7 +247,6 @@ impl Command {
             Self::ActionIdentity { reply, .. } => reply.finish(Err(error)),
             Self::OwnedIdentity { reply, .. } => reply.finish(Err(error)),
             Self::StartAction { reply, .. } => reply.finish(Err(error)),
-            Self::ActionStatus { reply, .. } => reply.finish(Err(error)),
             Self::Install { reply, .. } | Self::Ready { reply, .. } | Self::CheckDeployment { reply, .. } => {
                 reply.finish(Err(error));
             }
@@ -831,34 +825,12 @@ impl Backend {
         self.submit_sized(bytes, |reply| Command::ActionIdentity { id, reply }).await
     }
 
-    /// Look up retained status using the original caller authority.
-    /// # Errors
-    /// Returns unknown after restart, retention expiry or a caller mismatch.
-    pub async fn action_status(&self, id: ActionId, caller: Json) -> Result<ActionStatus> {
-        let bytes = id.incarnation.len() + caller.as_str().len();
-        self.submit_sized(bytes, |reply| Command::ActionStatus { id, caller, reply }).await
-    }
-
     /// Reads a durable job record using its originating caller authority.
     /// # Errors
     /// Rejects unknown jobs, caller mismatches and unavailable service.
     pub async fn job(&self, id: String, caller: Json) -> Result<chunk_store::Job> {
         let bytes = id.len() + caller.as_str().len();
         self.submit_sized(bytes, |reply| Command::JobStatus { id, caller, reply }).await
-    }
-
-    /// Forget a terminal record. This does not reverse earlier effects.
-    /// # Errors
-    /// Rejects live jobs, caller mismatches and persistence failures.
-    pub async fn forget_job(&self, id: String, caller: Json) -> Result<()> {
-        let bytes = id.len() + caller.as_str().len();
-        let caller = serde_json::from_str(caller.as_str())?;
-        self.submit_sized(bytes, |reply| Command::JobControl {
-            command: chunk_store::JobCommand::Forget { id, caller },
-            reply,
-        })
-        .await
-        .map(|_| ())
     }
 
     /// Commits `deployment`'s retirement: its pending jobs cancelled, its running ones unknown, and it recorded as

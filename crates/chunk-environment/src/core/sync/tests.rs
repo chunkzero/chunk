@@ -15,7 +15,7 @@ mod sends;
 mod shutdown;
 
 use super::*;
-use chunk_contract::{Contracts, Deployment, Function, FunctionKind, RuntimeProfile, Schema, Visibility};
+use chunk_contract::{Contracts, Deployment, Function, FunctionKind, Schema, Visibility};
 use chunk_proto::sync::v1::{
     Cursor, Entry, Update, call_response::Outcome, core_client::CoreClient, entry::State, error::Code,
 };
@@ -157,7 +157,6 @@ fn deployment() -> Deployment {
             ..Contracts::default()
         },
         contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: RuntimeProfile::WasmV1,
         id: "test".into(),
         module: crate::tests::module(SOURCE),
         tables: serde_json::from_value(

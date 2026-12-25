@@ -8,7 +8,7 @@ use std::{
 use crate::server::platform::PlatformTarget;
 use chunk_backend::{Backend, Call};
 use chunk_backend::{DeploymentId, Json};
-use chunk_contract::{Contracts, Deployment, Function, FunctionKind, RuntimeProfile, Schema, Visibility};
+use chunk_contract::{Contracts, Deployment, Function, FunctionKind, Schema, Visibility};
 use chunk_proto::sync::v1::{
     self as sync, CallResponse, PlayerIdentity, PrepareResult, SubscribeRequest, Update, call_response,
     core_server::{Core, CoreServer},
@@ -348,7 +348,6 @@ export function ban(ctx) { ctx.db.put('state','ban',{value:'yes'}); return null;
     Deployment {
         contracts: Contracts { domains: Some(manifest), ..Default::default() },
         contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: RuntimeProfile::WasmV1,
         id: id.into(),
         // Compiling blocks on a runtime of its own, so it runs off the test's.
         module: std::thread::scope(|scope| {

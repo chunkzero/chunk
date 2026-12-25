@@ -8,13 +8,6 @@ use crate::{DatabaseSchema, DomainManifest, Schema};
 pub const CONTRACT_VERSION: u32 = 3;
 const SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RuntimeProfile {
-    /// `module` is a chunk-wasm module that scriptc compiled from the SDK.
-    WasmV1,
-}
-
 /// The largest deployment module.
 pub const MODULE_BYTES: usize = 16 * 1024 * 1024;
 
@@ -51,7 +44,6 @@ pub struct Function {
 #[serde(deny_unknown_fields)]
 pub struct Deployment {
     pub contract_version: u32,
-    pub runtime_profile: RuntimeProfile,
     pub id: String,
     #[serde(skip)]
     pub module: Vec<u8>,

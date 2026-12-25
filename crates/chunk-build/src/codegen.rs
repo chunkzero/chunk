@@ -46,7 +46,6 @@ fn read_contract(contract: &Path) -> io::Result<BackendMetadata> {
     Deployment {
         contracts: contract.contracts.clone(),
         contract_version: contract.contract_version,
-        runtime_profile: contract.runtime_profile,
         id: "codegen".into(),
         module: b"\0asm".to_vec(),
         tables: contract.tables.clone(),

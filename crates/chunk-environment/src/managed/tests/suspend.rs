@@ -440,7 +440,6 @@ async fn scheduling_backend(directory: &Path) -> chunk_backend::Backend {
     let deployment = chunk_contract::Deployment {
         contracts: chunk_contract::Contracts::default(),
         contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: chunk_contract::RuntimeProfile::WasmV1,
         id: "dep_jobs".into(),
         module: crate::tests::module(
             "export function schedule(ctx, at) { return ctx.scheduler.runAt(at, 'job', null); }\n\

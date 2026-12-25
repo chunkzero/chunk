@@ -109,14 +109,6 @@ impl Actions {
         }
     }
 
-    pub fn status(&self, id: &ActionId, caller: &Json) -> Result<ActionStatus> {
-        self.records
-            .get(id)
-            .filter(|record| record.call.caller.as_str() == caller.as_str())
-            .map(|record| record.status.borrow().clone())
-            .ok_or(Error::ActionOutcomeUnknown)
-    }
-
     pub fn references(&self, id: &DeploymentId) -> bool {
         self.records.values().any(|record| record.worker.is_some() && &record.call.deployment == id)
     }

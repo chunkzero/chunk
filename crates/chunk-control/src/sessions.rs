@@ -1,7 +1,4 @@
-use chunk_proto::{
-    control::v1::ClaimIdentity,
-    sync::v1::{JvmSessionPhase, JvmSessionStatus},
-};
+use chunk_proto::sync::v1::{JvmSessionPhase, JvmSessionStatus};
 
 use crate::{
     Control, Error, Result,
@@ -9,24 +6,6 @@ use crate::{
 };
 
 impl Control {
-    /// Retires the session captured by an exact, currently arrived player claim.
-    /// Existing delivery withdrawal and JVM cleanup run through normal reconciliation.
-    /// # Errors
-    /// Rejects stale membership, delivery generation, or ownership. A destination key grants no authority.
-    pub fn finish_destination(&self, identity: &ClaimIdentity) -> Result<()> {
-        self.update(|state| {
-            let session = state
-                .arrived_claim(identity)
-                .ok_or(Error::Invalid("stale destination finish authority"))?
-                .session
-                .clone();
-            let session = state.sessions.get_mut(&session).ok_or(Error::Invalid("missing finish session"))?;
-            session.retired = true;
-            session.finish_requested = true;
-            Ok(())
-        })
-    }
-
     pub(crate) fn reconcile_sessions(&self) -> Result<()> {
         let state = self.state()?;
         for id in state

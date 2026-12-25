@@ -156,7 +156,7 @@ pub(super) fn account(path: &Path, target: &Target) -> io::Result<String> {
         .chain_update(b"\n")
         .chain_update(target.endpoint())
         .finalize();
-    Ok(digest[..16].iter().fold(String::from("chunk-"), |name, byte| name + &format!("{byte:02x}")))
+    Ok(format!("chunk-{}", chunk_service::hex(&digest[..16])))
 }
 
 pub(super) fn lock_path(path: &Path) -> PathBuf {

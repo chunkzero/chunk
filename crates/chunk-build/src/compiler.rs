@@ -140,7 +140,6 @@ fn build(
     Deployment {
         contracts: contract.contracts.clone(),
         contract_version: contract.contract_version,
-        runtime_profile: contract.runtime_profile,
         id: "validation".into(),
         module: wasm.clone(),
         tables: contract.tables.clone(),

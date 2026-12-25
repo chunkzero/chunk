@@ -25,6 +25,10 @@ describe.skipIf(!databaseUrl)("ProjectService", () => {
       Code.InvalidArgument,
     );
 
+    await h.sql`update idempotent_requests set create_time = now() - interval '25 hours'`;
+    expect(await codeOf(projects.createProject(request))).toBe(Code.AlreadyExists);
+    expect(await h.sql`select request_id from idempotent_requests`).toHaveLength(0);
+
     const projectId = project?.id ?? "";
     const names = ["production", "staging", "preview"];
     for (const name of names) await projects.createEnvironment({ requestId: crypto.randomUUID(), projectId, name });

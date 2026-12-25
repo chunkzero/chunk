@@ -75,10 +75,6 @@ pub enum JobCommand {
         state: JobState,
         result: Option<Value>,
     },
-    Forget {
-        id: String,
-        caller: Value,
-    },
     /// Cancels the deployment's pending jobs and marks its running ones unknown, and in the same commit records the
     /// deployment as retiring, so [`Storage::retiring`] keeps naming it until it is released.
     CancelDeployment {

@@ -145,7 +145,7 @@ async fn empty_expiry_counts_reservations_and_waits_for_the_jvm_to_confirm_the_f
 }
 
 #[tokio::test]
-async fn failed_creation_frees_its_capacity_and_finish_requires_current_claim() {
+async fn failed_creation_frees_its_capacity() {
     let mut fixture = Fixture::new();
     policy(&mut fixture, "reject");
     let control = fixture.control().await;
@@ -159,21 +159,6 @@ async fn failed_creation_frees_its_capacity_and_finish_requires_current_claim() 
     fixture.runtime.failed_creation.store(false, Ordering::Release);
     let next = control.claim(request("next", &uuid::Uuid::new_v4().to_string())).await.unwrap();
     assert_ne!(next.delivery.unwrap().session.unwrap().id, session);
-    fixture.close().await;
-
-    let fixture = Fixture::new();
-    let control = fixture.control().await;
-    let claim = request("arrived", &uuid::Uuid::new_v4().to_string());
-    let identity = control.claim(claim.clone()).await.unwrap().claim.unwrap();
-    assert!(control.finish_destination(&identity).is_err());
-    fixture.arrive(&control, "arrived").await;
-    control.activate(identity.clone()).await.unwrap();
-    let mut stale = identity.clone();
-    stale.delivery_generation += 1;
-    assert!(control.finish_destination(&stale).is_err());
-    control.finish_destination(&identity).unwrap();
-    eventually(|| control.state().unwrap().sessions.values().all(|session| session.finished)).await;
-    assert!(control.finish_destination(&identity).is_err());
     fixture.close().await;
 }
 

@@ -1,7 +1,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::engine::DeploymentId;
-use chunk_contract::{Contracts, Deployment, Function, FunctionKind, RuntimeProfile, Schema, Visibility};
+use chunk_contract::{Contracts, Deployment, Function, FunctionKind, Schema, Visibility};
 use chunk_store::{Job, JobState, SqliteStore, Storage};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -53,7 +53,6 @@ pub(super) fn deployment(id: &str, increment: i32) -> Deployment {
     Deployment {
         contracts: Contracts::default(),
         contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: RuntimeProfile::WasmV1,
         id: id.into(),
         module: crate::tests::module(&source(increment)),
         tables: serde_json::from_value(json!({"counts":{"fields":{"value":{"schema":{"type":"integer"}}}}})).unwrap(),
@@ -154,7 +153,6 @@ async fn jobs_commit_with_mutations_and_timer_dispatch_preserves_origin_and_fore
     assert!(backend.acknowledge_wake(wake.generation, wake.due_at).await.is_err());
     drop(updates);
     assert!(backend.release(DeploymentId::new("old").unwrap()).await.unwrap());
-    backend.forget_job(id, json!({"player":"alice"}).into()).await.unwrap();
 }
 
 #[tokio::test]
@@ -221,7 +219,6 @@ async fn pending_cancellation_prevents_dispatch_and_releases_retained_code() {
     let backend = backend(&directory);
     backend.deploy(deployment("old", 1)).await.unwrap();
     let id = schedule(&backend, "pending", now() + 1000, 0).await;
-    assert!(backend.forget_job(id.clone(), json!({"player":"alice"}).into()).await.is_err());
     backend.mutate("cancel".into(), call("old", "cancel", "alice", json!(id))).await.unwrap();
     assert_eq!(job(&backend, &id).await.state, JobState::Cancelled);
     assert_eq!(backend.wake_handoff().await.unwrap().due_at, None);
@@ -229,8 +226,6 @@ async fn pending_cancellation_prevents_dispatch_and_releases_retained_code() {
     drop(backend);
     let restarted = self::backend(&directory);
     assert_eq!(job(&restarted, &id).await.state, JobState::Cancelled);
-    restarted.forget_job(id.clone(), json!({"player":"alice"}).into()).await.unwrap();
-    assert!(restarted.job(id, json!({"player":"alice"}).into()).await.is_err());
 }
 
 #[tokio::test]

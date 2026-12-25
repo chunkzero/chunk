@@ -235,7 +235,6 @@ fn renaming(id: &str, length: usize) -> chunk_contract::Deployment {
     chunk_contract::Deployment {
         contracts: chunk_contract::Contracts { migrations: journal[..length].to_vec(), ..Default::default() },
         contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: chunk_contract::RuntimeProfile::WasmV1,
         id: id.into(),
         module: crate::tests::module("export {};"),
         tables: journal[length - 1].schema.clone(),

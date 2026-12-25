@@ -94,7 +94,6 @@ pub(super) fn deployment(module: Vec<u8>, contract: BackendMetadata) -> Deployme
     Deployment {
         contracts: contract.contracts,
         contract_version: contract.contract_version,
-        runtime_profile: contract.runtime_profile,
         id: "validation".into(),
         module,
         tables: contract.tables,

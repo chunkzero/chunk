@@ -1,7 +1,7 @@
 use std::{fmt::Write, time::Duration};
 
 use crate::engine::DeploymentId;
-use chunk_contract::{Contracts, Deployment, Function, FunctionKind, RuntimeProfile, Schema, Visibility};
+use chunk_contract::{Contracts, Deployment, Function, FunctionKind, Schema, Visibility};
 use chunk_store::SqliteStore;
 use serde_json::json;
 
@@ -36,7 +36,6 @@ fn deployment(id: &str, increment: i32) -> Deployment {
     Deployment {
         contracts: Contracts::default(),
         contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: RuntimeProfile::WasmV1,
         id: id.into(),
         module: crate::tests::module(&source(increment)),
         tables: serde_json::from_value(json!({"counts":{"fields":{"value":{"schema":{"type":"integer"}}}}})).unwrap(),
@@ -251,10 +250,6 @@ async fn sleeping_actions_yield_to_transactions_and_retain_caller_deployment_and
         backend.start_action(id.clone(), call("old", "flow", "mallory", json!(-1))).await,
         Err(Error::OperationMismatch)
     ));
-    assert!(matches!(
-        backend.action_status(id.clone(), json!({"player":"mallory"}).into()).await,
-        Err(Error::ActionOutcomeUnknown)
-    ));
     backend.mutate("release-flow".into(), call("old", "publicIncrement", "release-alice", json!(null))).await.unwrap();
     assert_eq!(&*action.outcome().await.unwrap(), "2");
     assert_eq!(&*duplicate.outcome().await.unwrap(), "2");
@@ -305,11 +300,7 @@ async fn backend_loss_keeps_partial_mutations_but_action_identity_cannot_restart
     assert!(matches!(action.outcome().await, Err(Error::ActionOutcomeUnknown)));
     let restarted = backend(&directory);
     assert_eq!(&*restarted.query(call("old", "read", "alice", json!(null))).await.unwrap().json, "1");
-    assert!(matches!(restarted.start_action(id.clone(), request).await, Err(Error::ActionOutcomeUnknown)));
-    assert!(matches!(
-        restarted.action_status(id, json!({"player":"alice"}).into()).await,
-        Err(Error::ActionOutcomeUnknown)
-    ));
+    assert!(matches!(restarted.start_action(id, request).await, Err(Error::ActionOutcomeUnknown)));
 }
 
 #[tokio::test]
@@ -350,10 +341,6 @@ async fn finished_action_outcomes_stay_retained_within_budget() {
     }
     let mut replay = backend.start_action(first.clone(), call("old", "complete", "alice", json!(null))).await.unwrap();
     assert_eq!(&*replay.outcome().await.unwrap(), "42");
-    assert!(matches!(
-        backend.action_status(first.clone(), json!({"player":"alice"}).into()).await,
-        Ok(ActionStatus::Finished(Ok(value))) if &*value == "42"
-    ));
 
     // Outcomes past the 64 MiB testing budget evict the oldest first and never block new work, running actions or unused
     // preparations.

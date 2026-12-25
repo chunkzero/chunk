@@ -3,9 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use chunk_contract::{
-    Contracts, Deployment, EnvManifest, Field, Function, FunctionKind, RuntimeProfile, Schema, Visibility,
-};
+use chunk_contract::{Contracts, Deployment, EnvManifest, Field, Function, FunctionKind, Schema, Visibility};
 use chunk_store::{DocumentKey, Revision, SqliteStore, Storage, Write};
 use serde_json::{Value, json};
 use tokio::{
@@ -69,7 +67,6 @@ fn deployment(wasm: &[u8]) -> Deployment {
     };
     Deployment {
         contract_version: chunk_contract::CONTRACT_VERSION,
-        runtime_profile: RuntimeProfile::WasmV1,
         id: "wasm".into(),
         module: wasm.to_vec(),
         tables: serde_json::from_value(json!({"counters": {"fields": {"value": {"schema": {"type": "integer"}}}}}))

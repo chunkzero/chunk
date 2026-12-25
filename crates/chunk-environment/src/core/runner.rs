@@ -1,12 +1,6 @@
 //! Hosts on machines a [`Launcher`] starts. Each machine's runner fetches its host's release from core, and its JVM
 //! registers with the machine credential core minted for the host.
 
-#[cfg(unix)]
-mod command;
-
-#[cfg(unix)]
-pub use command::CommandLauncher;
-
 use super::{AotCaches, sync::Issuer};
 use chunk_control::{
     Control, Error, Host, HostLaunch, JvmIdentity, Launch, MachineKind, Progress, Registration, Release, Result,
