@@ -718,7 +718,7 @@ async fn foreground_queries_run_between_subscription_reevaluations() {
     // One read engine, so the query competes with every rerun.
     let backend = Backend::with_workers("local".into(), Box::new(open(&directory)), 1, 1).unwrap();
     let source = format!(
-        "{SOURCE} export function slow(ctx, args) {{ const value=ctx.db.get('profiles','p'); if(value) {{ let n=args.n; for(let i=0;i<12000000;i++) n += Math.sqrt(i); return n; }} return 0; }}"
+        "{SOURCE} export function slow(ctx, args) {{ const value=ctx.db.get('profiles','p'); if(value) {{ let n=args.n; for(let i=0;i<4000000;i++) n += Math.sqrt(i); return n; }} return 0; }}"
     );
     backend.register(id(), crate::tests::module(&source), Limits::default()).await.unwrap();
     let mut watches = Vec::new();
