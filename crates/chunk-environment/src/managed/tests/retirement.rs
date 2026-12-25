@@ -136,6 +136,8 @@ async fn a_pending_deployment_forces_out_the_oldest_when_all_sixteen_resist_rele
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     while backend.deployments().await.unwrap().iter().any(|id| id.as_str() == "dep_0") {
         assert!(tokio::time::Instant::now() < deadline, "dep_0 was never released");
+        // A later tick releases it once its JVM has exited.
+        managed.retire().await;
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     crate::managed::lock(&managed.deployments).loading = None;
