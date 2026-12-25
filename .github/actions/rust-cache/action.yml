@@ -21,6 +21,8 @@ runs:
         key: ${{ inputs.key }}
         shared-key: ${{ inputs.shared-key }}
         save-if: ${{ github.ref == 'refs/heads/main' && inputs.save == 'true' }}
+        # A failing test leaves the compiled dependencies valid, so they are still worth keeping.
+        cache-on-failure: true
     # Backend tests and builds compile with scriptc, which installs about 220 MB on first use.
     - if: github.ref == 'refs/heads/main'
       uses: actions/cache@v5
