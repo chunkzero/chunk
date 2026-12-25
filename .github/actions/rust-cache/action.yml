@@ -7,20 +7,13 @@ inputs:
   key:
     description: Separates the caches of jobs that share a runner OS and architecture, such as a build matrix
     default: ""
-  shared-key:
-    description: Shares one Rust cache between jobs that build the same crates, replacing key and the job name
-    default: ""
-  save:
-    description: Whether this job saves the Rust cache when it runs on main
-    default: "true"
 runs:
   using: composite
   steps:
     - uses: Swatinem/rust-cache@v2
       with:
         key: ${{ inputs.key }}
-        shared-key: ${{ inputs.shared-key }}
-        save-if: ${{ github.ref == 'refs/heads/main' && inputs.save == 'true' }}
+        save-if: ${{ github.ref == 'refs/heads/main' }}
         # A failing test leaves the compiled dependencies valid, so they are still worth keeping.
         cache-on-failure: true
     # Backend tests and builds compile with scriptc, which installs about 220 MB on first use.
