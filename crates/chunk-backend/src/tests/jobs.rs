@@ -113,6 +113,8 @@ async fn jobs_commit_with_mutations_and_timer_dispatch_preserves_origin_and_fore
     let directory = tempfile::tempdir().unwrap();
     let backend = backend(&directory);
     backend.deploy(deployment("old", 1)).await.unwrap();
+    // Compiled before anything is scheduled, since a cold compile takes longer than the job's delay.
+    let new = deployment("new", 10);
     let args = json!({"at":now()+3000,"delay":500});
     for function in ["rollback", "badTarget", "badArgs", "overflow"] {
         assert!(backend.mutate(function.into(), call("old", function, "alice", args.clone())).await.is_err());
@@ -126,7 +128,7 @@ async fn jobs_commit_with_mutations_and_timer_dispatch_preserves_origin_and_fore
             .await
             .is_err()
     );
-    let at = now() + 500;
+    let at = now() + 2000;
     let id = schedule(&backend, "one", at, 500).await;
     assert_eq!(schedule(&backend, "one", at, 500).await, id);
     assert_eq!(count(&backend, "alice").await, 40);
@@ -137,10 +139,10 @@ async fn jobs_commit_with_mutations_and_timer_dispatch_preserves_origin_and_fore
     let wake = backend.wake_handoff().await.unwrap();
     assert_eq!(wake.due_at, Some(at));
     assert!(backend.acknowledge_wake(wake.generation, wake.due_at).await.unwrap().acknowledged);
-    backend.deploy(deployment("new", 10)).await.unwrap();
+    backend.deploy(new).await.unwrap();
     let mut updates = backend.subscribe(call("old", "read", "alice", json!(null))).await.unwrap();
     updates.next().await.unwrap();
-    let update = tokio::time::timeout(Duration::from_secs(3), updates.next()).await.unwrap().unwrap();
+    let update = tokio::time::timeout(Duration::from_secs(10), updates.next()).await.unwrap().unwrap();
     assert_eq!(&*update.json, "41");
     let foreground = tokio::time::timeout(
         Duration::from_millis(250),

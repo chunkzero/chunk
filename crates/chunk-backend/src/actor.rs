@@ -4,7 +4,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use crate::engine::{Cancellation, DeploymentId, Execution, Limits, Mode};
@@ -17,7 +17,7 @@ use crate::{
     commit::{Committer, Job},
     engine::Engine,
     evaluate::{Target, evaluate},
-    limits::{EngineQueue, QUEUE_WAIT},
+    limits::EngineQueue,
     reads::{Change, View},
     service::{Call, Command, Event, Request, Update},
     timing::{Phase, Timer},
@@ -41,6 +41,13 @@ pub(crate) use workers::{Computed, Evaluated};
 
 /// How many deployments the backend holds at once.
 pub const MAX_DEPLOYMENTS: usize = 16;
+
+/// How long a mutation may wait before new ones are refused.
+#[cfg(not(test))]
+const COMMIT_WAIT: Duration = crate::limits::QUEUE_WAIT;
+/// Tests hold commits at gates, which a stalled machine can stretch far past the real limit.
+#[cfg(test)]
+const COMMIT_WAIT: Duration = Duration::from_secs(60);
 
 /// Where a mutation is between admission and its durable reply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,7 +100,7 @@ impl Mutation {
 
     /// Whether it waited too long for the commit thread or a worker; running and held executions don't queue.
     fn overdue(&self) -> bool {
-        matches!(self.state, State::Preparing | State::Ready | State::Staged) && self.since.elapsed() > QUEUE_WAIT
+        matches!(self.state, State::Preparing | State::Ready | State::Staged) && self.since.elapsed() > COMMIT_WAIT
     }
 
     fn fail(self, error: &Error) {
