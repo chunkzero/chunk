@@ -1,5 +1,5 @@
 {
-  "id": "040dd0ba-3022-4bce-9e2a-82d66466a626",
+  "id": "b0239f0e-677d-489e-a208-ba86fad812a1",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -160,48 +160,266 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.blocked_addresses": {
-      "name": "blocked_addresses",
+    "public.asset_blobs": {
+      "name": "asset_blobs",
       "schema": "",
       "columns": {
-        "environment_id": {
-          "name": "environment_id",
+        "project_id": {
+          "name": "project_id",
           "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "address": {
-          "name": "address",
+        "sha256": {
+          "name": "sha256",
           "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "expire_time": {
-          "name": "expire_time",
+        "size_bytes": {
+          "name": "size_bytes",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sha1": {
+          "name": "sha1",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "create_time": {
+          "name": "create_time",
           "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": true
+          "notNull": true,
+          "default": "now()"
         }
       },
       "indexes": {},
       "foreignKeys": {
-        "blocked_addresses_environment_id_environments_id_fk": {
-          "name": "blocked_addresses_environment_id_environments_id_fk",
-          "tableFrom": "blocked_addresses",
-          "tableTo": "environments",
-          "columnsFrom": ["environment_id"],
+        "asset_blobs_project_id_projects_id_fk": {
+          "name": "asset_blobs_project_id_projects_id_fk",
+          "tableFrom": "asset_blobs",
+          "tableTo": "projects",
+          "columnsFrom": ["project_id"],
           "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
-        "blocked_addresses_environment_id_address_pk": {
-          "name": "blocked_addresses_environment_id_address_pk",
-          "columns": ["environment_id", "address"]
+        "asset_blobs_project_id_sha256_pk": {
+          "name": "asset_blobs_project_id_sha256_pk",
+          "columns": ["project_id", "sha256"]
         }
       },
       "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.asset_deletions": {
+      "name": "asset_deletions",
+      "schema": "",
+      "columns": {
+        "project_id": {
+          "name": "project_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sha256": {
+          "name": "sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "create_time": {
+          "name": "create_time",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "asset_deletions_project_id_projects_id_fk": {
+          "name": "asset_deletions_project_id_projects_id_fk",
+          "tableFrom": "asset_deletions",
+          "tableTo": "projects",
+          "columnsFrom": ["project_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "asset_deletions_project_id_sha256_pk": {
+          "name": "asset_deletions_project_id_sha256_pk",
+          "columns": ["project_id", "sha256"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.asset_revision_blobs": {
+      "name": "asset_revision_blobs",
+      "schema": "",
+      "columns": {
+        "project_id": {
+          "name": "project_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "revision_id": {
+          "name": "revision_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sha256": {
+          "name": "sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "pack": {
+          "name": "pack",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "asset_revision_blobs_project_id_revision_id_asset_revisions_project_id_id_fk": {
+          "name": "asset_revision_blobs_project_id_revision_id_asset_revisions_project_id_id_fk",
+          "tableFrom": "asset_revision_blobs",
+          "tableTo": "asset_revisions",
+          "columnsFrom": ["project_id", "revision_id"],
+          "columnsTo": ["project_id", "id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "asset_revision_blobs_project_id_revision_id_sha256_pk": {
+          "name": "asset_revision_blobs_project_id_revision_id_sha256_pk",
+          "columns": ["project_id", "revision_id", "sha256"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.asset_revisions": {
+      "name": "asset_revisions",
+      "schema": "",
+      "columns": {
+        "seq": {
+          "name": "seq",
+          "type": "bigserial",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "manifest": {
+          "name": "manifest",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "size_bytes": {
+          "name": "size_bytes",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "create_time": {
+          "name": "create_time",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "protected_until": {
+          "name": "protected_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "asset_revisions_project": {
+          "name": "asset_revisions_project",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "asset_revisions_project_id_projects_id_fk": {
+          "name": "asset_revisions_project_id_projects_id_fk",
+          "tableFrom": "asset_revisions",
+          "tableTo": "projects",
+          "columnsFrom": ["project_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "asset_revisions_project_id_id_pk": {
+          "name": "asset_revisions_project_id_id_pk",
+          "columns": ["project_id", "id"]
+        }
+      },
+      "uniqueConstraints": {
+        "asset_revisions_seq_unique": {
+          "name": "asset_revisions_seq_unique",
+          "nullsNotDistinct": false,
+          "columns": ["seq"]
+        }
+      },
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -355,6 +573,306 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.cell_cores": {
+      "name": "cell_cores",
+      "schema": "",
+      "columns": {
+        "cell_id": {
+          "name": "cell_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "environment_id": {
+          "name": "environment_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "failures": {
+          "name": "failures",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "resident_bytes": {
+          "name": "resident_bytes",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "cpu_micros": {
+          "name": "cpu_micros",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "disk_bytes": {
+          "name": "disk_bytes",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "upload_lag_bytes": {
+          "name": "upload_lag_bytes",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "message": {
+          "name": "message",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "exit_reason": {
+          "name": "exit_reason",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "exit_time": {
+          "name": "exit_time",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "exit_code": {
+          "name": "exit_code",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "slot_port": {
+          "name": "slot_port",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        }
+      },
+      "indexes": {
+        "cell_cores_environment": {
+          "name": "cell_cores_environment",
+          "columns": [
+            {
+              "expression": "environment_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "cell_cores_cell_id_cells_id_fk": {
+          "name": "cell_cores_cell_id_cells_id_fk",
+          "tableFrom": "cell_cores",
+          "tableTo": "cells",
+          "columnsFrom": ["cell_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "cell_cores_cell_id_environment_id_pk": {
+          "name": "cell_cores_cell_id_environment_id_pk",
+          "columns": ["cell_id", "environment_id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.cells": {
+      "name": "cells",
+      "schema": "",
+      "columns": {
+        "seq": {
+          "name": "seq",
+          "type": "bigserial",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "machine_name": {
+          "name": "machine_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "machine_id": {
+          "name": "machine_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "memory_mib": {
+          "name": "memory_mib",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "cpus": {
+          "name": "cpus",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "disk_mib": {
+          "name": "disk_mib",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "image": {
+          "name": "image",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'active'"
+        },
+        "drain_deadline": {
+          "name": "drain_deadline",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "token": {
+          "name": "token",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token_hash": {
+          "name": "token_hash",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "revision": {
+          "name": "revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "1"
+        },
+        "runner_endpoint": {
+          "name": "runner_endpoint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "instance_id": {
+          "name": "instance_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "version": {
+          "name": "version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "address": {
+          "name": "address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "enforcement": {
+          "name": "enforcement",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "enforcement_message": {
+          "name": "enforcement_message",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "reported_revision": {
+          "name": "reported_revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "0"
+        },
+        "report_time": {
+          "name": "report_time",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "create_time": {
+          "name": "create_time",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "cells_seq_unique": {
+          "name": "cells_seq_unique",
+          "nullsNotDistinct": false,
+          "columns": ["seq"]
+        },
+        "cells_machine_name_unique": {
+          "name": "cells_machine_name_unique",
+          "nullsNotDistinct": false,
+          "columns": ["machine_name"]
+        },
+        "cells_token_hash_unique": {
+          "name": "cells_token_hash_unique",
+          "nullsNotDistinct": false,
+          "columns": ["token_hash"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "cells_state": {
+          "name": "cells_state",
+          "value": "\"cells\".\"state\" in ('active', 'draining')"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.deployments": {
       "name": "deployments",
       "schema": "",
@@ -428,6 +946,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
+        },
+        "asset_revision_id": {
+          "name": "asset_revision_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
         }
       },
       "indexes": {
@@ -686,12 +1210,26 @@
           "primaryKey": false,
           "notNull": false
         },
-        "gateway_addresses": {
-          "name": "gateway_addresses",
+        "serving": {
+          "name": "serving",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "resident_deployment_ids": {
+          "name": "resident_deployment_ids",
           "type": "text[]",
           "primaryKey": false,
           "notNull": true,
           "default": "'{}'"
+        },
+        "resident_deployments_known": {
+          "name": "resident_deployments_known",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "pings": {
           "name": "pings",
@@ -761,25 +1299,70 @@
           "notNull": true,
           "default": false
         },
-        "machine_id": {
-          "name": "machine_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
-        },
-        "machine_addresses": {
-          "name": "machine_addresses",
-          "type": "text[]",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'"
-        },
-        "machine_token": {
-          "name": "machine_token",
+        "core_token": {
+          "name": "core_token",
           "type": "bytea",
           "primaryKey": false,
           "notNull": false
+        },
+        "cell_id": {
+          "name": "cell_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "slot_port": {
+          "name": "slot_port",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "slot_uid": {
+          "name": "slot_uid",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "core_running": {
+          "name": "core_running",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "core_stop_time": {
+          "name": "core_stop_time",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "core_start": {
+          "name": "core_start",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "0"
+        },
+        "memory_mib": {
+          "name": "memory_mib",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 256
+        },
+        "disk_mib": {
+          "name": "disk_mib",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 2048
+        },
+        "upload_kib_per_second": {
+          "name": "upload_kib_per_second",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 4096
         },
         "wake_window_start": {
           "name": "wake_window_start",
@@ -815,9 +1398,59 @@
           "primaryKey": false,
           "notNull": true,
           "default": 14400
+        },
+        "pack_token": {
+          "name": "pack_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '')"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "environments_cell_port": {
+          "name": "environments_cell_port",
+          "columns": [
+            {
+              "expression": "cell_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "slot_port",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "environments_cell_uid": {
+          "name": "environments_cell_uid",
+          "columns": [
+            {
+              "expression": "cell_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "slot_uid",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "environments_project_id_projects_id_fk": {
           "name": "environments_project_id_projects_id_fk",
@@ -826,6 +1459,15 @@
           "columnsFrom": ["project_id"],
           "columnsTo": ["id"],
           "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "environments_cell_id_cells_id_fk": {
+          "name": "environments_cell_id_cells_id_fk",
+          "tableFrom": "environments",
+          "tableTo": "cells",
+          "columnsFrom": ["cell_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
@@ -836,6 +1478,11 @@
           "nullsNotDistinct": false,
           "columns": ["seq"]
         },
+        "environments_pack_token_unique": {
+          "name": "environments_pack_token_unique",
+          "nullsNotDistinct": false,
+          "columns": ["pack_token"]
+        },
         "environments_project_id_name_unique": {
           "name": "environments_project_id_name_unique",
           "nullsNotDistinct": false,
@@ -844,6 +1491,10 @@
       },
       "policies": {},
       "checkConstraints": {
+        "environments_slot": {
+          "name": "environments_slot",
+          "value": "(\"environments\".\"cell_id\" is null) = (\"environments\".\"slot_port\" is null) and (\"environments\".\"cell_id\" is null) = (\"environments\".\"slot_uid\" is null)"
+        },
         "environments_drain_max_age_seconds_check": {
           "name": "environments_drain_max_age_seconds_check",
           "value": "\"environments\".\"drain_max_age_seconds\" > 0"
@@ -890,6 +1541,12 @@
         "response": {
           "name": "response",
           "type": "bytea",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },
@@ -1210,6 +1867,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "asset_head_id": {
+          "name": "asset_head_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
         }
       },
       "indexes": {},

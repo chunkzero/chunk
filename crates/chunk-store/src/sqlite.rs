@@ -54,12 +54,10 @@ pub struct SqliteStore {
 
 impl SqliteStore {
     /// Opens or initializes an environment database, retaining exclusive authority.
-    /// Existing schema declarations are recovered from the migration journal, and
-    /// older store formats are migrated in place.
+    /// Existing schema declarations are recovered from the migration journal.
     /// # Errors
     /// Fails if another backend is active, identity differs, format is unsupported,
-    /// or the path/SQLite database cannot be opened. The legacy document format
-    /// (`user_version` 1) requires an explicit schema-guided migration.
+    /// or the path/SQLite database cannot be opened.
     pub fn open(path: impl AsRef<Path>, environment: &str) -> Result<Self> {
         validate_environment(environment)?;
         let (path, writer_lock) = bootstrap::acquire_writer_lock(path.as_ref())?;

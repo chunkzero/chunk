@@ -155,103 +155,11 @@ fn deployments_cannot_declare_system_tables() {
     store
         .connection
         .execute(
-            "INSERT INTO _chunk_deployments (id, contract) VALUES (?1, ?2)",
+            "INSERT INTO _chunk_deployments (id, contract, module) VALUES (?1, ?2, x'')",
             [&deployment.id, &serde_json::to_string(&deployment).unwrap()],
         )
         .unwrap();
     assert!(matches!(store.deployments(), Err(Error::Corrupt(_))));
-}
-
-#[test]
-fn retained_formats_upgrade_without_losing_data_outcomes_or_retry_bindings() {
-    for version in [3, 4, 5, 6, 7, 8] {
-        let (directory, mut store) = open();
-        let path = directory.path().join("data.db");
-        let deployment = chunk_contract::Deployment {
-            contracts: chunk_contract::Contracts::default(),
-            contract_version: chunk_contract::CONTRACT_VERSION,
-            runtime_profile: chunk_contract::RuntimeProfile::WasmV1,
-            id: "old".into(),
-            module: b"\0asm".to_vec(),
-            tables: crate::tests::schema(),
-            functions: std::collections::BTreeMap::new(),
-        };
-        store.retain_deployment(&deployment).unwrap();
-        let outcome = store.commit(commit("committed", 1, vec![write("a", Some(json!({"coins": 7})))])).unwrap();
-        let context = RetryContext { deployment: "old".into(), timestamp: 123, seed: 456 };
-        store.prepare_operation(&operation("failed"), context.clone()).unwrap();
-        store
-            .connection
-            .execute_batch(
-                "DROP INDEX _chunk_index_70726f66696c6573_62795f636f696e73_636f696e73;
-                 DROP TABLE _chunk_indexes;
-                 DROP TABLE _chunk_work;
-                 DROP TABLE _chunk_applied;
-                 ALTER TABLE _chunk_deployments DROP COLUMN module;",
-            )
-            .unwrap();
-        if version < 8 {
-            store
-                .connection
-                .execute_batch(
-                    "DROP INDEX _chunk_operations_committed;
-                     ALTER TABLE _chunk_operations DROP COLUMN committed_at;
-                     ALTER TABLE _chunk_retry_contexts DROP COLUMN prepared_at;
-                     ALTER TABLE _chunk_jobs DROP COLUMN updated_at;",
-                )
-                .unwrap();
-        }
-        if version < 7 {
-            store
-                .connection
-                .execute_batch(
-                    "ALTER TABLE _chunk_metadata DROP COLUMN epoch;
-                     ALTER TABLE _chunk_metadata DROP COLUMN log_sequence;
-                     ALTER TABLE _chunk_metadata DROP COLUMN claim;
-                     DROP TABLE _chunk_log;",
-                )
-                .unwrap();
-        }
-        if version < 6 {
-            store.connection.execute_batch("DROP TABLE _chunk_jobs; DROP TABLE _chunk_job_wake;").unwrap();
-        }
-        if version < 5 {
-            store.connection.execute_batch("DROP TABLE _chunk_retired_deployments;").unwrap();
-        }
-        if version == 3 {
-            store.connection.execute_batch("DROP TABLE _chunk_retry_contexts;").unwrap();
-        }
-        store.connection.pragma_update(None, "user_version", version).unwrap();
-        drop(store);
-        // Formats before 11 kept no module, so the upgraded deployment loads once its module is stored.
-        let upgraded = crate::sqlite::bootstrap::open(&path, "local").unwrap();
-        upgraded.execute("UPDATE _chunk_deployments SET module = ?1", [&deployment.module]).unwrap();
-        drop(upgraded);
-
-        let mut store = SqliteStore::open(&path, "local").unwrap();
-        assert_eq!(store.epoch(), crate::Epoch(1));
-        assert!(store.jobs().unwrap().records.is_empty());
-        assert_eq!(store.deployments().unwrap(), vec![deployment.clone()]);
-        assert_eq!(store.outcome(&operation("committed")).unwrap(), Some(outcome.clone()));
-        let pending = store.pending_work().unwrap();
-        assert_eq!(pending.len(), 1);
-        store.run_work(pending[0].id, &mut |_, _, _| Err("no migrations".to_owned())).unwrap();
-        assert!(store.pending_work().unwrap().is_empty());
-        assert_eq!(store.snapshot().unwrap().scan_index(&by_coins()).unwrap()[0].1.value, json!({"coins": 7}));
-        assert_eq!(store.prepare_operation(&operation("failed"), context.clone()).unwrap(), context);
-        assert!(store.release_deployment("old").unwrap());
-        drop(store);
-
-        let mut store = SqliteStore::open(&path, "local").unwrap();
-        assert!(store.deployments().unwrap().is_empty());
-        assert!(matches!(store.install_deployment(&deployment), Err(Error::Invalid(_))));
-        assert_eq!(store.snapshot().unwrap().revision, outcome.revision);
-        assert_eq!(store.outcome(&operation("committed")).unwrap(), Some(outcome));
-        assert!(matches!(
-            store.prepare_operation(&operation("failed"), RetryContext { deployment: "new".into(), ..context }),
-            Err(Error::OperationMismatch)
-        ));
-    }
 }
 
 #[test]
@@ -272,7 +180,7 @@ fn obsolete_deployment_contracts_report_incompatible_state_without_changing_it()
         .to_string();
         store
             .connection
-            .execute("INSERT INTO _chunk_deployments (id, contract) VALUES ('old', ?1)", [&contract])
+            .execute("INSERT INTO _chunk_deployments (id, contract, module) VALUES ('old', ?1, x'')", [&contract])
             .unwrap();
         assert!(matches!(store.deployments(), Err(Error::Corrupt(message)) if message.contains("fresh local state")));
         let retained: String =
@@ -313,9 +221,9 @@ fn invalid_schemas_and_documents_fail_without_changing_storage() {
 }
 
 #[test]
-fn legacy_format_is_rejected_without_modifying_documents() {
+fn another_format_is_rejected_without_modifying_documents() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("legacy.db");
+    let path = directory.path().join("other.db");
     let connection = Connection::open(&path).unwrap();
     connection
         .execute_batch(

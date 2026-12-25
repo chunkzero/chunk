@@ -14,8 +14,8 @@
 //! - `epochs/{epoch}/segments/{first}-{last}.log`: entries `first..=last`.
 //!
 //! Every epoch starts with a snapshot, and a new snapshot replaces segments
-//! whenever the local log has a gap (writes made without replication or a store
-//! format migration) or after `snapshot_segments` segments or `snapshot_bytes`
+//! whenever the local log has a gap (writes made without replication)
+//! or after `snapshot_segments` segments or `snapshot_bytes`
 //! bytes of segments. Restore takes the newest epoch's latest snapshot, replays
 //! its later segments and continues under the next unused epoch. A writer
 //! checks for the next epoch's claim before and after each upload, on every
