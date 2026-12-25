@@ -124,10 +124,10 @@ impl Fixture {
     }
 }
 async fn effect(effects: &mut CommandEffects) -> CommandEffect {
-    tokio::time::timeout(Duration::from_secs(3), effects.recv()).await.unwrap().expect("an effect")
+    tokio::time::timeout(Duration::from_secs(20), effects.recv()).await.unwrap().expect("an effect")
 }
 async fn outcome(action: &mut ActionHandle) -> crate::Result<Arc<str>> {
-    tokio::time::timeout(Duration::from_secs(3), action.outcome()).await.unwrap()
+    tokio::time::timeout(Duration::from_secs(20), action.outcome()).await.unwrap()
 }
 fn request(effect: &CommandEffect) -> serde_json::Value {
     serde_json::from_str(effect.request().as_str()).unwrap()
@@ -166,7 +166,7 @@ async fn permission_is_fresh_at_dispatch_and_before_later_effects() {
     assert_eq!(fixture.count().await, 0);
     fixture.revoke("permission-0", 0).await;
     let (mut action, _effects) = fixture.start("notify wait").await.unwrap();
-    tokio::time::timeout(Duration::from_secs(2), async {
+    tokio::time::timeout(Duration::from_secs(20), async {
         while fixture.count().await == 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }

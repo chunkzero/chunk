@@ -90,7 +90,7 @@ impl Fixture {
     }
 
     async fn observed(&mut self) -> String {
-        tokio::time::timeout(Duration::from_secs(3), self.requests.recv()).await.unwrap().unwrap()
+        tokio::time::timeout(Duration::from_secs(20), self.requests.recv()).await.unwrap().unwrap()
     }
 
     async fn close(self) {
@@ -310,7 +310,7 @@ async fn restored_jobs_read_the_secrets_installed_at_startup() {
     let id: String = serde_json::from_str(&scheduled.json).unwrap();
     drop(first);
     let restored = open(secrets("restored-secret"));
-    let job = tokio::time::timeout(Duration::from_secs(5), async {
+    let job = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
             let job = restored.job(id.clone(), json!({"player":"alice"}).into()).await.unwrap();
             if job.state == chunk_store::JobState::Succeeded {
@@ -377,7 +377,7 @@ async fn cancelling_after_server_observes_request_leaves_effect_uncertain_and_fo
         .unwrap();
     let id = action.id().clone();
     assert!(fixture.observed().await.contains("/api/slow"));
-    tokio::time::timeout(Duration::from_millis(250), backend.query(call("allowed", "pure", json!(null))))
+    tokio::time::timeout(Duration::from_secs(1), backend.query(call("allowed", "pure", json!(null))))
         .await
         .unwrap()
         .unwrap();

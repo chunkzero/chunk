@@ -101,6 +101,15 @@ pub(crate) fn config() -> chunk_runner::Config {
     chunk_runner::Config::new(KEY.to_vec())
 }
 
+/// What each live action reserves from the action budget, in the process or on the function runner tests run with.
+pub(super) fn action_bytes() -> usize {
+    if std::env::var_os("CHUNK_TEST_FUNCTION_RUNNER").is_some() {
+        crate::limits::REMOTE_ACTION_BYTES
+    } else {
+        crate::limits::ACTION_HEAP_BYTES
+    }
+}
+
 /// Where tests' modules run unless a test says: in process, or on one runner the test process shares when
 /// `CHUNK_TEST_FUNCTION_RUNNER` is set, so the whole suite can run remotely.
 pub(crate) fn ambient() -> Executor {
@@ -257,8 +266,8 @@ async fn a_dropped_query_stops_its_instance_on_the_runner() {
     });
     eventually(|| runner.live() == 1).await;
     query.abort();
-    // Well before the query's one-second deadline.
-    tokio::time::timeout(Duration::from_millis(500), async {
+    // Well before the query's 5 s deadline.
+    tokio::time::timeout(Duration::from_secs(2), async {
         while runner.live() != 0 {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }

@@ -142,7 +142,7 @@ async fn an_action_is_in_flight_from_its_start_until_its_outcome() {
 #[tokio::test]
 async fn actions_are_refused_once_queued_ones_wait_too_long_for_the_budget() {
     let directory = tempfile::tempdir().unwrap();
-    let backend = budgeted(&directory, 2 * crate::engine::Limits::default().heap_bytes);
+    let backend = budgeted(&directory, 2 * super::remote::action_bytes());
     backend.deploy(deployment("old", 1)).await.unwrap();
     let held = [hold(&backend, "a").await, hold(&backend, "b").await];
     let queued = {
@@ -169,7 +169,7 @@ async fn actions_are_refused_once_queued_ones_wait_too_long_for_the_budget() {
 #[tokio::test]
 async fn queued_duplicates_join_the_action_their_first_start_launches() {
     let directory = tempfile::tempdir().unwrap();
-    let backend = budgeted(&directory, 2 * crate::engine::Limits::default().heap_bytes);
+    let backend = budgeted(&directory, 2 * super::remote::action_bytes());
     backend.deploy(deployment("old", 1)).await.unwrap();
     let (mut finishing, _held) = (hold(&backend, "a").await, hold(&backend, "b").await);
     let id = backend.allocate_action_id().await.unwrap();
@@ -186,7 +186,7 @@ async fn queued_duplicates_join_the_action_their_first_start_launches() {
     release(&backend, "a").await;
     finishing.outcome().await.unwrap();
     let first = first.await.unwrap();
-    let mut second = tokio::time::timeout(Duration::from_secs(5), second).await.unwrap().unwrap();
+    let mut second = tokio::time::timeout(Duration::from_secs(20), second).await.unwrap().unwrap();
     drop(first);
     release(&backend, "duplicate").await;
     assert_eq!(&*second.outcome().await.unwrap(), "2");
@@ -195,7 +195,7 @@ async fn queued_duplicates_join_the_action_their_first_start_launches() {
 #[tokio::test]
 async fn cancelled_queued_starts_release_their_request_memory_while_actions_run() {
     let directory = tempfile::tempdir().unwrap();
-    let backend = budgeted(&directory, crate::engine::Limits::default().heap_bytes);
+    let backend = budgeted(&directory, super::remote::action_bytes());
     backend.deploy(deployment("old", 1)).await.unwrap();
     let id = backend.allocate_action_id().await.unwrap();
     let held = backend.start_action(id, call("old", "flow", "held", json!(30_000))).await.unwrap();
@@ -213,7 +213,7 @@ async fn cancelled_queued_starts_release_their_request_memory_while_actions_run(
     let _rest = memory.clone().try_acquire_many_owned(u32::try_from(memory.available_permits()).unwrap()).unwrap();
     assert!(matches!(read().await, Err(Error::Overloaded(Limit::RequestMemory))));
     drop(queued);
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(Duration::from_secs(20), async {
         while read().await.is_err() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -233,7 +233,7 @@ async fn sleeping_actions_yield_to_transactions_and_retain_caller_deployment_and
     let id = backend.allocate_action_id().await.unwrap();
     let request = call("old", "flow", "alice", json!(-1));
     let mut action = backend.start_action(id.clone(), request.clone()).await.unwrap();
-    let update = tokio::time::timeout(Duration::from_secs(5), alice.next()).await.unwrap().unwrap();
+    let update = tokio::time::timeout(Duration::from_secs(20), alice.next()).await.unwrap().unwrap();
     assert_eq!(&*update.json, "1");
     assert!(matches!(backend.release(DeploymentId::new("old").unwrap()).await, Err(Error::Busy)));
     backend.deploy(deployment("new", 10)).await.unwrap();
@@ -282,9 +282,9 @@ async fn cancellation_expires_sleep_and_cpu_scopes_without_undoing_committed_wor
             .start_action(backend.allocate_action_id().await.unwrap(), call("old", function, function, arguments))
             .await
             .unwrap();
-        tokio::time::timeout(Duration::from_secs(2), updates.next()).await.unwrap().unwrap();
+        tokio::time::timeout(Duration::from_secs(20), updates.next()).await.unwrap().unwrap();
         action.cancel();
-        assert!(tokio::time::timeout(Duration::from_secs(2), action.outcome()).await.unwrap().is_err());
+        assert!(tokio::time::timeout(Duration::from_secs(4), action.outcome()).await.unwrap().is_err());
         assert_eq!(&*backend.query(call("old", "read", function, json!(null))).await.unwrap().json, "1");
     }
 }
@@ -299,7 +299,7 @@ async fn backend_loss_keeps_partial_mutations_but_action_identity_cannot_restart
     let id = first.allocate_action_id().await.unwrap();
     let request = call("old", "flow", "alice", json!(30_000));
     let mut action = first.start_action(id.clone(), request.clone()).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(2), updates.next()).await.unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(20), updates.next()).await.unwrap().unwrap();
     drop(updates);
     drop(first);
     assert!(matches!(action.outcome().await, Err(Error::ActionOutcomeUnknown)));

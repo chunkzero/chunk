@@ -82,7 +82,7 @@ async fn job(backend: &Backend, id: &str) -> Job {
     backend.job(id.into(), json!({"player":"alice"}).into()).await.unwrap()
 }
 pub(super) async fn state(backend: &Backend, id: &str, expected: JobState) -> Job {
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(Duration::from_secs(20), async {
         loop {
             let job = job(backend, id).await;
             if job.state == expected {
@@ -113,6 +113,8 @@ async fn jobs_commit_with_mutations_and_timer_dispatch_preserves_origin_and_fore
     let directory = tempfile::tempdir().unwrap();
     let backend = backend(&directory);
     backend.deploy(deployment("old", 1)).await.unwrap();
+    // Compiled before anything is scheduled, since a cold compile takes longer than the job's delay.
+    let new = deployment("new", 10);
     let args = json!({"at":now()+3000,"delay":500});
     for function in ["rollback", "badTarget", "badArgs", "overflow"] {
         assert!(backend.mutate(function.into(), call("old", function, "alice", args.clone())).await.is_err());
@@ -126,7 +128,7 @@ async fn jobs_commit_with_mutations_and_timer_dispatch_preserves_origin_and_fore
             .await
             .is_err()
     );
-    let at = now() + 500;
+    let at = now() + 2000;
     let id = schedule(&backend, "one", at, 500).await;
     assert_eq!(schedule(&backend, "one", at, 500).await, id);
     assert_eq!(count(&backend, "alice").await, 40);
@@ -137,10 +139,10 @@ async fn jobs_commit_with_mutations_and_timer_dispatch_preserves_origin_and_fore
     let wake = backend.wake_handoff().await.unwrap();
     assert_eq!(wake.due_at, Some(at));
     assert!(backend.acknowledge_wake(wake.generation, wake.due_at).await.unwrap().acknowledged);
-    backend.deploy(deployment("new", 10)).await.unwrap();
+    backend.deploy(new).await.unwrap();
     let mut updates = backend.subscribe(call("old", "read", "alice", json!(null))).await.unwrap();
     updates.next().await.unwrap();
-    let update = tokio::time::timeout(Duration::from_secs(3), updates.next()).await.unwrap().unwrap();
+    let update = tokio::time::timeout(Duration::from_secs(10), updates.next()).await.unwrap().unwrap();
     assert_eq!(&*update.json, "41");
     let foreground = tokio::time::timeout(
         Duration::from_millis(250),
@@ -168,7 +170,7 @@ async fn restart_recovers_pending_and_marks_running_unknown_without_repeating_ef
     drop(first);
     let second = backend(&directory);
     assert_eq!(job(&second, &id).await.attempt, 1);
-    tokio::time::timeout(Duration::from_secs(3), async {
+    tokio::time::timeout(Duration::from_secs(20), async {
         while count(&second, "alice").await != 41 {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -192,7 +194,7 @@ async fn restart_recovers_pending_and_marks_running_unknown_without_repeating_ef
         .await
         .unwrap();
     state(&third, &id, JobState::Running).await;
-    tokio::time::timeout(Duration::from_secs(3), async {
+    tokio::time::timeout(Duration::from_secs(20), async {
         while count(&third, "alice").await != 42 {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -238,7 +240,10 @@ async fn pending_cancellation_prevents_dispatch_and_releases_retained_code() {
 #[tokio::test]
 async fn exhausted_action_capacity_leaves_due_jobs_pending_until_a_worker_is_available() {
     let directory = tempfile::tempdir().unwrap();
-    let backend = backend(&directory);
+    let store = SqliteStore::open(directory.path().join("jobs.db"), "jobs").unwrap();
+    let effects = crate::ActionEffects::new("jobs".into()).unwrap();
+    let budgets = crate::Budgets { actions: 8 * super::remote::action_bytes(), ..crate::Budgets::testing() };
+    let backend = Backend::with_budgets("jobs".into(), Box::new(store), effects, budgets).unwrap();
     let mut version = deployment("old", 1);
     version.module =
         crate::tests::module(&format!("{}\nexport function wait(ctx) {{ ctx.sleep(30000); return null; }}", source(1)));

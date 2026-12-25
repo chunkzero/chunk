@@ -118,6 +118,15 @@ impl Driver {
         }
     }
 
+    /// Handles events until `operation` is prepared and waits for a worker.
+    fn prepared(&mut self, operation: &str) {
+        while self.state(operation) != Some(State::Ready) {
+            let event = self.incoming.blocking_recv().expect("actor events");
+            assert!(!matches!(event, Event::Evaluated(_)), "executed before a worker was free");
+            self.handle(event);
+        }
+    }
+
     /// Delivers the held result of `operation`, waiting for it if needed.
     fn deliver(&mut self, operation: &str) {
         let index = loop {
@@ -166,9 +175,9 @@ fn conflicting_executions_rerun_while_independent_ones_commit_and_a_hot_key_hold
     driver.register();
     let mut replies: Vec<_> = ["a", "b", "c"].map(|name| driver.mutate(name, "bump", json!({"id": "p"}))).into();
     let mut independent = driver.mutate("d", "bump", json!({"id": "q"}));
-    // All three read p at the same snapshot; d waits for a worker.
+    // All three read p at the same snapshot; d waits for a worker once it is prepared.
     driver.execute(3);
-    assert_eq!(driver.state("d"), Some(State::Ready));
+    driver.prepared("d");
     driver.deliver("a");
     assert_eq!(driver.state("a"), Some(State::Staged));
     // b read p before a staged, so it runs again, alone in the contended lane.

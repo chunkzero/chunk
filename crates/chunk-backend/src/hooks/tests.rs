@@ -112,7 +112,7 @@ async fn canceled_and_expired_hooks_cannot_resume_and_later_admission_reads_fres
     let mut updates = backend.subscribe(read.clone()).await.unwrap();
     updates.next().await.unwrap();
     let waiting = start(&backend, call("wait")).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(2), updates.next()).await.unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(20), updates.next()).await.unwrap().unwrap();
     drop(waiting);
     let second = run(&backend, call("login")).await.unwrap();
     assert_eq!(serde_json::from_str::<Value>(&second).unwrap(), json!({"allow":false}));

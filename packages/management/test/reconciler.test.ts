@@ -521,13 +521,15 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
     } finally {
       hooks.start = undefined;
     }
-    expect(boots.get(name)).toBe(1);
+    // The new leader may already have removed the machine, and then the superseded start boots nothing.
+    const booted = boots.get(name) ?? 0;
+    expect(booted).toBeLessThanOrEqual(1);
     expect((await env.client.ensureCapacity(request)).capacity).toMatchObject({
       state: CapacityState.FAILED,
       message: "the JVM machine exited",
     });
     await pass();
-    expect(boots.get(name)).toBe(1);
+    expect(boots.get(name) ?? 0).toBe(booted);
     expect(machines.has(name)).toBe(false);
     env.close();
   });
