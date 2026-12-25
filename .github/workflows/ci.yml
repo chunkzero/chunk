@@ -83,6 +83,11 @@ jobs:
 
   jvm:
     if: ${{ !github.event.pull_request.draft }}
+    # The consumer builds take as long as the rest, so they run beside it on their own runner.
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [build, consumers]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -90,7 +95,10 @@ jobs:
       - name: Install pinned Rust toolchain before parallel Gradle tasks
         run: rustup toolchain install --no-self-update
       # Its own cache: it builds chunk-cli and chunk-codegen with other features than the rust job's workspace build.
+      # The build leg compiles a superset of the consumers leg's crates, so it alone saves.
       - uses: ./.github/actions/rust-cache
+        with:
+          save: ${{ matrix.check == 'build' }}
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -109,14 +117,18 @@ jobs:
             notifications
             jdks
       - run: cargo build -p chunk-cli
-      - run: ./gradlew build
-      - run: examples/local/gradlew build --no-daemon
-      - run: examples/arena/gradlew test --no-daemon
-      - run: python3 scripts/check-consumers.py target/debug/chunk
+      - if: matrix.check == 'build'
+        run: ./gradlew build
+      - if: matrix.check == 'build'
+        run: examples/local/gradlew build --no-daemon
+      - if: matrix.check == 'build'
+        run: examples/arena/gradlew test --no-daemon
+      - if: matrix.check == 'consumers'
+        run: python3 scripts/check-consumers.py target/debug/chunk
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: jvm-test-results
+          name: jvm-test-results-${{ matrix.check }}
           path: jvm/**/build/test-results/test/*.xml
           if-no-files-found: ignore
           retention-days: 7
