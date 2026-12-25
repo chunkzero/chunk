@@ -296,7 +296,7 @@ fn publish(root: &Path, status: u8) -> std::path::PathBuf {
          [local.profiles.small]\nmemory_mib=512\nmax_sessions=2\n",
     )
     .unwrap();
-    fs::write(project.join("apps/lobby/app.toml"), "").unwrap();
+    fs::write(project.join("apps/lobby/app.ts"), "export default defineApp({id:'lobby'});").unwrap();
     fs::write(project.join("apps/lobby/build.gradle.kts"), "").unwrap();
     let source = format!(
         "export function status() {{ return {status}; }}\n\
@@ -305,7 +305,7 @@ fn publish(root: &Path, status: u8) -> std::path::PathBuf {
          export function wait(ctx) {{ ctx.sleep(30000); return null; }}"
     );
     fs::write(backend.join("backend.wasm"), crate::tests::module(&source)).unwrap();
-    fs::write(backend.join("contract.json"), r#"{"contract_version":3,"runtime_profile":"wasm_v1","tables":{},"functions":{"status":{"kind":"query","visibility":"public","export":"status","arguments":{"type":"null"},"result":{"type":"integer"}},"hold":{"kind":"mutation","visibility":"public","export":"hold","arguments":{"type":"object","fields":{"at":{"schema":{"type":"integer"}}}},"result":{"type":"string"}},"flow":{"kind":"action","visibility":"internal","export":"flow","arguments":{"type":"null"},"result":{"type":"null"}},"wait":{"kind":"action","visibility":"public","export":"wait","arguments":{"type":"null"},"result":{"type":"null"}}}}"#).unwrap();
+    fs::write(backend.join("contract.json"), r#"{"contract_version":3,"runtime_profile":"wasm_v1","tables":{},"functions":{"status":{"kind":"query","visibility":"public","export":"status","arguments":{"type":"null"},"result":{"type":"integer"}},"hold":{"kind":"mutation","visibility":"public","export":"hold","arguments":{"type":"object","fields":{"at":{"schema":{"type":"integer"}}}},"result":{"type":"string"}},"flow":{"kind":"action","visibility":"internal","export":"flow","arguments":{"type":"null"},"result":{"type":"null"}},"wait":{"kind":"action","visibility":"public","export":"wait","arguments":{"type":"null"},"result":{"type":"null"}}},"domains":{"version":1,"scopes":{"":{"parent":null},"lobby":{"parent":""}},"apps":{"lobby":"lobby"},"hooks":{}}}"#).unwrap();
     let mut jar = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let class = vec![0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 69, 1];
     for (name, bytes) in [

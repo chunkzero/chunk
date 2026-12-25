@@ -195,7 +195,10 @@ class ChunkPluginTest {
                     descriptor().getAsJsonArray("apps")[0].asJsonObject["jar"].asString,
                 ).toFile()
         val before = executable.readBytes().toList()
-        write("apps/lobby/app.toml", "[sessions.default]\nmachine_profile = 'large'\ncapacity = 32")
+        write(
+            "apps/lobby/app.ts",
+            "export default defineApp({id:'lobby',implementations:{default:{runtime:{maxPlayers:32}}}});",
+        )
         run("chunkArtifacts")
         assertEquals(before, executable.readBytes().toList())
         assertSessionRegistries(descriptor())
@@ -671,11 +674,11 @@ class ChunkPluginTest {
             with (root / 'calls.txt').open('a') as log:
                 log.write(command + (' ' + target if target else '') + '\n')
             if command == 'inspect':
-                apps = sorted(path.parent.name for path in root.glob('apps/*/app.toml'))
+                apps = sorted(path.parent.name for path in root.glob('apps/*/app.ts'))
                 print(json.dumps({'version': 1, 'apps': [
                     {'id': app, 'directory': 'apps/' + app, 'gradle_project': ':apps:' + app,
                      'sessions': {'default': {'machine_profile': 'large', 'capacity': 32}}
-                     if (root / 'apps' / app / 'app.toml').read_text().strip() else {}}
+                     if 'implementations' in (root / 'apps' / app / 'app.ts').read_text() else {}}
                     for app in apps]}))
             elif command == 'gen':
                 output = pathlib.Path(sys.argv[sys.argv.index('--output') + 1])
@@ -714,7 +717,7 @@ class ChunkPluginTest {
         kotlin: Boolean = false,
         toolchain: String = "java { toolchain.languageVersion = JavaLanguageVersion.of(25) }",
     ) {
-        write("apps/$id/app.toml", "")
+        write("apps/$id/app.ts", "export default defineApp({id:'$id'});")
         val kotlinPlugin = if (kotlin) "id(\"org.jetbrains.kotlin.jvm\")" else ""
         write(
             "apps/$id/build.gradle.kts",

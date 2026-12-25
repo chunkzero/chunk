@@ -99,7 +99,7 @@ impl DomainEntries {
         writeln!(
             source,
             "if(!{predicate}({value})) throw new Error({});",
-            quote(format!("{} requires a {predicate} declaration", module.path.display()))
+            quote(format!("{} requires a {predicate} declaration", module.namespace))
         )
         .map_err(error)?;
         for descriptors in &mut self.descriptors {

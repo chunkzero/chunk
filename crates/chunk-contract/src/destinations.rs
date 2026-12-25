@@ -73,7 +73,6 @@ impl DestinationManifest {
         let mut names = BTreeSet::new();
         let mut keys = BTreeSet::new();
         for (id, policy) in &self.entries {
-            let legacy = id.strip_prefix("shared/destinations/").is_some_and(identifier);
             let local = id.strip_prefix("apps/").and_then(|path| path.split_once("/destinations/")).is_some_and(
                 |(app, key)| {
                     identifier(app)
@@ -81,7 +80,7 @@ impl DestinationManifest {
                         && policy.destination.session_type.split_once('/').is_some_and(|(owner, _)| owner == app)
                 },
             );
-            if !(legacy || local) || !names.insert(id.to_ascii_lowercase()) {
+            if !local || !names.insert(id.to_ascii_lowercase()) {
                 return Err("invalid destination declaration identity");
             }
             policy.destination.validate()?;

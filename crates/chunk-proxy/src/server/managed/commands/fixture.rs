@@ -205,7 +205,7 @@ impl Fixture {
             },
             state,
             output: receiver,
-            manifest: Some(manifest),
+            manifest,
             origin: None,
             catalog: None,
             descriptors: BTreeMap::new(),

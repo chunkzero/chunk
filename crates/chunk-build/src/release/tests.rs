@@ -29,9 +29,10 @@ impl Fixture {
         fs::write(project.join(".env"), b"PRIVATE_TOKEN=secret").unwrap();
         for app in ["arena", "lobby"] {
             fs::create_dir_all(project.join(format!("apps/{app}/assets"))).unwrap();
+            let runtime = if app == "arena" { ",runtime:{maxPlayers:8}" } else { "" };
             fs::write(
-                project.join(format!("apps/{app}/app.toml")),
-                if app == "arena" { "[runtime]\ncapacity=8\n" } else { "" },
+                project.join(format!("apps/{app}/app.ts")),
+                format!("export default defineApp({{id:'{app}'{runtime}}});"),
             )
             .unwrap();
             fs::write(project.join(format!("apps/{app}/build.gradle.kts")), "").unwrap();
@@ -41,7 +42,7 @@ impl Fixture {
         write_jar(&root.path().join("library.jar"), &[("sample/Library.class", class(21, 1))]);
         write_jar(&root.path().join("generated.jar"), &[("generated/BackendTypes.class", class(21, 1))]);
         fs::write(backend.join("backend.wasm"), b"\0asm\x01\0\0\0").unwrap();
-        fs::write(backend.join("contract.json"), br#"{"contract_version":3,"runtime_profile":"wasm_v1","tables":{},"functions":{"status":{"kind":"query","visibility":"public","export":"status","arguments":{"type":"null"},"result":{"type":"integer"}}}}"#).unwrap();
+        fs::write(backend.join("contract.json"), br#"{"contract_version":3,"runtime_profile":"wasm_v1","tables":{},"functions":{"status":{"kind":"query","visibility":"public","export":"status","arguments":{"type":"null"},"result":{"type":"integer"}}},"domains":{"version":1,"scopes":{"":{"parent":null},"arena":{"parent":""},"lobby":{"parent":""}},"apps":{"arena":"arena","lobby":"lobby"},"hooks":{}}}"#).unwrap();
         fs::create_dir_all(backend.join(".sdk")).unwrap();
         fs::write(backend.join(".sdk/cache"), b"build cache").unwrap();
         let descriptor = json!({
@@ -215,8 +216,13 @@ fn deployment_requirements_change_the_release_without_changing_the_jar() {
     let mut source = fs::read_to_string(&config).unwrap();
     source.push_str("\n[local.profiles.large]\nmemory_mib=1024\nmax_sessions=1\n");
     fs::write(config, source).unwrap();
-    let app = fixture.inputs.project.join("apps/lobby/app.toml");
-    fs::write(&app, "[sessions.default]\nmachine_profile='large'\ncapacity=32\nwarm=2\none_session=true\n").unwrap();
+    let app = fixture.inputs.project.join("apps/lobby/app.ts");
+    let declare = |id: &str, runtime: &str| {
+        let source =
+            format!("export default defineApp({{id:'lobby',implementations:{{{id}:{{runtime:{{{runtime}}}}}}}}});");
+        fs::write(&app, source).unwrap();
+    };
+    declare("default", "machineProfile:'large',maxPlayers:32,warm:2,oneSession:true");
     let changed = fixture.publish().unwrap();
     assert_ne!(initial.id, changed.id);
     for (before, after) in initial.apps.iter().zip(&changed.apps) {
@@ -228,13 +234,13 @@ fn deployment_requirements_change_the_release_without_changing_the_jar() {
     assert_eq!(lobby.sessions["default"].capacity, 32);
     assert_eq!(lobby.sessions["default"].warm, 2);
     assert!(lobby.sessions["default"].one_session);
-    fs::write(&app, "[sessions.default]\ncapacity=8\n").unwrap();
+    declare("default", "maxPlayers:8");
     let inherited = fixture.publish().unwrap();
     let lobby = inherited.apps.iter().find(|app| app.id == "lobby").unwrap();
     assert_eq!(lobby.sessions["default"].machine_profile, "small");
     assert_eq!(lobby.sessions["default"].capacity, 8);
-    fs::write(app, "[sessions.unknown]\ncapacity=8\n").unwrap();
-    assert!(fixture.publish().err().unwrap().to_string().contains("unknown session type"));
+    declare("unknown", "maxPlayers:8");
+    assert!(fixture.publish().err().unwrap().to_string().contains("exactly match"));
 }
 
 #[test]
@@ -358,13 +364,13 @@ fn domains_are_pinned_in_release_identity_and_stale_bindings_require_recompilati
         fs::write(directory.join("scope.ts"), "export default defineScope({});").unwrap();
     };
     scope("games");
-    assert!(fixture.publish().err().unwrap().to_string().contains("missing the project's domain manifest"));
+    assert!(fixture.publish().err().unwrap().to_string().contains("no longer matches the project"));
     let contract_path = fixture.inputs.backend.join("contract.json");
     let mut contract: Value = serde_json::from_slice(&fs::read(&contract_path).unwrap()).unwrap();
     contract["domains"] = json!({
         "version": 1,
-        "scopes": {"": {"parent": null}, "games": {"parent": ""}},
-        "apps": {"lobby": "", "arena": ""},
+        "scopes": {"": {"parent": null}, "arena": {"parent": ""}, "games": {"parent": ""}, "lobby": {"parent": ""}},
+        "apps": {"arena": "arena", "lobby": "lobby"},
         "hooks": {}
     });
     fs::write(&contract_path, serde_json::to_vec(&contract).unwrap()).unwrap();
@@ -422,7 +428,7 @@ fn destination_policies_are_pinned_to_the_published_session_catalog() {
     let fixture = Fixture::new();
     let path = fixture.inputs.backend.join("contract.json");
     let mut contract: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    contract["destinations"] = json!({"version":1,"entries":{"shared/destinations/lobby":{
+    contract["destinations"] = json!({"version":1,"entries":{"apps/lobby/destinations/lobby":{
         "destination":{"key":"main","session_type":"lobby/default","machine_profile":"small"},
         "overflow":"replicate","empty_timeout_seconds":60
     }}});
@@ -430,12 +436,12 @@ fn destination_policies_are_pinned_to_the_published_session_catalog() {
     let release = fixture.publish().unwrap();
     let bundle: Value = serde_json::from_slice(&fs::read(release.directory.join("backend.json")).unwrap()).unwrap();
     assert_eq!(bundle["destinations"], contract["destinations"]);
-    contract["destinations"]["entries"]["shared/destinations/lobby"]["empty_timeout_seconds"] = json!(120);
+    contract["destinations"]["entries"]["apps/lobby/destinations/lobby"]["empty_timeout_seconds"] = json!(120);
     fs::write(&path, serde_json::to_vec(&contract).unwrap()).unwrap();
     assert_ne!(fixture.publish().unwrap().id, release.id);
     for (field, value) in [("session_type", "lobby/missing"), ("machine_profile", "large")] {
         let mut invalid = contract.clone();
-        invalid["destinations"]["entries"]["shared/destinations/lobby"]["destination"][field] = json!(value);
+        invalid["destinations"]["entries"]["apps/lobby/destinations/lobby"]["destination"][field] = json!(value);
         fs::write(&path, serde_json::to_vec(&invalid).unwrap()).unwrap();
         assert!(fixture.publish().is_err());
     }
@@ -502,21 +508,18 @@ fn destination_only_profiles_are_validated_and_participate_in_release_identity()
 }
 
 #[test]
-fn authored_apps_require_compiled_policy_and_an_exact_implementation_catalog() {
+fn apps_require_compiled_policy_and_an_exact_implementation_catalog() {
     let mut fixture = Fixture::new();
-    let directory = fixture.inputs.project.join("apps/lobby");
-    fs::remove_file(directory.join("app.toml")).unwrap();
-    let declaration = "import {defineApp} from '#chunk'; export default defineApp({id:'lobby'});";
-    fs::write(directory.join("app.ts"), declaration).unwrap();
-    assert!(fixture.publish().err().unwrap().to_string().contains("missing the project's domain manifest"));
     let contract_path = fixture.inputs.backend.join("contract.json");
-    let mut contract: Value = serde_json::from_slice(&fs::read(&contract_path).unwrap()).unwrap();
-    contract["domains"] = json!({
-        "version":1,"scopes":{"":{"parent":null},"lobby":{"parent":""}},
-        "apps":{"lobby":"lobby","arena":""},"hooks":{}
-    });
+    let original = fs::read(&contract_path).unwrap();
+    let mut contract: Value = serde_json::from_slice(&original).unwrap();
+    contract.as_object_mut().unwrap().remove("domains");
     fs::write(&contract_path, serde_json::to_vec(&contract).unwrap()).unwrap();
+    assert!(fixture.publish().err().unwrap().to_string().contains("missing the project's domain manifest"));
+    fs::write(&contract_path, original).unwrap();
     fixture.publish().unwrap();
+    let directory = fixture.inputs.project.join("apps/lobby");
+    let declaration = "export default defineApp({id:'lobby'});";
     fs::write(directory.join("app.ts"), declaration.replace("id:'lobby'", "id:'lobby',implementations:{other:{}}"))
         .unwrap();
     assert!(fixture.publish().err().unwrap().to_string().contains("exactly match"));

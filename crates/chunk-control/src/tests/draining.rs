@@ -154,7 +154,7 @@ async fn a_player_reconnects_to_the_session_they_left_on_a_draining_release() {
     let mut fixture = Fixture::new();
     fixture.release.contracts.destinations = Some(
         serde_json::from_value(serde_json::json!({
-            "version":1,"entries":{"shared/destinations/lobby":{
+            "version":1,"entries":{"apps/bridge/destinations/lobby":{
                 "destination":{"key":"lobby","session_type":"bridge/default","machine_profile":"local"},
                 "overflow":"reject","empty_timeout_seconds":1
             }}

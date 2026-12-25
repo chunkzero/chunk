@@ -1,15 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { isDestination } from "../src/destinations.ts";
-import { defineDestination } from "../src/index.ts";
+import { defineDestination } from "../src/destinations.ts";
 
 const target = { key: "main", session_type: "lobby/default", machine_profile: "local" };
 
 test("destinations freeze a plain routing target and bounded immutable pool policy", () => {
   const pool = defineDestination(target);
-  assert.equal(isDestination(pool), true);
-  assert.equal(isDestination(pool.destination), false);
   assert.deepEqual(pool.destination, target);
   assert.deepEqual(pool.contract, { destination: target, overflow: "replicate", empty_timeout_seconds: 60 });
   assert.throws(() => {

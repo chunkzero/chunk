@@ -32,9 +32,9 @@ fn manifest(app: &str) -> Value {
         "scopes": {"": {"parent": null}, "games": {"parent": ""}, format!("games/{app}"): {"parent": "games"}},
         "apps": {app: format!("games/{app}")},
         "hooks": {
-            "shared/domains/hooks/route": hook("player.route", "route"),
-            "shared/domains/hooks/login": hook("player.login", "login"),
-            "shared/domains/hooks/before": hook("player.beforeMove", "before"),
+            "scopes/hooks/route": hook("player.route", "route"),
+            "scopes/hooks/login": hook("player.login", "login"),
+            "scopes/hooks/before": hook("player.beforeMove", "before"),
         },
     })
 }

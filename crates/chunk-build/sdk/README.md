@@ -469,9 +469,6 @@ the [Gradle plugin](../../../jvm/gradle-plugin/README.md#session-methods). A com
 `ctx.session.call(population, {})`, which targets the session the player was in when the command started. The method
 runs on that session's tick thread. A lost reply leaves its effect unknown, and nothing retries it automatically.
 
-Destinations that do not belong to an app can be declared with
-`defineDestination({ key, session_type, machine_profile })` as named exports of `server/destinations.ts`.
-
 ## Developing the SDK
 
 From the repository root, `pnpm exec tsc --project crates/chunk-build/sdk/tsconfig.json` type-checks the SDK, including

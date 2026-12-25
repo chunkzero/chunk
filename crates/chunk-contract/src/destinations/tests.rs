@@ -4,11 +4,11 @@ use serde_json::json;
 #[test]
 fn identities_and_catalog_bindings_are_immutable_and_versioned() {
     let manifest: DestinationManifest=serde_json::from_value(json!({"version":1,"entries":{
-        "shared/destinations/main":{"destination":{"key":"main","session_type":"lobby/default","machine_profile":"local"},"overflow":"reject","empty_timeout_seconds":60}
+        "apps/lobby/destinations/main":{"destination":{"key":"main","session_type":"lobby/default","machine_profile":"local"},"overflow":"reject","empty_timeout_seconds":60}
     }})).unwrap();
     manifest.validate().unwrap();
     let mut duplicate = manifest.clone();
-    duplicate.entries.insert("shared/destinations/other".into(), manifest.entries.values().next().unwrap().clone());
+    duplicate.entries.insert("apps/lobby/destinations/other".into(), manifest.entries.values().next().unwrap().clone());
     assert!(duplicate.validate().is_err());
     let mut changed = manifest.clone();
     changed.version = 2;
@@ -20,6 +20,6 @@ fn identities_and_catalog_bindings_are_immutable_and_versioned() {
     changed.entries.values_mut().next().unwrap().destination.machine_profile = "other".into();
     assert!(changed.validate_apps(&apps).is_err());
     let mut unsupported = serde_json::to_value(manifest).unwrap();
-    unsupported["entries"]["shared/destinations/main"]["parameters"] = json!({"map":"other"});
+    unsupported["entries"]["apps/lobby/destinations/main"]["parameters"] = json!({"map":"other"});
     assert!(serde_json::from_value::<DestinationManifest>(unsupported).is_err());
 }

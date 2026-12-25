@@ -82,14 +82,6 @@ pub(crate) fn compile_journal(
     {
         return Err(io::Error::other("session configuration references an undiscovered app"));
     }
-    if let Some(destinations) = &contract.contracts.destinations
-        && destinations.entries.values().any(|policy| {
-            let app = policy.destination.session_type.split('/').next().unwrap_or_default();
-            !apps.iter().any(|candidate| candidate.id == app)
-        })
-    {
-        return Err(io::Error::other("destination references an undiscovered app"));
-    }
     fs::write(staging.path().join("contract.json"), serde_json::to_vec(&contract).map_err(io::Error::other)?)?;
     fs::write(staging.path().join("backend.wasm"), wasm)?;
     for name in ["backend.wasm", "contract.json"] {

@@ -1,16 +1,18 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use chunk_proto::sync::v1::{
-    self as sync, CallResponse, ManifestResult, SubscribeRequest, Update, call_response,
+    self as sync, CallResponse, ManifestResult, PrepareResult, SessionDemand, SubscribeRequest, Update, call_response,
     core_server::{Core, CoreServer},
     error::Code,
 };
+use serde_json::json;
 use tokio_stream::wrappers::{ReceiverStream, TcpListenerStream};
 use tonic::Response;
 
 use super::*;
 
-/// A fake core whose deployment declares no domain manifest, so its legacy `shared/proxy/*` queries answer.
+/// A fake core whose `example` deployment has root ping, login and routing hooks, and whose `bare` one declares no
+/// domain manifest.
 #[derive(Clone, Default)]
 struct Hooks {
     mode: Arc<AtomicUsize>,
@@ -20,30 +22,42 @@ struct Hooks {
 
 impl Hooks {
     fn run(&self, call: &CallRequest) -> Result<Vec<u8>, sync::Error> {
-        assert_eq!(call.deployment, "example");
         assert!(call.stream.is_empty() && call.caller.is_none());
         if call.method == "chunk:manifest" {
-            return Ok(ManifestResult { deployment: call.deployment.clone(), manifest_json: vec![] }.encode_to_vec());
+            let manifest = json!({
+                "version": 1, "apps": {"lobby": ""}, "scopes": {"": {"parent": null}},
+                "hooks": {
+                    "scopes/hooks/status": {"domain": "", "event": "server.ping", "export": "status"},
+                    "scopes/hooks/admit": {"domain": "", "event": "player.login", "export": "admit"},
+                    "scopes/hooks/route": {"domain": "", "event": "player.route", "export": "route"}
+                }
+            });
+            let manifest_json = if call.deployment == "bare" { vec![] } else { serde_json::to_vec(&manifest).unwrap() };
+            return Ok(ManifestResult { deployment: call.deployment.clone(), manifest_json }.encode_to_vec());
         }
-        assert!(call.operation_id.is_empty());
+        if call.method == "chunk:prepare" {
+            return Ok(PrepareResult { operation_id: "prepared".into() }.encode_to_vec());
+        }
+        assert_eq!(call.deployment, "example");
+        assert_eq!(call.operation_id, "prepared");
         let failed = |message: &str| Err(sync::Error { code: Code::Unavailable.into(), message: message.into() });
         let result = match call.method.as_str() {
-            "shared/proxy/status" => {
+            "scopes/hooks/status" => {
                 self.status.fetch_add(1, Ordering::SeqCst);
                 if self.mode.load(Ordering::SeqCst) == 1 {
                     return failed("offline");
                 }
                 json!({"motd": "Live backend", "online": 2, "max": 16})
             }
-            "shared/proxy/admit" => {
+            "scopes/hooks/admit" => {
                 if self.mode.load(Ordering::SeqCst) == 2 {
                     return failed("hook deadline");
                 }
                 json!({"allow": self.mode.load(Ordering::SeqCst) == 0, "reason": "Closed"})
             }
-            "shared/proxy/route" => {
+            "scopes/hooks/route" => {
                 self.routes.fetch_add(1, Ordering::SeqCst);
-                json!({"key": "lobby", "session_type": "lobby", "machine_profile": "local"})
+                json!({"key": "lobby", "session_type": "lobby/default", "machine_profile": "local"})
             }
             _ => panic!("unexpected hook"),
         };
@@ -102,6 +116,10 @@ async fn status_is_live_and_failed_admission_never_routes() {
     assert!(route(&platform).await.is_err());
     assert_eq!(hooks.status.load(Ordering::SeqCst), 2);
     assert_eq!(hooks.routes.load(Ordering::SeqCst), 2);
+    let bare = platform.bind("bare");
+    assert!(route(&bare).await.unwrap_err().to_string().contains("no domain manifest"));
+    let unavailable = bare.status("localhost").await.unwrap();
+    assert!(String::from_utf8_lossy(&unavailable).contains("temporarily unavailable"));
     server.abort();
     let _ = server.await;
 }

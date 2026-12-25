@@ -44,6 +44,13 @@ pub(crate) fn discover(root: &Path, require_sources: bool) -> io::Result<Invento
     let mut inventory =
         Inventory { scopes: BTreeMap::from([(String::new(), DomainScope { parent: None })]), ..Inventory::default() };
     collect(root, &root.join("apps"), "", &mut inventory, 0, require_sources)?;
+    inventory.apps.sort_by(|left, right| left.id.cmp(&right.id));
+    let mut ids = BTreeSet::new();
+    for app in &inventory.apps {
+        if !ids.insert(app.id.to_ascii_lowercase()) {
+            return Err(invalid(&root.join(&app.directory), "app IDs must be unique and must not differ only by case"));
+        }
+    }
     Ok(inventory)
 }
 
@@ -62,8 +69,8 @@ fn collect(
     let app_path = directory.join("app.ts");
     let has_scope = fs::symlink_metadata(&scope_path).is_ok();
     let has_app = fs::symlink_metadata(&app_path).is_ok();
-    if has_app && (relative.is_empty() || directory.join("app.toml").exists()) {
-        return Err(invalid(&app_path, "app.ts requires an app subdirectory and cannot coexist with app.toml"));
+    if has_app && relative.is_empty() {
+        return Err(invalid(&app_path, "app.ts requires an app subdirectory"));
     }
     if has_scope || has_app {
         register_scope(directory, relative, inventory)?;
@@ -109,10 +116,6 @@ fn collect(
             worlds: declaration.worlds,
             packs: declaration.packs,
         });
-    }
-    // A legacy app is a leaf; its source/build directories are not new app roots.
-    if directory.join("app.toml").exists() {
-        return Ok(());
     }
     for child in children(directory, "app", |name| {
         ["node_modules", "_generated", "build", "src", "server"].contains(&name) || name.starts_with('.')

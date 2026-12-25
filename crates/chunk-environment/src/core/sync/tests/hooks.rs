@@ -3,7 +3,7 @@
 use super::*;
 use chunk_proto::sync::v1::PrepareResult;
 
-const WAIT: &str = "shared/domains/hooks/wait";
+const WAIT: &str = "scopes/hooks/wait";
 
 /// The fixture's deployment as `hooks`, with `domain.enter` hook `wait`, which adds 1 twice with a second between.
 fn hooks() -> Deployment {

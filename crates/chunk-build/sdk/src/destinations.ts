@@ -1,13 +1,11 @@
 import { freeze } from "./validators.ts";
 import type { Destination } from "./validators.ts";
 
-const definition = Symbol.for("@chunk/destination");
 export interface DestinationOptions extends Destination {
   readonly overflow?: "replicate" | "reject";
   readonly emptyTimeoutSeconds?: number;
 }
 export interface DestinationDefinition {
-  readonly [definition]: true;
   readonly destination: Readonly<Destination>;
   readonly contract: {
     readonly destination: Readonly<Destination>;
@@ -46,12 +44,7 @@ export function defineDestination(options: DestinationOptions): DestinationDefin
   }
   const destination = { key, session_type, machine_profile };
   return freeze({
-    [definition]: true as const,
     destination,
     contract: { destination, overflow, empty_timeout_seconds: emptyTimeoutSeconds },
   });
-}
-
-export function isDestination(value: unknown): value is DestinationDefinition {
-  return value !== null && typeof value === "object" && definition in value && value[definition] === true;
 }

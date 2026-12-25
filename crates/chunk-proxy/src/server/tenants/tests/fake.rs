@@ -12,8 +12,9 @@ use chunk_proto::{
     minecraft::v1 as minecraft,
     sync::v1::{
         self as sync, ActivateResult, ActiveArguments, CallRequest, CallResponse, ClaimArguments, ClaimAssignment,
-        ClaimPhase, ClaimResult, GatewayClaim, GatewayDeployment, ManifestResult, Position, ReservationResult,
-        SubscribeRequest, Update, WithdrawArguments, WithdrawResult, call_response, claim_result,
+        ClaimPhase, ClaimResult, DepartResult, GatewayClaim, GatewayDeployment, ManifestResult, Position,
+        PrepareResult, ReservationResult, SubscribeRequest, Update, WithdrawArguments, WithdrawResult, call_response,
+        claim_result,
         core_server::{Core, CoreServer},
         error::Code,
     },
@@ -180,13 +181,21 @@ impl Service {
         let operation = call.operation_id.clone();
         match call.method.as_str() {
             "chunk:manifest" => {
-                ManifestResult { deployment: call.deployment.clone(), ..Default::default() }.encode_to_vec()
+                let manifest = serde_json::json!({
+                    "version": 1, "apps": {"lobby": ""}, "scopes": {"": {"parent": null}},
+                    "hooks": {
+                        "scopes/hooks/status": {"domain": "", "event": "server.ping", "export": "status"},
+                        "scopes/hooks/route": {"domain": "", "event": "player.route", "export": "route"}
+                    }
+                });
+                ManifestResult { deployment: call.deployment.clone(), manifest_json: json(&manifest) }.encode_to_vec()
             }
-            "shared/proxy/status" => json(&serde_json::json!({"motd": self.name, "online": 0, "max": 10})),
-            "shared/proxy/admit" => json(&serde_json::json!({"allow": true})),
-            "shared/proxy/route" => {
+            "chunk:prepare" => PrepareResult { operation_id: "prepared".into() }.encode_to_vec(),
+            "scopes/hooks/status" => json(&serde_json::json!({"motd": self.name, "online": 0, "max": 10})),
+            "scopes/hooks/route" => {
                 json(&serde_json::json!({"key": "lobby", "session_type": "lobby/default", "machine_profile": "local"}))
             }
+            "chunk:depart" => DepartResult::default().encode_to_vec(),
             "chunk:active" => {
                 let arguments = ActiveArguments::decode(call.arguments.as_slice()).unwrap();
                 self.seen.lock().unwrap().actives.push(arguments);

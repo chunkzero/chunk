@@ -81,7 +81,7 @@ pub(super) struct Commands {
     tasks: Tasks,
     state: watch::Sender<Option<Origin>>,
     output: mpsc::Receiver<Output>,
-    manifest: Option<Arc<DomainManifest>>,
+    manifest: Arc<DomainManifest>,
     origin: Option<Origin>,
     catalog: Option<CommandTreeCatalog>,
     descriptors: BTreeMap<String, Command>,
@@ -115,10 +115,7 @@ impl Commands {
     }
     pub fn bind(&mut self, claim: &Claim, identity: &ClaimIdentity) -> io::Result<()> {
         self.configuration();
-        let Some(manifest) = &self.manifest else {
-            self.origin = None;
-            return Ok(());
-        };
+        let manifest = &self.manifest;
         let (app, _) =
             claim.demand.session_type.split_once('/').ok_or_else(|| invalid_data("missing command destination"))?;
         let domain = manifest.apps.get(app).ok_or_else(|| invalid_data("missing command domain"))?.clone();

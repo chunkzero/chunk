@@ -13,7 +13,11 @@ fn project() -> tempfile::TempDir {
         "import {defineSchema} from '#chunk/schema'; export default defineSchema({});",
     )
     .unwrap();
-    fs::write(root.join("apps/lobby/app.toml"), "").unwrap();
+    fs::write(
+        root.join("apps/lobby/app.ts"),
+        "import {defineApp} from '#chunk'; export default defineApp({id:'lobby'});",
+    )
+    .unwrap();
     fs::write(root.join("apps/lobby/build.gradle.kts"), "").unwrap();
     project
 }
@@ -62,7 +66,7 @@ export default defineScope({hooks:{
     domains.validate().unwrap();
     assert_eq!(domains.version, 1);
     assert_eq!(domains.scopes["games/duels"].parent.as_deref(), Some("games"));
-    assert_eq!(domains.apps["lobby"], "");
+    assert_eq!(domains.apps["lobby"], "lobby");
     assert_eq!(domains.hooks.len(), 4);
     assert_eq!(domains.hooks["scopes/hooks/checkBan"].order, Some(10));
     assert!(domains.hooks["scopes/games/duels/hooks/arrived"].follow_player);

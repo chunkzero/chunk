@@ -102,11 +102,14 @@ impl Fixture {
     }
     /// Starts the command with `input` for `alice`, as core's sync path does.
     async fn start(&self, input: &str) -> crate::Result<(ActionHandle, CommandEffects)> {
+        self.start_in(scope(), input).await
+    }
+    async fn start_in(&self, scope: CommandScope, input: &str) -> crate::Result<(ActionHandle, CommandEffects)> {
         let action = self.backend.allocate_action_id().await.unwrap();
         let charge = self.backend.charge_request(0).unwrap();
         let request = CommandRequest::new(COMMAND, input, "alice");
         let (command, input, caller) = (COMMAND.into(), input.into(), caller());
-        self.backend.start_command(action, charge, GATEWAY, request, id(), scope(), command, input, caller).await
+        self.backend.start_command(action, charge, GATEWAY, request, id(), scope, command, input, caller).await
     }
     async fn count(&self) -> i64 {
         let read =

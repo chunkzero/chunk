@@ -45,7 +45,7 @@ impl Lifecycle {
     }
 
     pub(in crate::server) fn arrived(&mut self, claim: &Claim) -> io::Result<()> {
-        let Some(Some(manifest)) = self.platform.manifest.get() else {
+        let Some(manifest) = self.platform.manifest.get() else {
             return Ok(());
         };
         let domain = domain(manifest, &claim.demand)?.to_owned();

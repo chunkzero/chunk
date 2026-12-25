@@ -11,9 +11,9 @@ mod lifecycle;
 pub(in crate::server) use lifecycle::Lifecycle;
 
 impl Platform {
-    /// The domain manifest of the target's deployment, or `None` when it declares none and the app's legacy
-    /// `shared/proxy/*` hooks apply.
-    pub(in crate::server) async fn manifest(&self) -> io::Result<Option<Arc<DomainManifest>>> {
+    /// The domain manifest of the target's deployment. A deployment that declares none, which has no apps or scopes,
+    /// is an error.
+    pub(in crate::server) async fn manifest(&self) -> io::Result<Arc<DomainManifest>> {
         self.manifest
             .get_or_try_init(|| async {
                 let deployment = &self.target.deployment;
@@ -28,14 +28,14 @@ impl Platform {
                     return Err(invalid_data("hook manifest deployment mismatch"));
                 }
                 if response.manifest_json.is_empty() {
-                    return Ok(None);
+                    return Err(invalid_data("deployment declares no domain manifest"));
                 }
                 if response.manifest_json.len() > super::TENANT_DATA_BYTES {
                     return Err(invalid_data("hook manifest too large"));
                 }
                 let manifest: DomainManifest = serde_json::from_slice(&response.manifest_json).map_err(invalid_data)?;
                 manifest.validate().map_err(invalid_data)?;
-                Ok(Some(Arc::new(manifest)))
+                Ok(Arc::new(manifest))
             })
             .await
             .cloned()
@@ -43,9 +43,7 @@ impl Platform {
 
     pub(in crate::server) async fn route_claim(&self, claim: &Claim) -> io::Result<SessionDemand> {
         tokio::time::timeout(RPC_TIMEOUT, async {
-            let Some(manifest) = self.manifest().await? else {
-                return self.legacy_route(&claim.player.player_id, &claim.player.display_name).await;
-            };
+            let manifest = self.manifest().await?;
             let mut payload = payload(claim);
             payload["destination"] = Value::Null;
             self.run_hooks(&manifest, HookEvent::PlayerLogin, &[String::new()], &payload, None).await?;
@@ -73,10 +71,7 @@ impl Platform {
     /// to in the deployment that routed it.
     pub(in crate::server) async fn admit_login(&self, claim: &Claim) -> io::Result<()> {
         tokio::time::timeout(RPC_TIMEOUT, async {
-            let Some(manifest) = self.manifest().await? else {
-                let player = &claim.player;
-                return self.admit(&json!({"uuid": player.player_id, "username": player.display_name}), None).await;
-            };
+            let manifest = self.manifest().await?;
             let mut payload = payload(claim);
             payload["destination"] = demand_json(&claim.demand);
             let scopes = ancestors(domain(&manifest, &claim.demand)?);
@@ -96,16 +91,11 @@ impl Platform {
         destination: &Claim,
     ) -> io::Result<()> {
         tokio::time::timeout(RPC_TIMEOUT, async {
-            let Some(manifest) = self.manifest().await? else {
-                return self.legacy_approve_move(destination).await;
-            };
+            let manifest = self.manifest().await?;
             let demand = &destination.demand;
             let mut payload = payload(destination);
             payload["destination"] = demand_json(demand);
-            payload["sourceDomain"] = match source.manifest().await? {
-                Some(source_manifest) => domain(&source_manifest, &source_claim.demand)?.into(),
-                None => "".into(),
-            };
+            payload["sourceDomain"] = domain(&*source.manifest().await?, &source_claim.demand)?.into();
             let scopes = ancestors(domain(&manifest, demand)?);
             // The player holds their source claim throughout.
             let player = Some(destination.player.player_id.as_str());

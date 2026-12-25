@@ -11,9 +11,9 @@ use crate::{ActionHandle, Backend};
 fn deployment() -> Deployment {
     let domains: DomainManifest = serde_json::from_value(json!({
         "version":1,"scopes":{"":{"parent":null}},"apps":{},"hooks": {
-            "shared/domains/hooks/login":{"domain":"","event":"player.login","export":"login"},
-            "shared/domains/hooks/ping":{"domain":"","event":"server.ping","export":"ping"},
-            "shared/domains/hooks/wait":{"domain":"","event":"player.connect","export":"wait"}
+            "scopes/hooks/login":{"domain":"","event":"player.login","export":"login"},
+            "scopes/hooks/ping":{"domain":"","event":"server.ping","export":"ping"},
+            "scopes/hooks/wait":{"domain":"","event":"player.connect","export":"wait"}
         }
     }))
     .unwrap();
@@ -59,7 +59,7 @@ fn call(hook: &str) -> Call {
     };
     Call {
         deployment: DeploymentId::new("hooks").unwrap(),
-        function: format!("shared/domains/hooks/{hook}"),
+        function: format!("scopes/hooks/{hook}"),
         arguments: arguments.into(),
         caller: json!({"kind":"gateway"}).into(),
     }

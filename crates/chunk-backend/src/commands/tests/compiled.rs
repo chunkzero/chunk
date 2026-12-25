@@ -15,7 +15,7 @@ async fn compile_command() -> Deployment {
             "apps/scope.ts",
             "import {defineScope} from '#chunk'; import {notify} from '../server/commands/notify.ts'; export default defineScope({commands:{notify}});",
         ),
-        ("apps/lobby/app.toml", ""),
+        ("apps/lobby/app.ts", "import {defineApp} from '#chunk'; export default defineApp({id:'lobby'});"),
         ("apps/lobby/build.gradle.kts", ""),
     ] {
         fs::write(root.path().join(file), source).unwrap();
@@ -35,7 +35,8 @@ async fn compile_command() -> Deployment {
 #[tokio::test]
 async fn compiled_sdk_command_runs_typed_mutation_player_effect_and_session_call() {
     let fixture = Fixture::with_deployment(compile_command().await).await;
-    let (mut action, mut effects) = fixture.start("notify hello world").await.unwrap();
+    let scope = CommandScope { domain: "lobby".into(), ..scope() };
+    let (mut action, mut effects) = fixture.start_in(scope, "notify hello world").await.unwrap();
     let message = effect(&mut effects).await;
     assert_eq!(request(&message), json!({"kind":"message","text":"Alice: hello world (#1)"}));
     message.accept();

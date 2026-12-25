@@ -85,7 +85,7 @@ export function relocate(ctx, key) {
   return moved.state === 'accepted' ? moved.operationId : moved.reason;
 }
 ";
-const LOGIN: &str = "shared/domains/hooks/login";
+const LOGIN: &str = "scopes/hooks/login";
 const SAY: &str = "scopes/commands/say";
 /// `say`, as a command whose effects follow its player to other sessions.
 const FOLLOW: &str = "scopes/commands/follow";

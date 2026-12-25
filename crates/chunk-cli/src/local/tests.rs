@@ -4,10 +4,10 @@ use super::*;
 fn local_control_uses_discovered_apps_and_resolved_runtime_requirements() {
     let root = tempfile::tempdir().unwrap();
     fs::write(root.path().join("chunk.toml"), "[local]\nenvironment='development'\nmachine_profile='small'\ncapacity=16\nmax_processes=4\n[local.profiles.small]\nmemory_mib=512\nmax_sessions=2\n[local.profiles.large]\nmemory_mib=1024\nmax_sessions=4\n").unwrap();
-    for (id, manifest) in [("lobby", ""), ("arena", "[runtime]\nmachine_profile='large'\ncapacity=8\n")] {
+    for (id, fields) in [("lobby", ""), ("arena", ",runtime:{machineProfile:'large',maxPlayers:8}")] {
         let directory = root.path().join("apps").join(id);
         fs::create_dir_all(&directory).unwrap();
-        fs::write(directory.join("app.toml"), manifest).unwrap();
+        fs::write(directory.join("app.ts"), format!("export default defineApp({{id:'{id}'{fields}}});")).unwrap();
         fs::write(directory.join("build.gradle.kts"), "").unwrap();
     }
     let metadata = chunk_build::project::inspect(root.path()).unwrap();
@@ -26,7 +26,7 @@ fn local_control_uses_discovered_apps_and_resolved_runtime_requirements() {
     assert_eq!(config.profiles["small"].max_sessions, 2);
     assert_eq!(config.max_processes, 4);
     fs::write(root.path().join("chunk.toml"), "").unwrap();
-    fs::write(root.path().join("apps/arena/app.toml"), "").unwrap();
+    fs::write(root.path().join("apps/arena/app.ts"), "export default defineApp({id:'arena'});").unwrap();
     assert!(
         control_config(&chunk_build::project::inspect(root.path()).unwrap(), "release-id", "release-id-1", &[])
             .err()
