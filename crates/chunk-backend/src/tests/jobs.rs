@@ -240,7 +240,10 @@ async fn pending_cancellation_prevents_dispatch_and_releases_retained_code() {
 #[tokio::test]
 async fn exhausted_action_capacity_leaves_due_jobs_pending_until_a_worker_is_available() {
     let directory = tempfile::tempdir().unwrap();
-    let backend = backend(&directory);
+    let store = SqliteStore::open(directory.path().join("jobs.db"), "jobs").unwrap();
+    let effects = crate::ActionEffects::new("jobs".into()).unwrap();
+    let budgets = crate::Budgets { actions: 8 * super::remote::action_bytes(), ..crate::Budgets::testing() };
+    let backend = Backend::with_budgets("jobs".into(), Box::new(store), effects, budgets).unwrap();
     let mut version = deployment("old", 1);
     version.module =
         crate::tests::module(&format!("{}\nexport function wait(ctx) {{ ctx.sleep(30000); return null; }}", source(1)));

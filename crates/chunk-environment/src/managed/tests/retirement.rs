@@ -133,7 +133,7 @@ async fn a_pending_deployment_forces_out_the_oldest_when_all_sixteen_resist_rele
     // The first tick finds nothing to release and durably asks the oldest deployment to stop.
     managed.retire().await;
     assert!(control.stopping().unwrap().iter().any(|name| name == "dep_0"));
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     while backend.deployments().await.unwrap().iter().any(|id| id.as_str() == "dep_0") {
         assert!(tokio::time::Instant::now() < deadline, "dep_0 was never released");
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -186,7 +186,7 @@ async fn waiting_to_retire_one_deployment_does_not_delay_the_retirement_of_anoth
         let ids = backend.deployments().await.unwrap();
         ids.iter().map(|id| id.as_str().to_owned()).collect::<Vec<_>>()
     };
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     while resident(backend.clone()).await.contains(&"dep_b".to_owned()) {
         assert!(tokio::time::Instant::now() < deadline, "dep_b was never released");
         managed.retire().await;

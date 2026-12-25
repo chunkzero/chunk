@@ -142,7 +142,7 @@ async fn an_action_is_in_flight_from_its_start_until_its_outcome() {
 #[tokio::test]
 async fn actions_are_refused_once_queued_ones_wait_too_long_for_the_budget() {
     let directory = tempfile::tempdir().unwrap();
-    let backend = budgeted(&directory, 2 * crate::engine::Limits::default().heap_bytes);
+    let backend = budgeted(&directory, 2 * super::remote::action_bytes());
     backend.deploy(deployment("old", 1)).await.unwrap();
     let held = [hold(&backend, "a").await, hold(&backend, "b").await];
     let queued = {
@@ -169,7 +169,7 @@ async fn actions_are_refused_once_queued_ones_wait_too_long_for_the_budget() {
 #[tokio::test]
 async fn queued_duplicates_join_the_action_their_first_start_launches() {
     let directory = tempfile::tempdir().unwrap();
-    let backend = budgeted(&directory, 2 * crate::engine::Limits::default().heap_bytes);
+    let backend = budgeted(&directory, 2 * super::remote::action_bytes());
     backend.deploy(deployment("old", 1)).await.unwrap();
     let (mut finishing, _held) = (hold(&backend, "a").await, hold(&backend, "b").await);
     let id = backend.allocate_action_id().await.unwrap();
@@ -195,7 +195,7 @@ async fn queued_duplicates_join_the_action_their_first_start_launches() {
 #[tokio::test]
 async fn cancelled_queued_starts_release_their_request_memory_while_actions_run() {
     let directory = tempfile::tempdir().unwrap();
-    let backend = budgeted(&directory, crate::engine::Limits::default().heap_bytes);
+    let backend = budgeted(&directory, super::remote::action_bytes());
     backend.deploy(deployment("old", 1)).await.unwrap();
     let id = backend.allocate_action_id().await.unwrap();
     let held = backend.start_action(id, call("old", "flow", "held", json!(30_000))).await.unwrap();

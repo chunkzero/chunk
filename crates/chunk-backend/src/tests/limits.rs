@@ -34,9 +34,15 @@ async fn queries_are_refused_once_queued_ones_wait_too_long_for_a_read_engine() 
     }
     assert!(matches!(refused, Some(Error::Overloaded(Limit::ReadQueue))), "{refused:?}");
     for query in slow {
-        let _ = query.await.unwrap();
+        query.abort();
     }
-    backend.query(call("fast", json!({}))).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while backend.query(call("fast", json!({}))).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("queries run again once the slow ones are gone");
 }
 
 #[tokio::test]

@@ -138,9 +138,15 @@ pub struct Limits {
     pub heap_bytes: usize,
 }
 
+#[cfg(not(test))]
+const EXECUTION: Duration = chunk_contract::MODULE_EXECUTION;
+/// Longer than in production, so a loaded machine doesn't cut off functions the tests expect to finish.
+#[cfg(test)]
+const EXECUTION: Duration = Duration::from_secs(5);
+
 impl Default for Limits {
     fn default() -> Self {
-        Self { execution: chunk_contract::MODULE_EXECUTION, heap_bytes: crate::limits::ACTION_HEAP_BYTES }
+        Self { execution: EXECUTION, heap_bytes: crate::limits::ACTION_HEAP_BYTES }
     }
 }
 

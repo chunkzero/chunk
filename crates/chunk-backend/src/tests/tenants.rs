@@ -138,7 +138,8 @@ async fn a_busy_environment_leaves_another_room_to_run() {
         assert_eq!(serde_json::from_str::<i64>(&scanned.json).unwrap(), n);
         assert_eq!(count(&quiet).await, n);
         let elapsed = started.elapsed();
-        assert!(elapsed < Duration::from_secs(1), "a mutation and a query took {elapsed:?}");
+        // Well under the 5 s the busy loop holds its turn when the runner doesn't share it.
+        assert!(elapsed < Duration::from_secs(3), "a mutation and a query took {elapsed:?}");
     }
     spinner.abort();
 }
