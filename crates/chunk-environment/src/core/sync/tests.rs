@@ -51,7 +51,8 @@ export function say(ctx, {arguments: {text}}) {
     ctx.platform({kind: 'enter', destination: {key: 'arena', session_type: 'bridge/default', machine_profile: 'small'}});
   } else if (text === 'cutover') {
     ctx.platform({kind: 'enter', destination: {key: 'arena', session_type: 'bridge/default', machine_profile: 'small'}});
-    while (ctx.runQuery('get', null) === 0) ctx.sleep(20);
+    // An action may make only 256 calls, so polling faster could run out on a stalled machine.
+    while (ctx.runQuery('get', null) === 0) ctx.sleep(200);
     ctx.platform({kind: 'message', text: 'followed'});
   } else if (text === 'status') {
     const status = ctx.platform({kind: 'session_call', method, arguments: {limit: 1}});
@@ -69,7 +70,7 @@ export function say(ctx, {arguments: {text}}) {
     const sent = ctx.platform({kind: 'session_send', method, arguments: {limit: 0, pad: 'x'.repeat(32 * 1024)}});
     if (sent.state !== 'accepted') throw new Error(`unexpected receipt ${JSON.stringify(sent)}`);
   } else if (text === 'big') {
-    while (ctx.runQuery('get', null) === 0) ctx.sleep(20);
+    while (ctx.runQuery('get', null) === 0) ctx.sleep(200);
     throw new Error('x'.repeat(64 * 1024));
   } else if (text === 'pending') {
     ctx.platform({kind: 'message', text: '€'.repeat(4096)});

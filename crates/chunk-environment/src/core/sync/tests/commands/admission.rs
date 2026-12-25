@@ -245,18 +245,20 @@ async fn stalled_subscriptions_stay_charged(window: u32) {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(held(), "outcomes were released while their streams stalled");
     // Once its effect is pending, each subscription replaces the one before, whose effect its client has yet to take.
-    // The filler leaves room for eight more copies.
+    // The filler leaves room for less than eight more copies.
     let pending = start(gateway, "say pending").await;
     let filler = fill(&send, 8 * LINE);
     let mut all = gateway.follow(&pending).await;
     while next(&mut all).await.upserts.is_empty() {}
-    streams.push(stalled.follow(&pending).await);
+    // A subscription replaced before HTTP/2 took its copy releases it, so filling the room may take more than eight.
+    let following = async {
+        while send.available() >= LINE {
+            streams.push(stalled.follow(&pending).await);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), following).await.expect("replaced streams kept their charges");
     assert_eq!(failure(&next(&mut all).await), Some(Code::Stopped));
-    while send.available() >= LINE {
-        let held = send.bytes();
-        streams.push(stalled.follow(&pending).await);
-        until(|| send.bytes() >= held + LINE).await;
-    }
     // Following a finished command needs room for a copy of its outcome by the stream's deadline.
     let mut rejected = gateway.follow(&finished).await;
     assert_eq!(failure(&next(&mut rejected).await), Some(Code::Overloaded));
