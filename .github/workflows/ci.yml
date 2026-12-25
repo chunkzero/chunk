@@ -8,9 +8,11 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
+# Builds and test threads default to the runner's CPU count. CI builds from scratch or from cached dependencies,
+# so incremental state and debug info only cost time and cache space.
 env:
-  CARGO_BUILD_JOBS: 2
-  RUST_TEST_THREADS: 2
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
 
 permissions:
   contents: read
@@ -22,11 +24,15 @@ concurrency:
 jobs:
   formatting:
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-      - uses: jdx/mise-action@v3
+      - name: Install the pinned formatters
+        uses: jdx/mise-action@v3
+        with:
+          install_args: rust java ktlint node pnpm buf just github:google/google-java-format
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
       - name: Install the pinned Rust formatter
         run: rustup component add rustfmt
       - uses: actions/setup-node@v5
@@ -37,13 +43,16 @@ jobs:
 
   rust:
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - name: Install pinned Rust toolchain
         run: rustup toolchain install --no-self-update
+      # The jvm job builds a subset of the same crates, so it restores this job's cache.
       - uses: ./.github/actions/rust-cache
+        with:
+          shared-key: debug
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -64,7 +73,7 @@ jobs:
 
   licenses:
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
@@ -72,19 +81,21 @@ jobs:
         uses: jdx/mise-action@v3
         with:
           install_args: rust just cargo-deny
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
       - run: just licenses
 
   jvm:
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
-    env:
-      GRADLE_OPTS: -Dorg.gradle.workers.max=2
     steps:
       - uses: actions/checkout@v5
       - name: Install pinned Rust toolchain before parallel Gradle tasks
         run: rustup toolchain install --no-self-update
       - uses: ./.github/actions/rust-cache
+        with:
+          shared-key: debug
+          save: false
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -117,7 +128,7 @@ jobs:
 
   proto:
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
@@ -129,7 +140,7 @@ jobs:
 
   typescript:
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     services:
       postgres:
@@ -148,6 +159,7 @@ jobs:
         uses: jdx/mise-action@v3
         with:
           install_args: bun
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -162,7 +174,7 @@ jobs:
   image:
     # A cold release build of the environment image is slow, so pull requests skip it.
     if: ${{ github.event_name != 'pull_request' }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -170,11 +182,12 @@ jobs:
         uses: jdx/mise-action@v3
         with:
           install_args: just
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
       - run: just image
 
   compose:
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
@@ -182,11 +195,12 @@ jobs:
         uses: jdx/mise-action@v3
         with:
           install_args: just
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
       - run: just compose-check
 
   management-image:
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
@@ -194,11 +208,12 @@ jobs:
         uses: jdx/mise-action@v3
         with:
           install_args: just
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
       - run: just management-image
 
   jvm-image:
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
@@ -206,4 +221,5 @@ jobs:
         uses: jdx/mise-action@v3
         with:
           install_args: just
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
       - run: just jvm-image
