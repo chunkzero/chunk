@@ -289,12 +289,17 @@ async fn a_later_gateway_process_withdraws_the_claims_earlier_ones_left_before_s
         identity: Some(identity),
         ..runtime::login()
     };
-    control.claim(stray).await.unwrap();
+    // B may withdraw the claim before control prepared it, which fails the call.
+    let claiming = tokio::spawn({
+        let control = control.clone();
+        async move { control.claim(stray).await }
+    });
     reach(control, "stray", ClaimPhase::Withdrawing).await;
     assert_eq!(phase(control, "move"), Some(ClaimPhase::Reserved));
     let answer = tokio::time::timeout(Duration::from_secs(10), status(address)).await.unwrap();
     assert!(String::from_utf8_lossy(&answer).contains("description"));
     jvm.close("stray").await;
+    _ = claiming.await.unwrap();
 
     for (stop, running) in [(stop, running), (earlier_stop, earlier_running)] {
         stop.cancel();

@@ -223,37 +223,42 @@ async fn command_messages_stay_charged_while_http2_holds_them_for_a_stalled_clie
 
 /// Follows commands on a client that never reads, whose streams have room for `window` bytes.
 async fn stalled_subscriptions_stay_charged(window: u32) {
-    let arrived = arrived().await;
+    let mut arrived = arrived().await;
     let (gateway, backend) = (&arrived.gateway, arrived.fixture.backend.clone());
     let send = backend.send_budget().streams();
     let stalled = stalled(&arrived, window).await;
     let (idle, sending) = (backend.request_bytes(), send.bytes());
-    let finished = start(gateway, "say big").await;
-    assert!(failed(&outcome(&mut gateway.follow(&finished).await).await));
 
     // Commands that finish while followed hold a copy of their outcomes in their streams until the streams drop. With
     // no room, their topics never hand the copy over, so the commands hold their outcomes too.
     let mut streams = Vec::new();
+    let mut finished = String::new();
     for _ in 0..2 {
-        streams.push(stalled.follow(&start(gateway, "say big").await).await);
+        finished = start(gateway, "say big").await;
+        streams.push(stalled.follow(&finished).await);
     }
+    // Both are followed, so `say big` may finish.
+    let cli = arrived.fixture.cli.clone();
+    arrived.fixture.call(&cli, "open", "add", "1").await;
     let held = || send.bytes() >= sending + 2 * BIG && (window > 0 || backend.request_bytes() >= idle + 2 * BIG);
     until(held).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(held(), "outcomes were released while their streams stalled");
     // Once its effect is pending, each subscription replaces the one before, whose effect its client has yet to take.
-    // The filler leaves room for eight more copies.
+    // The filler leaves room for less than eight more copies.
     let pending = start(gateway, "say pending").await;
     let filler = fill(&send, 8 * LINE);
     let mut all = gateway.follow(&pending).await;
     while next(&mut all).await.upserts.is_empty() {}
-    streams.push(stalled.follow(&pending).await);
+    // A subscription replaced before HTTP/2 took its copy releases it, so filling the room may take more than eight.
+    let following = async {
+        while send.available() >= LINE {
+            streams.push(stalled.follow(&pending).await);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), following).await.expect("replaced streams kept their charges");
     assert_eq!(failure(&next(&mut all).await), Some(Code::Stopped));
-    while send.available() >= LINE {
-        let held = send.bytes();
-        streams.push(stalled.follow(&pending).await);
-        until(|| send.bytes() >= held + LINE).await;
-    }
     // Following a finished command needs room for a copy of its outcome by the stream's deadline.
     let mut rejected = gateway.follow(&finished).await;
     assert_eq!(failure(&next(&mut rejected).await), Some(Code::Overloaded));
