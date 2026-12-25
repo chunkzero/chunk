@@ -137,6 +137,10 @@ jobs:
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      # Maven Central rate-limits the addresses GitHub's runners share.
+      GRADLE_OPTS: >-
+        -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=1000
     steps:
       - uses: actions/checkout@v5
       - name: Install pinned Rust toolchain before parallel Gradle tasks
