@@ -102,7 +102,7 @@ pub(crate) async fn pending<F: Future>(mut future: Pin<&mut F>) {
 }
 
 #[derive(Debug, PartialEq)]
-enum Notice {
+pub(crate) enum Notice {
     Preparing,
     Commit(usize),
     Scheduling,
@@ -110,10 +110,10 @@ enum Notice {
     Batch(Vec<String>),
 }
 
-struct ControlledStore {
+pub(crate) struct ControlledStore {
     inner: SqliteStore,
     prepares: VecDeque<mpsc::Receiver<()>>,
-    commits: Vec<mpsc::Receiver<()>>,
+    pub commits: Vec<mpsc::Receiver<()>>,
     committed: usize,
     notices: signals::UnboundedSender<Notice>,
     ambiguous: bool,
@@ -137,7 +137,7 @@ struct ControlledStore {
 }
 
 impl ControlledStore {
-    fn new(inner: SqliteStore, notices: signals::UnboundedSender<Notice>) -> Self {
+    pub fn new(inner: SqliteStore, notices: signals::UnboundedSender<Notice>) -> Self {
         Self {
             inner,
             prepares: VecDeque::new(),
