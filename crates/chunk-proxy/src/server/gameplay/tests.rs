@@ -6,7 +6,7 @@ use chunk_protocol::{
 };
 
 #[tokio::test]
-async fn native_login_presents_capability_and_preserves_profile_and_settings() {
+async fn native_login_survives_a_reset_presents_capability_and_preserves_profile_and_settings() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = listener.local_addr().unwrap().to_string();
     let setup = PlayerSetup { operation_id: "operation".into(), capability: vec![7; 32] };
@@ -16,6 +16,10 @@ async fn native_login_presents_capability_and_preserves_profile_and_settings() {
     let mut profile = authenticated.profile.clone();
     profile.session_id = Uuid([3; 16]);
     let task = tokio::spawn(async move {
+        // The kernel may reset a connection an overflowing listener never accepted, and the login dials again.
+        let (reset, _) = listener.accept().await.unwrap();
+        reset.set_zero_linger().unwrap();
+        drop(reset);
         let (socket, _) = listener.accept().await.unwrap();
         let mut backend = Transport::new(socket);
         let handshake = decode_packet::<Handshake>(&backend.read_frame(4096).await.unwrap()).unwrap();

@@ -1,4 +1,4 @@
-use std::{io, net::SocketAddr};
+use std::{io, net::SocketAddr, time::Duration};
 
 use chunk_proto::{
     minecraft::{
@@ -24,6 +24,11 @@ use super::{
     configuration,
     transport::{Transport, invalid_data},
 };
+
+/// How often a login dials again after a reset. A JVM's listener queues 50 connections, and the kernel may reset more
+/// when everyone who waited for the JVM to start dials it at once.
+const MAX_RESETS: u32 = 10;
+const RESET_DELAY: Duration = Duration::from_millis(100);
 
 pub(super) fn identity(profile: &LoginSuccess) -> PlayerIdentity {
     let properties = profile
@@ -54,24 +59,17 @@ pub(super) async fn login<S>(
         return Err(invalid_data("invalid player preparation"));
     }
     let address = destination(endpoint, machines)?;
-    let socket = TcpStream::connect(address).await?;
-    socket.set_nodelay(true)?;
-    let mut internal = Transport::new(socket);
-    internal
-        .write_packet(&Handshake {
-            protocol_version: VarInt(authenticated.protocol_version),
-            server_address: McString::new("localhost").map_err(invalid_data)?,
-            server_port: address.port(),
-            next_state: VarInt(2),
-        })
-        .await?;
-    internal
-        .write_packet(&LoginStart {
-            username: authenticated.profile.username.clone(),
-            player_uuid: authenticated.profile.uuid,
-        })
-        .await?;
-    let challenge = decode_packet::<LoginPluginRequest>(&internal.read_frame(4096).await?).map_err(invalid_data)?;
+    let mut resets = 0;
+    let (mut internal, challenge) = loop {
+        match dial(authenticated, address).await {
+            // Nothing of the player's setup was sent yet, so another connection can carry it.
+            Err(error) if error.kind() == io::ErrorKind::ConnectionReset && resets < MAX_RESETS => {
+                resets += 1;
+                tokio::time::sleep(RESET_DELAY).await;
+            }
+            dialed => break dialed?,
+        }
+    };
     if challenge.channel.as_str() != "chunk:delivery" {
         return Err(invalid_data("unexpected login plugin request"));
     }
@@ -92,6 +90,32 @@ pub(super) async fn login<S>(
     internal.write_packet(&LoginAcknowledged).await?;
     internal.write_packet(settings).await?;
     Ok(internal)
+}
+
+/// Connects to the JVM at `address` and names the player, returning its request for their setup.
+async fn dial<S>(
+    authenticated: &Authenticated<S>,
+    address: SocketAddr,
+) -> io::Result<(Transport<TcpStream>, LoginPluginRequest)> {
+    let socket = TcpStream::connect(address).await?;
+    socket.set_nodelay(true)?;
+    let mut internal = Transport::new(socket);
+    internal
+        .write_packet(&Handshake {
+            protocol_version: VarInt(authenticated.protocol_version),
+            server_address: McString::new("localhost").map_err(invalid_data)?,
+            server_port: address.port(),
+            next_state: VarInt(2),
+        })
+        .await?;
+    internal
+        .write_packet(&LoginStart {
+            username: authenticated.profile.username.clone(),
+            player_uuid: authenticated.profile.uuid,
+        })
+        .await?;
+    let challenge = decode_packet::<LoginPluginRequest>(&internal.read_frame(4096).await?).map_err(invalid_data)?;
+    Ok((internal, challenge))
 }
 
 /// The JVM's player listener, which must be one of the environment's `machines`.

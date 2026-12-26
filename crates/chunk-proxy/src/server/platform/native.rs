@@ -157,8 +157,13 @@ impl Platform {
         payload: &Value,
         player: Option<&str>,
     ) -> io::Result<Value> {
-        let capacity = if event == HookEvent::ServerPing { &self.status_hooks } else { &self.hooks };
-        let _permit = capacity.try_acquire().map_err(|_| io::Error::other("native hook capacity exhausted"))?;
+        let _permit = match event {
+            HookEvent::ServerPing => self.status_hooks.try_acquire().map_err(io::Error::other)?,
+            HookEvent::PlayerLogin | HookEvent::PlayerRoute | HookEvent::PlayerBeforeMove => {
+                self.hooks.acquire().await.map_err(io::Error::other)?
+            }
+            _ => self.lifecycle_hooks.acquire().await.map_err(io::Error::other)?,
+        };
         let operation = self.prepare().await?;
         self.call_app(operation, id, payload, player).await
     }

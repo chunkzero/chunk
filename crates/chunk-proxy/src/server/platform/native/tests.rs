@@ -271,6 +271,21 @@ async fn notification_execution_preserves_the_order_of_domain_transitions() {
 }
 
 #[tokio::test]
+async fn logins_wait_for_each_other_but_not_for_lifecycle_hooks() {
+    let fixture = Fixture::new().await;
+    let platform = fixture.platform.clone();
+    let lifecycle_hooks = platform.lifecycle_hooks.clone();
+    let _arrivals = lifecycle_hooks.acquire_many(u32::try_from(lifecycle_hooks.available_permits()).unwrap()).await;
+    let logins = platform.hooks.acquire_many(u32::try_from(platform.hooks.available_permits()).unwrap()).await;
+    let source = claim("login");
+    let mut login = Box::pin(platform.route_claim(&source));
+    assert!(tokio::time::timeout(Duration::from_millis(100), &mut login).await.is_err());
+    drop(logins);
+    login.await.unwrap();
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn an_expired_notification_batch_cancels_its_running_hook() {
     let fixture = Fixture::new().await;
     let arena = Claim {
