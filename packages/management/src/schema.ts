@@ -262,10 +262,7 @@ export const environments = pgTable(
     core_start: int8()
       .notNull()
       .default(sql`0`),
-    // Core's limits: its memory, which awake cores on one cell never exceed in total, its state directory's size, and
-    // its log upload rate.
-    memory_mib: integer().notNull().default(256),
-    disk_mib: integer().notNull().default(2048),
+    /** Core's log upload rate; its other limits are the install's (`CoreLimits`). */
     upload_kib_per_second: integer().notNull().default(4096),
     // Accepted wakes that advanced the revision within the current one-minute window, for the per-environment
     // limit, and the login wakes among them that no login reported since has confirmed yet.

@@ -28,6 +28,8 @@ const slotUidBase = 100_000;
 export type CellOptions = Pick<MachineOptions, "image" | "cellsMax" | "cellMemoryMib" | "cellDiskMib">;
 
 export interface PlacementOptions extends CellOptions {
+  /** Each core's memory limit. */
+  coreMemoryMib: number;
   /** The first slot port on each cell. */
   corePort: number;
   /** Whether a sleeping core may wake on another cell: only with a log store, which it then restores from. */
@@ -53,13 +55,13 @@ export function chooseCell(rooms: Room[], home: string | null, needMib: number, 
 }
 
 /**
- * The memory the cores on cell `cell` (a column) take, leaving environment `environmentId`'s out: the limits of those it
- * should run, and of those it still reports running, stopping or backing off that it should not.
+ * The memory the cores on cell `cell` (a column) take at `coreMib` each, leaving environment `environmentId`'s out:
+ * those it should run, and those it still reports running, stopping or backing off that it should not.
  */
-export function usedMib(cell: SQL, environmentId: string): SQL {
+export function usedMib(cell: SQL, environmentId: string, coreMib: number): SQL {
   const running = [CoreState.RUNNING, CoreState.STOPPING, CoreState.BACKOFF];
-  return sql`coalesce((
-    select sum(e.memory_mib) from environments e
+  return sql`${coreMib}::int * (
+    select count(*) from environments e
     where e.id <> ${environmentId} and (
       (e.cell_id = ${cell} and e.core_running)
       or exists (
@@ -68,18 +70,18 @@ export function usedMib(cell: SQL, environmentId: string): SQL {
           and (r.state in (${sql.join(running, sql`, `)}) or r.slot_port <> 0)
       )
     )
-  ), 0)`;
+  )`;
 }
 
 /**
  * Each active cell's room for environment `environmentId`'s core, leaving its own out, and that of `alsoCellId` even
  * while it drains.
  */
-async function rooms(db: Db, environmentId: string, alsoCellId: string | null): Promise<Room[]> {
+async function rooms(db: Db, environmentId: string, alsoCellId: string | null, coreMib: number): Promise<Room[]> {
   return fetchRows<Room>(
     db,
     sql`
-    select c.id, c.seq, (c.memory_mib - ${usedMib(sql`c.id`, environmentId)})::int as free_mib
+    select c.id, c.seq, (c.memory_mib - ${usedMib(sql`c.id`, environmentId, coreMib)})::int as free_mib
     from cells c
     where c.state = 'active' or c.id = ${alsoCellId}
     order by c.seq`,
@@ -107,7 +109,6 @@ export async function placeCore(
       cell_id: environments.cell_id,
       core_running: environments.core_running,
       core_token: environments.core_token,
-      memory_mib: environments.memory_mib,
     })
     .from(environments)
     .where(thisEnvironment)
@@ -120,10 +121,10 @@ export async function placeCore(
   }
   const home = environment.cell_id;
   if (home && environment.core_running) return home;
-  const need = environment.memory_mib;
+  const need = options.coreMemoryMib;
   // A core that can't move wakes at home even while its cell drains.
   const pinnedHome = options.movable ? null : home;
-  const chosen = chooseCell(await rooms(tx, environmentId, pinnedHome), home, need, options.movable);
+  const chosen = chooseCell(await rooms(tx, environmentId, pinnedHome, need), home, need, options.movable);
   // A core leaves its cell only once its process there is gone, so it never runs twice, and its successor restores
   // everything it uploaded.
   if (home && chosen !== home && (await homeHolds(tx, home, environmentId))) return "stopping";
@@ -200,12 +201,18 @@ export async function addCell(tx: Db, keys: Keys, needMib: number, options: Cell
 }
 
 /**
- * Runs environment `environmentId`'s core on cell `cellId`, its cell, once that still has room for it. A core that
+ * Runs environment `environmentId`'s core on cell `cellId`, its cell, once that still has room for its `coreMib`. A core that
  * wasn't running starts as a new process under a new start, which replaces any process its cell still runs, so the lease
  * `lease` of the one before is closed to further reports and its serving dropped, its capacity is released, and the
  * environment is starting until the new core reports that it serves. Returns whether the core runs.
  */
-export async function startCore(tx: Db, environmentId: string, cellId: string, lease: bigint): Promise<boolean> {
+export async function startCore(
+  tx: Db,
+  environmentId: string,
+  cellId: string,
+  lease: bigint,
+  coreMib: number,
+): Promise<boolean> {
   await lockPlacement(tx);
   const thisEnvironment = eq(environments.id, environmentId);
   const [environment] = await tx
@@ -213,7 +220,6 @@ export async function startCore(tx: Db, environmentId: string, cellId: string, l
       state: environments.state,
       cell_id: environments.cell_id,
       core_running: environments.core_running,
-      memory_mib: environments.memory_mib,
       owner_instance_id: environments.owner_instance_id,
     })
     .from(environments)
@@ -221,8 +227,8 @@ export async function startCore(tx: Db, environmentId: string, cellId: string, l
     .for("update");
   if (!environment || environment.state === EnvironmentState.DELETING || environment.cell_id !== cellId) return false;
   if (environment.core_running) return true;
-  const room = (await rooms(tx, environmentId, cellId)).find((room) => room.id === cellId);
-  if (!room || room.free_mib < environment.memory_mib) return false;
+  const room = (await rooms(tx, environmentId, cellId, coreMib)).find((room) => room.id === cellId);
+  if (!room || room.free_mib < coreMib) return false;
   await tx
     .update(environments)
     .set({ core_running: true, core_start: sql`${environments.core_start} + 1` })

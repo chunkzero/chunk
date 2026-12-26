@@ -25,8 +25,8 @@ beside a [gateway](../chunk-proxy/README.md); this crate's `chunk-environment` b
 | `CHUNK_REPLICATION_REGION`            | `us-east-1`                     | The bucket's region.                                                                             |
 | `CHUNK_REPLICATION_ENDPOINT`          | AWS                             | The endpoint URL, for other S3-compatible stores; an `http://` URL allows plain HTTP.            |
 | `CHUNK_REPLICATION_PREFIX`            | unset                           | A key prefix within the bucket.                                                                  |
-| `CHUNK_MEMORY_MIB`                    | `256`                           | The memory core's backend budgets share; the machine's or cgroup's applies when lower.           |
-| `CHUNK_DISK_MIB`                      | `2048`                          | Core's disk quota for `CHUNK_STATE`.                                                             |
+| `CHUNK_MEMORY_MIB`                    | `512`                           | The memory core's backend budgets share; the machine's or cgroup's applies when lower.           |
+| `CHUNK_DISK_MIB`                      | `8192`                          | Core's disk quota for `CHUNK_STATE`.                                                             |
 | `CHUNK_UPLOAD_KIB_PER_SECOND`         | `4096`                          | How fast the log uploads to the bucket.                                                          |
 | `RUST_LOG`                            | `info`                          | The log filter.                                                                                  |
 

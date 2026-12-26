@@ -22,8 +22,8 @@ pub struct CoreLimits {
 }
 
 impl CoreLimits {
-    /// A core's limits under management, unless its environment sets others.
-    pub const MANAGED: Self = Self { memory_mib: Some(256), disk_mib: Some(2048), upload_kib_per_second: Some(4096) };
+    /// A core's limits under management, unless its variables set others.
+    pub const MANAGED: Self = Self { memory_mib: Some(512), disk_mib: Some(8192), upload_kib_per_second: Some(4096) };
 
     /// Reads `CHUNK_MEMORY_MIB`, `CHUNK_DISK_MIB` and `CHUNK_UPLOAD_KIB_PER_SECOND`, each defaulting to `defaults`.
     /// # Errors

@@ -55,10 +55,16 @@ An S3-compatible bucket for release archives (the `CHUNK_RELEASE_STORE_*` variab
 ## Cells
 
 Every environment's core runs as a process in one container, the cell, `chunk-cell-<install>-<number>`, which management
-creates when an environment first wakes. Each core may use 256 MiB, and the cores awake at once share
-`CHUNK_CELL_MEMORY_MIB` less 256 MiB; a wake that doesn't fit waits until another environment sleeps. Raise
-`CHUNK_CELL_MEMORY_MIB` in `.env` to run more environments at once. A sleeping environment's core stops and takes no
-memory, but keeps its data on the cell's volume.
+creates when an environment first wakes. Each core may use `CHUNK_CORE_MEMORY_MIB` (512 MiB), and the cores awake at
+once share `CHUNK_CELL_MEMORY_MIB` less 256 MiB, so seven fit by default; a wake that doesn't fit waits until another
+environment sleeps. Raise `CHUNK_CELL_MEMORY_MIB` in `.env` to run more environments at once. A sleeping environment's
+core stops and takes no memory, but keeps its data on the cell's volume.
+
+Two failures mean a project outgrew its core's limits. If a deployment never becomes active and the cell's log repeats
+`stopping a core past its limit problem=Memory`, raise `CHUNK_CORE_MEMORY_MIB`. If it fails because "core's disk quota
+for files" is too small, raise `CHUNK_CORE_DISK_MIB` (8 GiB): releases and assets get a quarter of it, and a replaced
+release takes room until its players have left. `docker compose up -d` then restarts management, and every awake core
+with the new limits.
 
 Without log storage that volume is the only copy of every environment's data, and environments never leave the cell.
 Changing `CHUNK_ENVIRONMENT_IMAGE` then doesn't replace the cell on its own: once no environment is awake, remove the

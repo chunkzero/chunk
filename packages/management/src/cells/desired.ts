@@ -13,7 +13,7 @@ import { coreTokenContext } from "./store.ts";
  * running while awake. Undefined once the cell is gone.
  */
 export async function desiredCores(
-  { db, keys, suspendAfterSeconds }: Deps,
+  { db, keys, coreLimits, suspendAfterSeconds }: Deps,
   cellId: string,
 ): Promise<CellServiceAttachResponse | undefined> {
   const snapshot = await db.transaction(
@@ -31,8 +31,6 @@ export async function desiredCores(
           core_start: environments.core_start,
           slot_port: environments.slot_port,
           slot_uid: environments.slot_uid,
-          memory_mib: environments.memory_mib,
-          disk_mib: environments.disk_mib,
           upload_kib_per_second: environments.upload_kib_per_second,
         })
         .from(environments)
@@ -62,8 +60,8 @@ export async function desiredCores(
         running: core.core_running,
         slot: { port: core.slot_port ?? 0, uid: core.slot_uid ?? 0 },
         limits: {
-          memoryMib: BigInt(core.memory_mib),
-          diskMib: BigInt(core.disk_mib),
+          memoryMib: BigInt(coreLimits.memoryMib),
+          diskMib: BigInt(coreLimits.diskMib),
           uploadKibPerSecond: BigInt(core.upload_kib_per_second),
         },
         functionRunner: cell.runner_endpoint,

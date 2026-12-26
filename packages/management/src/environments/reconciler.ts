@@ -501,12 +501,13 @@ async function wakeCore(run: Run, environment: EnvironmentRow): Promise<string |
   const cellId = environment.cell_id;
   if (!cellId || !environment.core_running) {
     const movable = deps.logStore !== undefined;
-    const placed = await fenced((tx) => placeCore(tx, deps.keys, id, { ...options, movable }));
+    const coreMemoryMib = deps.coreLimits.memoryMib;
+    const placed = await fenced((tx) => placeCore(tx, deps.keys, id, { ...options, coreMemoryMib, movable }));
     if (placed === "deleting") return undefined;
     if (placed === "stopping") throw new NoCapacityError("the core is still stopping on the cell it leaves");
     if (!placed) throw new NoCapacityError("no cell has room for the environment's core");
     await keepCell(run, placed);
-    if (!(await fenced((tx) => startCore(tx, id, placed, environment.lease)))) {
+    if (!(await fenced((tx) => startCore(tx, id, placed, environment.lease, coreMemoryMib)))) {
       throw new NoCapacityError(`cell ${placed} has no room for the environment's core`);
     }
   } else {

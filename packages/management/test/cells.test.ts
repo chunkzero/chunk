@@ -5,6 +5,7 @@ import { Code } from "@connectrpc/connect";
 import { chooseCell } from "../src/cells/placement.ts";
 import { chooseDrain, chooseEvictions } from "../src/cells/scaling.ts";
 import { cellTokenContext, coreTokenContext } from "../src/cells/store.ts";
+import { loadConfig } from "../src/config.ts";
 import { reconcile, type ReconcilerOptions, takeLeadership } from "../src/environments/reconciler.ts";
 import { runnerCredential } from "../src/environments/runner.ts";
 import { AuthService } from "../src/gen/chunk/management/v1/auth_pb.ts";
@@ -58,11 +59,29 @@ test("scaling down drains the emptiest of several idle cells, only while the res
   expect(chooseDrain([busy, cell("a", 2n, 1000, 3), cell("b", 3n, 1000, 1)], 256, 10, true)).toBe("b");
   // One idle cell stays as the fleet's headroom.
   expect(chooseDrain([busy, cell("a", 2n, 1000, 0)], 256, 10, true)).toBeUndefined();
-  // Without it, the rest couldn't fit the largest core and 10% of their memory.
+  // Without it, the rest couldn't fit one more core and 10% of their memory.
   expect(chooseDrain([cell("a", 1n, 1000, 0), cell("b", 2n, 1000, 0)], 950, 10, true)).toBeUndefined();
   // Cores can't leave without a log store, so only an empty cell drains.
   expect(chooseDrain([busy, cell("a", 2n, 1000, 3), cell("b", 3n, 1000, 1)], 256, 10, false)).toBeUndefined();
   expect(chooseDrain([cell("a", 2n, 1000, 3), cell("b", 3n, 1000, 0)], 256, 0, false)).toBe("b");
+});
+
+test("cores' limits come from the operator's settings, and one core must fit a cell", () => {
+  const load = (env: Record<string, string>) =>
+    loadConfig({
+      DATABASE_URL: "postgres://localhost",
+      CHUNK_SECRET_KEY: Buffer.alloc(32).toString("base64"),
+      CHUNK_ENVIRONMENT_IMAGE: "chunk/environment:test",
+      ...env,
+    }).coreLimits;
+  expect(load({})).toEqual({ memoryMib: 512, diskMib: 8192 });
+  expect(load({ CHUNK_CORE_MEMORY_MIB: "3840", CHUNK_CORE_DISK_MIB: "20000" })).toEqual({
+    memoryMib: 3840,
+    diskMib: 20_000,
+  });
+  expect(() => load({ CHUNK_CORE_MEMORY_MIB: "3841" })).toThrow(
+    "must be at most CHUNK_CELL_MEMORY_MIB (4096) less 256",
+  );
 });
 
 test("disk pressure evicts sleepers' local stores least recently used first, until back within 90%", () => {
@@ -173,7 +192,7 @@ describe.skipIf(!databaseUrl)("cells", () => {
       image: "chunk/environment:test",
       jvmImage: "chunk-jvm:{java}",
       managementUrl: h.url,
-      // Room for two cores of the default 256 MiB.
+      // Room for two cores of 256 MiB.
       cellMemoryMib: 768,
       cellsMax: 2,
       cellDiskMib: 32_768,
@@ -421,7 +440,7 @@ describe.skipIf(!databaseUrl)("draining cells", () => {
       image: "chunk/environment:test",
       jvmImage: "chunk-jvm:{java}",
       managementUrl: h.url,
-      // Room for three cores of the default 256 MiB.
+      // Room for three cores of 256 MiB.
       cellMemoryMib: 1024,
       cellsMax: 2,
       cellDiskMib: 32_768,

@@ -21,13 +21,13 @@ interface CellRow extends CellLoad {
   disk_bytes: number;
 }
 
-async function loadCells(db: Db): Promise<CellRow[]> {
+async function loadCells(db: Db, coreMib: number): Promise<CellRow[]> {
   return fetchRows<CellRow>(
     db,
     sql`
     select c.id, c.seq, c.state, c.image, c.machine_name, c.memory_mib, c.disk_mib, c.drain_deadline, c.report_time,
       c.create_time,
-      (c.memory_mib - ${usedMib(sql`c.id`, "")})::int as free_mib,
+      (c.memory_mib - ${usedMib(sql`c.id`, "", coreMib)})::int as free_mib,
       (select count(*) from environments e where e.cell_id = c.id)::int as cores,
       (select count(*) from cell_cores r where r.cell_id = c.id
         and (r.slot_port <> 0 or r.state in (${CoreState.RUNNING}, ${CoreState.STOPPING})))::int as processes,
@@ -37,15 +37,16 @@ async function loadCells(db: Db): Promise<CellRow[]> {
   );
 }
 
-/** The largest memory limit of the cores that have run, which headroom keeps room for. */
-async function largestCoreMib(db: Db): Promise<number> {
-  const [row] = await fetchRows<{ mib: number }>(
+/** Whether any core has run, which headroom keeps room for. */
+async function hasCores(db: Db): Promise<boolean> {
+  const [row] = await fetchRows<{ found: boolean }>(
     db,
     sql`
-    select coalesce(max(memory_mib), 0)::int as mib from environments
-    where core_token is not null and state <> ${EnvironmentState.DELETING}`,
+    select exists (
+      select 1 from environments where core_token is not null and state <> ${EnvironmentState.DELETING}
+    ) as found`,
   );
-  return row?.mib ?? 0;
+  return row?.found ?? false;
 }
 
 /**
@@ -63,16 +64,17 @@ export async function tendCells(run: CellRun): Promise<void> {
   const { deps, options, fenced } = run;
   const movable = deps.logStore !== undefined;
   const percent = options.cellHeadroomPercent;
-  const largest = await largestCoreMib(deps.db);
+  const coreMib = deps.coreLimits.memoryMib;
+  const needMib = (await hasCores(deps.db)) ? coreMib : 0;
 
-  let loaded = await loadCells(deps.db);
+  let loaded = await loadCells(deps.db, coreMib);
   const active = () => loaded.filter((cell) => cell.state === "active");
   const outdated = movable ? active().filter((cell) => cell.image !== options.image) : [];
   for (const cell of outdated) await fenced((tx) => markDraining(tx, cell.id));
-  if (outdated.length > 0) loaded = await loadCells(deps.db);
-  const idle = chooseDrain(active(), largest, percent, movable);
+  if (outdated.length > 0) loaded = await loadCells(deps.db, coreMib);
+  const idle = chooseDrain(active(), needMib, percent, movable);
   if (idle) await fenced((tx) => markDraining(tx, idle));
-  loaded = await loadCells(deps.db);
+  loaded = await loadCells(deps.db, coreMib);
 
   for (const cell of loaded.filter((cell) => cell.state === "draining")) {
     await fenced((tx) => setDrainDeadline(tx, cell.id, options.cellDrainSeconds));
@@ -101,8 +103,8 @@ export async function tendCells(run: CellRun): Promise<void> {
 
   await fenced(async (tx) => {
     await lockPlacement(tx);
-    const current = (await loadCells(tx)).filter((cell) => cell.state === "active");
-    if (needsCell(current, largest, percent)) await addCell(tx, deps.keys, largest, options);
+    const current = (await loadCells(tx, coreMib)).filter((cell) => cell.state === "active");
+    if (needsCell(current, needMib, percent)) await addCell(tx, deps.keys, needMib, options);
   });
 }
 
