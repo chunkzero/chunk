@@ -43,7 +43,12 @@ pub(in crate::server) struct PlatformTarget {
 pub(super) struct Platform {
     pub target: PlatformTarget,
     pub cleanup: tokio_util::task::TaskTracker,
+    /// The hooks that decide logins and moves, which wait for a permit until their deadline.
     hooks: Arc<Semaphore>,
+    /// The hooks told of arrivals and departures. Theirs are apart, so a crowd arriving at once never holds up logins,
+    /// and fewer, so core keeps room for login hooks.
+    lifecycle_hooks: Arc<Semaphore>,
+    /// Server-list pings', which are refused at once when none is left.
     status_hooks: Arc<Semaphore>,
     /// The domain manifest of the target's deployment, read once.
     manifest: Arc<OnceCell<Arc<DomainManifest>>>,
@@ -95,6 +100,7 @@ impl Platform {
             manifest: Arc::default(),
             cleanup,
             hooks: Arc::new(Semaphore::new(64)),
+            lifecycle_hooks: Arc::new(Semaphore::new(32)),
             status_hooks: Arc::new(Semaphore::new(64)),
             sync,
             reports,
