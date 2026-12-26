@@ -102,6 +102,7 @@ export async function start(config: Config, extensions: Extensions = {}) {
       publicUrl: config.publicUrl,
       machineUrl,
       gateways: config.gateways,
+      coreLimits: config.coreLimits,
       suspendAfterSeconds: config.machines?.suspendAfterSeconds,
       logStore: extensions.logStore ?? (config.logStore && logStoreIssuer(config.logStore)),
       jvmImage: config.machines?.jvmImage,

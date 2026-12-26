@@ -39,8 +39,10 @@ bun src/main.ts
 | `CHUNK_MACHINE_MANAGEMENT_URL`         | `$CHUNK_PUBLIC_URL`           | How machines reach this service, including release downloads.                                            |
 | `CHUNK_CELL_MEMORY_MIB`                | `4096`                        | Memory for each cell; its awake cores' limits share all but 256 MiB. One CPU per 2 GiB, at least one.    |
 | `CHUNK_CELL_DISK_MIB`                  | `32768`                       | What each cell's cores' state directories may take; past 90%, sleepers' local stores are evicted.        |
+| `CHUNK_CORE_MEMORY_MIB`                | `512`                         | Each environment's core's memory limit; at most a cell's memory less 256 MiB.                            |
+| `CHUNK_CORE_DISK_MIB`                  | `8192`                        | What each core's state directory may take: a third for its database, a quarter for releases and assets.  |
 | `CHUNK_CELLS_MAX`                      | `1` with Docker               | How many active cells the reconciler keeps; unbounded with an install's own provider.                    |
-| `CHUNK_CELL_HEADROOM_PERCENT`          | `10`                          | Free memory kept on active cells beyond the largest core's limit, as a share of their memory.            |
+| `CHUNK_CELL_HEADROOM_PERCENT`          | `10`                          | Free memory kept on active cells beyond one core's limit, as a share of their memory.                    |
 | `CHUNK_CELL_DRAIN_SECONDS`             | `3600`                        | How long a draining cell's awake cores may stay before they are restarted on another cell.               |
 | `CHUNK_CORE_PORT`                      | `7070`                        | The first slot port on each cell; each core listens at its own port from there.                          |
 | `CHUNK_MACHINE_SUSPEND_AFTER_SECONDS`  | unset                         | Seconds idle before an environment sleeps; it wakes when a player logs in. Never if unset.               |
@@ -150,8 +152,9 @@ for JVM machines with `EnvironmentService.EnsureCapacity`, which run `CHUNK_JVM_
 ([`chunk-jvm`](../../crates/chunk-jvm/README.md)). Players reach every environment through the install's gateways, which
 management doesn't run.
 
-Each environment has limits (256 MiB of memory, 2 GiB of disk and 4 MiB/s of log upload by default), and the memory of a
-cell's awake cores never adds up to more than the cell has. A core is placed when it wakes: on its home cell, which
+Every environment's core has the same limits (`CHUNK_CORE_MEMORY_MIB`, `CHUNK_CORE_DISK_MIB` and 4 MiB/s of log upload),
+and no core is placed where the awake cores' memory would add up to more than the cell has. Changing a limit restarts
+awake cores with it once management restarts, wherever they run. A core is placed when it wakes: on its home cell, which
 holds its local store, when that has room; otherwise, with a log store to restore from, on the cell with the least room
 that fits it; otherwise on a new cell, up to `CHUNK_CELLS_MAX`. Without a log store a core never leaves its cell. A
 sleeping core takes no memory, and an awake one moves only when its cell's drain deadline passes. A core leaves a cell
@@ -191,14 +194,14 @@ operation per environment, and tears down released machines alongside those oper
 never waits on its own releases. It gives up on a provider call after its timeout and observes the machines again on the
 next pass.
 
-**Scaling and draining.** Each pass the reconciler keeps the active cells' free memory at least the largest core's limit
-plus `CHUNK_CELL_HEADROOM_PERCENT` of their memory, recording a new cell when it falls short, up to `CHUNK_CELLS_MAX`
-active cells. Draining cells come on top until they are destroyed. A draining cell takes no new cores. With a log store
-its sleeping cores leave it at once and wake cold elsewhere, its awake cores leave at their next sleep, and at its
-deadline, `CHUNK_CELL_DRAIN_SECONDS` after the reconciler first sees it draining, the rest are stopped and started on
-another cell. Once no environment is on it and its processes are gone, the cell and its volume are destroyed. A cell
-drains when the operator asks (`CellAdminService.DrainCell`, or Drain on the dashboard's Cells page), when it is the
-emptiest of several idle cells and the rest keep their headroom without it, and when it runs another image than
+**Scaling and draining.** Each pass the reconciler keeps the active cells' free memory at least one core's limit plus
+`CHUNK_CELL_HEADROOM_PERCENT` of their memory, recording a new cell when it falls short, up to `CHUNK_CELLS_MAX` active
+cells. Draining cells come on top until they are destroyed. A draining cell takes no new cores. With a log store its
+sleeping cores leave it at once and wake cold elsewhere, its awake cores leave at their next sleep, and at its deadline,
+`CHUNK_CELL_DRAIN_SECONDS` after the reconciler first sees it draining, the rest are stopped and started on another
+cell. Once no environment is on it and its processes are gone, the cell and its volume are destroyed. A cell drains when
+the operator asks (`CellAdminService.DrainCell`, or Drain on the dashboard's Cells page), when it is the emptiest of
+several idle cells and the rest keep their headroom without it, and when it runs another image than
 `CHUNK_ENVIRONMENT_IMAGE`, so changing the image replaces every cell. Without a log store nothing can leave a cell: a
 draining cell keeps its environments, which still wake there, and goes only once none is left, and an image change
 doesn't drain cells.

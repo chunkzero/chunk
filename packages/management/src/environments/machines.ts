@@ -19,7 +19,7 @@ export interface MachineOptions {
   cellDiskMib: number;
   /** How many active cells the reconciler keeps at most; draining ones come on top until destroyed. */
   cellsMax: number;
-  /** The share of the active cells' memory, in percent, kept free beyond the largest core's limit. */
+  /** The share of the active cells' memory, in percent, kept free beyond one core's limit. */
   cellHeadroomPercent: number;
   /** How long a draining cell's awake cores may stay before they are restarted elsewhere. */
   cellDrainSeconds: number;

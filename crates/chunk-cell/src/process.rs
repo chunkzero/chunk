@@ -97,6 +97,9 @@ fn env(programs: &Programs, core: &CellCore, directory: &Path) -> Vec<(String, S
     set("CHUNK_CONTROL_BIND", SocketAddr::from(([127, 0, 0, 1], port(control_port))).to_string());
     set("CHUNK_PRIVATE_ADDRESS", programs.private_address.to_string());
     set("TOKIO_WORKER_THREADS", programs.workers.to_string());
+    // glibc raises this threshold when a large buffer is freed, and then keeps such buffers in the arena of each thread
+    // that read a release. Fixed at its default, they go back to the system.
+    set("MALLOC_MMAP_THRESHOLD_", "131072".into());
     for (name, value) in [
         ("CHUNK_MEMORY_MIB", limits.memory_mib),
         ("CHUNK_DISK_MIB", limits.disk_mib),

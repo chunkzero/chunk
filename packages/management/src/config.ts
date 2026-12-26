@@ -1,3 +1,4 @@
+import { cellReserveMib } from "./environments/machines.ts";
 import type { ProviderTimeouts } from "./providers/bounded.ts";
 import type { ArchiveLimits } from "./releases/archive.ts";
 import type { Bucket } from "./s3.ts";
@@ -23,10 +24,19 @@ export interface Config {
   gatewayToken: string | undefined;
   /** Where environments replicate their logs; unset turns replication off. */
   logStore: LogStore | undefined;
+  coreLimits: CoreLimits;
   /** How environments get machines; unset leaves every environment unprovisioned. */
   machines: Machines | undefined;
   /** The dashboard's static build; unset serves no dashboard. */
   dashboardDir: string | undefined;
+}
+
+/** What each environment's core may use. */
+export interface CoreLimits {
+  /** Cores are placed only where the awake ones' limits fit the cell's memory together. */
+  memoryMib: number;
+  /** The most its state directory may take: its database, log, releases and assets. */
+  diskMib: number;
 }
 
 export interface Machines {
@@ -44,7 +54,7 @@ export interface Machines {
   cellDiskMib: number;
   /** How many active cells the reconciler keeps at most; unset, 1 with the Docker provider and unbounded otherwise. */
   cellsMax: number | undefined;
-  /** The share of the fleet's memory, in percent, kept free beyond the largest core's limit. */
+  /** The share of the fleet's memory, in percent, kept free beyond one core's limit. */
   cellHeadroomPercent: number;
   /** How long a draining cell's awake cores may stay before they are restarted elsewhere. */
   cellDrainSeconds: number;
@@ -105,6 +115,10 @@ export function loadConfig(env: Env = process.env): Config {
   if (secretKey.length !== 32) {
     throw new Error("CHUNK_SECRET_KEY must be 32 bytes, base64-encoded (for example `openssl rand -base64 32`)");
   }
+  const coreLimits = {
+    memoryMib: positive(env, "CHUNK_CORE_MEMORY_MIB", 512),
+    diskMib: positive(env, "CHUNK_CORE_DISK_MIB", 8192),
+  };
   const publicUrl = (env.CHUNK_PUBLIC_URL ?? `http://localhost:${port}`).replace(/\/+$/, "");
   return {
     databaseUrl: required(env, "DATABASE_URL"),
@@ -122,17 +136,24 @@ export function loadConfig(env: Env = process.env): Config {
     gateways: gatewaysOf(env),
     gatewayToken: token(env, "CHUNK_GATEWAY_TOKEN"),
     logStore: logStoreOf(env),
-    machines: machinesOf(env, publicUrl),
+    coreLimits,
+    machines: machinesOf(env, publicUrl, coreLimits),
     dashboardDir: env.CHUNK_DASHBOARD_DIR || undefined,
   };
 }
 
-function machinesOf(env: Env, publicUrl: string): Machines | undefined {
+function machinesOf(env: Env, publicUrl: string, coreLimits: CoreLimits): Machines | undefined {
   const image = env.CHUNK_ENVIRONMENT_IMAGE;
   if (!image) return undefined;
   const jvmImage = env.CHUNK_JVM_IMAGE || undefined;
   if (jvmImage !== undefined && !jvmImage.includes("{java}")) {
     throw new Error("CHUNK_JVM_IMAGE must contain {java}, which stands for a release's Java version");
+  }
+  const cellMemoryMib = positive(env, "CHUNK_CELL_MEMORY_MIB", 4096);
+  if (coreLimits.memoryMib > cellMemoryMib - cellReserveMib) {
+    throw new Error(
+      `CHUNK_CORE_MEMORY_MIB (${coreLimits.memoryMib}) must be at most CHUNK_CELL_MEMORY_MIB (${cellMemoryMib}) less ${cellReserveMib}`,
+    );
   }
   return {
     dockerHost: env.DOCKER_HOST ?? "unix:///var/run/docker.sock",
@@ -140,7 +161,7 @@ function machinesOf(env: Env, publicUrl: string): Machines | undefined {
     image,
     jvmImage,
     managementUrl: env.CHUNK_MACHINE_MANAGEMENT_URL ?? publicUrl,
-    cellMemoryMib: positive(env, "CHUNK_CELL_MEMORY_MIB", 4096),
+    cellMemoryMib,
     cellDiskMib: positive(env, "CHUNK_CELL_DISK_MIB", 32_768),
     cellsMax: env.CHUNK_CELLS_MAX ? positive(env, "CHUNK_CELLS_MAX", 1) : undefined,
     cellHeadroomPercent: percent(env, "CHUNK_CELL_HEADROOM_PERCENT", 10),

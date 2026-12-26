@@ -9,16 +9,16 @@ export interface CellLoad {
   cores: number;
 }
 
-/** The free memory active cells of `fleetMib` keep: room for the largest core, plus `percent` of their memory. */
-export function headroomMib(largestMib: number, fleetMib: number, percent: number): number {
-  return largestMib + Math.ceil((fleetMib * percent) / 100);
+/** The free memory active cells of `fleetMib` keep: room for one more core, plus `percent` of their memory. */
+export function headroomMib(coreMib: number, fleetMib: number, percent: number): number {
+  return coreMib + Math.ceil((fleetMib * percent) / 100);
 }
 
-/** Whether the active cells `cells` lack headroom for cores of up to `largestMib`. */
-export function needsCell(cells: CellLoad[], largestMib: number, percent: number): boolean {
+/** Whether the active cells `cells` lack headroom for a core of `coreMib`. */
+export function needsCell(cells: CellLoad[], coreMib: number, percent: number): boolean {
   const free = cells.reduce((sum, cell) => sum + cell.free_mib, 0);
   const fleet = cells.reduce((sum, cell) => sum + cell.memory_mib, 0);
-  return free < headroomMib(largestMib, fleet, percent);
+  return free < headroomMib(coreMib, fleet, percent);
 }
 
 /**
@@ -26,12 +26,7 @@ export function needsCell(cells: CellLoad[], largestMib: number, percent: number
  * one stays and the rest keep their headroom without it. Without a log store (`movable` false) cores can't leave, so
  * only a cell holding none may drain.
  */
-export function chooseDrain(
-  cells: CellLoad[],
-  largestMib: number,
-  percent: number,
-  movable: boolean,
-): string | undefined {
+export function chooseDrain(cells: CellLoad[], coreMib: number, percent: number, movable: boolean): string | undefined {
   const idle = cells.filter((cell) => cell.free_mib === cell.memory_mib);
   if (idle.length < 2) return undefined;
   const [emptiest] = idle
@@ -39,7 +34,7 @@ export function chooseDrain(
     .toSorted((a, b) => a.cores - b.cores || Number(b.seq - a.seq));
   if (!emptiest) return undefined;
   const rest = cells.filter((cell) => cell.id !== emptiest.id);
-  return needsCell(rest, largestMib, percent) ? undefined : emptiest.id;
+  return needsCell(rest, coreMib, percent) ? undefined : emptiest.id;
 }
 
 /** A sleeping core's local store on a cell. */

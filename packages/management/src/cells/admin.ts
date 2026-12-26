@@ -43,7 +43,6 @@ interface CoreRow {
   environment_id: string;
   assigned: boolean;
   running: boolean;
-  memory_mib: number;
   state: CoreState | null;
   failures: number;
   resident_bytes: bigint;
@@ -58,25 +57,26 @@ interface CoreRow {
 }
 
 /** Serves operators the cells and lets them drain one. Cells are the install's, so only callers reaching every project may. */
-export function cellAdminService({ db }: Deps): Partial<ServiceImpl<typeof CellAdminService>> {
+export function cellAdminService({ db, coreLimits }: Deps): Partial<ServiceImpl<typeof CellAdminService>> {
   return {
     async listCells(_request, context) {
       installWide(context);
-      return { cells: (await loadCells(db)).map(toCell) };
+      return { cells: (await loadCells(db, coreLimits.memoryMib)).map(toCell) };
     },
 
     async getCell(request, context) {
       installWide(context);
-      const [cell] = await loadCells(db, request.cellId);
+      const [cell] = await loadCells(db, coreLimits.memoryMib, request.cellId);
       if (!cell) throw notFound("cell");
-      return { cell: toCell(cell), cores: (await loadCores(db, request.cellId)).map(toCore) };
+      const cores = await loadCores(db, request.cellId);
+      return { cell: toCell(cell), cores: cores.map((core) => toCore(core, coreLimits.memoryMib)) };
     },
 
     async drainCell(request, context) {
       installWide(context);
       if (!request.cellId) throw invalid("cell_id must be set");
       if (!(await markDraining(db, request.cellId))) throw notFound("cell");
-      const [cell] = await loadCells(db, request.cellId);
+      const [cell] = await loadCells(db, coreLimits.memoryMib, request.cellId);
       return { cell: cell && toCell(cell) };
     },
   };
@@ -89,13 +89,13 @@ function installWide(context: HandlerContext) {
   }
 }
 
-function loadCells(db: Db, cellId?: string): Promise<CellRow[]> {
+function loadCells(db: Db, coreMib: number, cellId?: string): Promise<CellRow[]> {
   return fetchRows<CellRow>(
     db,
     sql`
     select c.id, c.machine_name, c.state, c.memory_mib, c.disk_mib, c.image, c.version, c.address, c.enforcement,
       c.enforcement_message, c.report_time, c.drain_deadline, c.create_time,
-      (c.memory_mib - ${usedMib(sql`c.id`, "")})::int as free_mib,
+      (c.memory_mib - ${usedMib(sql`c.id`, "", coreMib)})::int as free_mib,
       (select coalesce(sum(r.disk_bytes), 0) from cell_cores r where r.cell_id = c.id)::int8 as disk_bytes,
       (select count(*) from environments e where e.cell_id = c.id)::int as cores,
       (select count(*) from environments e where e.cell_id = c.id and e.core_running)::int as awake_cores
@@ -117,7 +117,6 @@ function loadCores(db: Db, cellId: string): Promise<CoreRow[]> {
     select ids.id as environment_id,
       coalesce(e.cell_id = ${cellId}, false) as assigned,
       coalesce(e.cell_id = ${cellId} and e.core_running, false) as running,
-      coalesce(e.memory_mib, 0) as memory_mib,
       r.state, r.failures, r.resident_bytes, r.cpu_micros, r.disk_bytes, r.upload_lag_bytes, r.message, r.exit_reason,
       r.exit_time, r.exit_code, r.slot_port
     from ids
@@ -149,12 +148,12 @@ function toCell(row: CellRow): Cell {
   });
 }
 
-function toCore(row: CoreRow) {
+function toCore(row: CoreRow, memoryMib: number) {
   return {
     environmentId: row.environment_id,
     assigned: row.assigned,
     running: row.running,
-    memoryMib: row.memory_mib,
+    memoryMib,
     report:
       row.state === null
         ? undefined

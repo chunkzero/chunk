@@ -36,6 +36,9 @@ services:
       CHUNK_JVM_IMAGE: ${CHUNK_JVM_IMAGE:-chunk-jvm:{java}}
       # One cell runs every environment's core; its awake cores' memory limits share all but 256 MiB of it.
       CHUNK_CELL_MEMORY_MIB: ${CHUNK_CELL_MEMORY_MIB:-4096}
+      # What each environment's core may use of the cell.
+      CHUNK_CORE_MEMORY_MIB: ${CHUNK_CORE_MEMORY_MIB:-512}
+      CHUNK_CORE_DISK_MIB: ${CHUNK_CORE_DISK_MIB:-8192}
       DOCKER_HOST: unix:///var/run/docker.sock
       CHUNK_MACHINE_NETWORK: chunk
       CHUNK_MACHINE_MANAGEMENT_URL: http://management:8080

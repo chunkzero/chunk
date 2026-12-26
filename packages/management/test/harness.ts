@@ -96,6 +96,7 @@ export async function startHarness(overrides: Partial<Deps> = {}, options: Handl
     publicUrl: url,
     machineUrl: url,
     gateways: { domain: "play.example.net", port: 25565 },
+    coreLimits: { memoryMib: 256, diskMib: 2048 },
     suspendAfterSeconds: undefined,
     logStore: undefined,
     jvmImage: "chunk-jvm:{java}",

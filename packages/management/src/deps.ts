@@ -1,5 +1,5 @@
 import type { Changes } from "./changes.ts";
-import type { Gateways } from "./config.ts";
+import type { CoreLimits, Gateways } from "./config.ts";
 import type { Keys } from "./crypto.ts";
 import type { Database } from "./db.ts";
 import type { LogStoreIssuer } from "./logstore/issuer.ts";
@@ -21,6 +21,8 @@ export interface Deps {
   machineUrl: string;
   /** Where players reach environments; unset leaves environments without hostnames. */
   gateways: Gateways | undefined;
+  /** What each environment's core may use. */
+  coreLimits: CoreLimits;
   /** Passed to cores as `CHUNK_SUSPEND_AFTER_SECONDS`, the idle time after which they may sleep; unset, they never do. */
   suspendAfterSeconds: number | undefined;
   /** Where environments replicate their logs; unset turns replication off. */
