@@ -24,8 +24,7 @@ import urllib.request
 
 REPOSITORY = Path(__file__).resolve().parent.parent
 RELEASE_TARGETS = (
-    "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin", "aarch64-apple-darwin",
-    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-msvc",
 )
 LICENSE_FILE = re.compile(r"((third[-_]party[-_])?(licen[cs]es?|notices?)|copying|copyright|unlicense)([-_.][\w.-]*)?",
                           re.IGNORECASE)

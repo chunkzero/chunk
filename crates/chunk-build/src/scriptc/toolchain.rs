@@ -21,7 +21,7 @@ struct Platform {
     zig: (&'static str, &'static str),
 }
 
-const PLATFORMS: [Platform; 4] = [
+const PLATFORMS: [Platform; 3] = [
     Platform {
         name: "linux-x64-gnu",
         target: "linux-x64-gnu",
@@ -40,16 +40,6 @@ const PLATFORMS: [Platform; 4] = [
         zig: (
             "53/7d/8c277208250ffa72f12a10f52dfc1d45850f08244093065b40c5f4628260/ziglang-0.15.2-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.musllinux_1_1_aarch64.whl",
             "edc0aa60ec964a4cf462d40f68d7de242ddf37fd9a80f2afaee6397059463230",
-        ),
-    },
-    Platform {
-        name: "darwin-x64",
-        target: "macos-x64",
-        cli: "f7a30a4091fca7411aa70c9c5b8c0aab3ab7ab49651a9422de7013b515358f9ffc77c6f46612e8fd3f9427b0c761e678c71593bcae01d20d3e258844b699f601",
-        llvm: "31cf90893c2ac308e1fa752ccfe98b503095251d8647675f2cc1ecc9195ce13acc665855b94e90362b3aed19e89be31fbe303bd839048bd59c91957c62037490",
-        zig: (
-            "c4/c7/151df628321266a38da133d481c5e929bd36d9d0424e8c2b7a9c4964c172/ziglang-0.15.2-py3-none-macosx_12_0_x86_64.whl",
-            "47af4f85e3e59bd672126cc026d3a01b516cad24b9a9ea075abfe8532f4c6bc1",
         ),
     },
     Platform {
@@ -146,7 +136,6 @@ fn platform(os: &str, arch: &str) -> io::Result<&'static Platform> {
     let name = match (os, arch) {
         ("linux", "x86_64") => "linux-x64-gnu",
         ("linux", "aarch64") => "linux-arm64-gnu",
-        ("macos", "x86_64") => "darwin-x64",
         ("macos", "aarch64") => "darwin-arm64",
         ("windows", _) => {
             return Err(io::Error::new(
@@ -157,7 +146,9 @@ fn platform(os: &str, arch: &str) -> io::Result<&'static Platform> {
         (os, arch) => {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
-                format!("backend builds need Linux or macOS on x86_64 or aarch64, not {os} on {arch}"),
+                format!(
+                    "backend builds need Linux on x86_64 or aarch64, or macOS on Apple silicon, not {os} on {arch}"
+                ),
             ));
         }
     };
