@@ -1,6 +1,6 @@
 use std::{collections::VecDeque, time::Instant};
 
-use wasmtime::{ResourceLimiter, Store, UpdateDeadline};
+use wasmtime::{Instance, ResourceLimiter, Store, UpdateDeadline};
 
 use crate::{
     CallError, Host, Module,
@@ -86,15 +86,12 @@ impl<H: Host> Module<H> {
         self.run(host, "chunk_describe", [], deadline).await
     }
 
-    /// Instantiates the module, initializes it, queues `inputs` and calls
-    /// `export`, a `() -> f64` that reports through `chunk.output`.
-    async fn run<const N: usize>(
+    /// Instantiates the module and runs its `_initialize` and `chunk_init` exports, if any.
+    pub(crate) async fn initialized(
         &self,
         host: H,
-        export: &str,
-        inputs: [Vec<u8>; N],
         deadline: Instant,
-    ) -> Result<Vec<u8>, CallError> {
+    ) -> Result<(Store<State<H>>, Instance), CallError> {
         if Instant::now() >= deadline {
             return Err(CallError::Deadline);
         }
@@ -130,6 +127,19 @@ impl<H: Host> Module<H> {
         if !store.data().pending.is_empty() {
             return Err(CallError::Abi("initialization left a message unread".into()));
         }
+        Ok((store, instance))
+    }
+
+    /// Instantiates the module, initializes it, queues `inputs` and calls
+    /// `export`, a `() -> f64` that reports through `chunk.output`.
+    async fn run<const N: usize>(
+        &self,
+        host: H,
+        export: &str,
+        inputs: [Vec<u8>; N],
+        deadline: Instant,
+    ) -> Result<Vec<u8>, CallError> {
+        let (mut store, instance) = self.initialized(host, deadline).await?;
         store.data_mut().host.started();
         store.data_mut().pending.extend(inputs);
         let function = instance

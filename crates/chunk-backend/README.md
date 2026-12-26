@@ -181,10 +181,10 @@ A deployment's `module` is a [chunk-wasm](../chunk-wasm/README.md) module, which
 compiles from the project's TypeScript with scriptc. Its JSON form leaves the module out; releases keep it in
 `backend.wasm` and the store in its own column. The module compiles once, when the deployment installs, and each call
 gets a fresh instance with the call's deadline, a memory limit of 32 MiB of heap plus scriptc's 16 MiB shadow stack, and
-the size, read, write, effect and log limits in `engine::transaction`. The guest's top-level code runs at the start of
-every call, in the environment a build's describe gives it: the clock at zero, no op but `log`, within the call's log
-limits, and no randomness, so a module that draws any fails at describe instead of seeding scriptc's generator with
-something every call shares. The invocation's clock, seed and capabilities apply once the function starts.
+the size, read, write, effect and log limits in `engine::transaction`. The guest's top-level code ran once, in the
+build, so a call starts from the state it left. A module that still exports an initializer runs it at the start of every
+call, in the environment a build gives it: the clock at zero, no op but `log`, within the call's log limits, and no
+randomness. The invocation's clock, seed and capabilities apply once the function starts.
 
 The guest invokes the export a function's contract names, with its JSON arguments, and reaches the backend through
 `chunk.call(op, request)`. Each request and reply is one JSON value. A refused op replies with the error body

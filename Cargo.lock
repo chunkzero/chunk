@@ -875,6 +875,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "wasmtime",
+ "wasmtime-wizer",
  "wat",
 ]
 
@@ -6274,6 +6275,18 @@ dependencies = [
  "indexmap",
  "wit-component",
  "wit-parser",
+]
+
+[[package]]
+name = "wasmtime-wizer"
+version = "51.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f0a2cf94165e1838edff6c8cff7fdabd4bfda8833697addd54d4e8152acad3ac"
+dependencies = [
+ "log",
+ "wasm-encoder 0.263.0",
+ "wasmparser 0.263.0",
+ "wasmtime",
 ]
 
 [[package]]

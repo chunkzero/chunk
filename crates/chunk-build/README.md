@@ -83,9 +83,10 @@ with their project-relative `source`. `inspect`, `gen`, `build` and `dev` need `
 
 Compilation prepares the SDK, type-checks the backend (`server/`, each app's `server/`, and the discovered `app.ts` and
 `scope.ts` modules) with the pinned native TypeScript 7.0.2, bundles it with Rolldown, and compiles the bundle into one
-[WebAssembly backend](#webassembly-backends). It then runs the module's `chunk_describe` once, on chunk-wasm with no
-host capabilities and a 10-second deadline, to read the contract its declarations make; project code never runs under
-Node, and Node built-ins, remote imports and native modules are unsupported. The default export of
+[WebAssembly backend](#webassembly-backends). It then runs the module's top-level code once, on chunk-wasm with no host
+capabilities and a one-second limit, and keeps the module as that code leaves it, so calls don't run it again. The
+module's `chunk_describe` then reports the contract its declarations make, under the same rules; project code never runs
+under Node, and Node built-ins, remote imports and native modules are unsupported. The default export of
 `server/schema/index.ts` defines the database schema. Exported functions get paths from their file and export name, such
 as `shared/profile/get` for `get` in `server/profile.ts`, or `apps/arena/match/score` for `score` in the `arena` app's
 `server/match.ts`. The output, by default in `.chunk/build/backend`, is `backend.wasm` and `contract.json`.
@@ -120,15 +121,18 @@ declare function read(out: Uint8Array): number;
 declare function output(body: string): number;
 ```
 
-They become chunk-wasm's `chunk.call`, `chunk.read` and `chunk.output`, and the module's top-level code runs in
-`chunk_init`. scriptc puts its imports, including its `panic` hook, in a `scriptc` namespace; the build renames that
-namespace to `chunk` after linking. scriptc's errors come back as `path(line,column): error code: message` lines,
-located in the project's sources through the bundle's source map. Every global `console` reference resolves to the SDK's
-`console.ts`, which logs through the backend's `log` op at its method's level.
+They become chunk-wasm's `chunk.call`, `chunk.read` and `chunk.output`, and the module's top-level code compiles into
+`chunk_init`. The build runs it and ships a [snapshot](../chunk-wasm/README.md#api) of the initialized module instead,
+printing what it logs to stderr. The snapshot holds the heap that code leaves, so large top-level data makes the module
+larger, up to its 16 MiB limit. scriptc puts its imports, including its `panic` hook, in a `scriptc` namespace; the
+build renames that namespace to `chunk` after linking. scriptc's errors come back as
+`path(line,column): error code: message` lines, located in the project's sources through the bundle's source map. Every
+global `console` reference resolves to the SDK's `console.ts`, which logs through the backend's `log` op at its method's
+level.
 
 scriptc caches by the directory it compiles in, so a project compiles in `.chunk/scriptc/backend` (and its schema alone
-in `.chunk/scriptc/schema`), one build at a time. The contract `chunk_describe` reported is kept there too, and reused
-while the module is unchanged.
+in `.chunk/scriptc/schema`), one build at a time. The initialized module and its contract are kept there too, and reused
+while scriptc's output is unchanged.
 
 `scriptc::Toolchain::install()` returns the pinned toolchain, downloading it into the user cache directory
 (`chunk/scriptc/<version>-<platform>`) on first use: the scriptc compiler and its LLVM code generator and WebAssembly

@@ -51,7 +51,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util
 wasm-encoder = { version = "0.263", default-features = false, features = ["std", "wasmparser"], optional = true }
 wasmparser = { version = "0.263", default-features = false, features = ["std"], optional = true }
 chunk-contract = { path = "../chunk-contract" }
-chunk-wasm = { path = "../chunk-wasm", optional = true }
+chunk-wasm = { path = "../chunk-wasm", features = ["snapshot"], optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha1 = { version = "0.10", optional = true }
