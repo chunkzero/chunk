@@ -143,12 +143,11 @@ run as. The plugin runs that CLI; it never builds Rust tools or installs Node pa
 3. The root compiles `java/` and `java-client/` once into the shared `chunk-backend` JAR. When the root applies Kotlin,
    `:chunk:backend-kotlin` compiles the coroutine facade into `chunk-backend-kotlin`. Apps depend on these JARs, so a
    Java app has no Kotlin dependency.
-4. Each app applies `application` and Shadow, compiles, and is indexed from its bytecode (below). Its `shadowJar` is an
-   executable JAR with every dependency.
-5. `chunkArtifacts`, on the root, builds every app and writes `.chunk/build/jvm/artifacts.json`: each app's JAR, session
-   types and Java version, and the Java executable of the newest toolchain. `chunk build` runs this task and packages
-   the result into a release. `chunk dev` passes `-Pchunk.dev=true`, which skips the shadow JAR and lists each app's
-   thin JAR and runtime classpath instead.
+4. Each app applies `application`, compiles, and is indexed from its bytecode (below). Its `jar` holds only its own
+   classes and resources.
+5. `chunkArtifacts`, on the root, builds every app and writes `.chunk/build/jvm/artifacts.json`: each app's JAR, runtime
+   classpath, session types and Java version, and the Java executable of the newest toolchain. `chunk build` and
+   `chunk dev` run this task and package the result into a release, where apps share the libraries they have in common.
 
 ## Session types
 

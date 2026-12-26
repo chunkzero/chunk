@@ -33,9 +33,9 @@ pub(crate) struct Project {
 /// How a build packages the project.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BuildMode {
-    /// Self-contained app JARs and a portable archive; Gradle's JVM stops once the build finishes.
+    /// A portable archive; Gradle's JVM stops once the build finishes.
     Release,
-    /// Thin app JARs behind launcher JARs and no archive, from a Gradle daemon that exits after 15 idle minutes.
+    /// No archive, from a Gradle daemon that exits after 15 idle minutes.
     Dev,
 }
 

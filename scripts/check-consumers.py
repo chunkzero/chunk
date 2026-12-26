@@ -70,19 +70,26 @@ def verify_release(project, package, app_ids, kotlin):
     for app in manifest["apps"]:
         path = release / app["jar"]
         require(hashlib.sha256(path.read_bytes()).hexdigest() == app["sha256"], "App JAR hash differs")
-        require(hashlib.sha256(compiled_apps[app["id"]].read_bytes()).hexdigest() == app["sha256"],
+        with ZipFile(path) as launcher:
+            attributes = launcher.read("META-INF/MANIFEST.MF").decode().replace("\r\n ", "")
+        classpath = [(path.parent / entry).resolve() for line in attributes.splitlines()
+                     if line.startswith("Class-Path:") for entry in line.split(":", 1)[1].split()]
+        require(classpath[0].read_bytes() == compiled_apps[app["id"]].read_bytes(),
                 "Release app differs from the compiled descriptor input")
-        with ZipFile(path) as jar:
+        packaged = set()
+        for library in classpath:
+            with ZipFile(library) as jar:
+                packaged.update(jar.namelist())
+        with ZipFile(classpath[0]) as jar:
             names = jar.namelist()
-            require(len(names) == len(set(names)), "Executable contains duplicate ZIP entries")
+            require(len(names) == len(set(names)), "App JAR contains duplicate ZIP entries")
             require("META-INF/chunk/app.json" not in names and names.count(PROVIDER) == 1,
-                    "Executable must contain a local service registry without a deployment manifest")
+                    "App JAR must contain a local service registry without a deployment manifest")
             compiled = next(item for item in descriptor["apps"] if item["id"] == app["id"])
             require(set(app["sessions"]) == set(compiled["sessions"]), "Session types differ from the descriptor")
             require("manifest" not in app and "manifest_digest" not in app, "Embedded app metadata remains")
             require(all(set(session) == {"machine_profile", "capacity"} for session in app["sessions"].values()),
                     "Release session declarations contain JVM implementation details")
-            attributes = jar.read("META-INF/MANIFEST.MF").decode().replace("\r\n ", "")
             mains = [line.split(":", 1)[1].strip() for line in attributes.splitlines()
                      if line.lower().startswith("main-class:")]
             require(len(mains) == 1 and mains[0].replace(".", "/") + ".class" in names, "Main class missing")
@@ -90,17 +97,17 @@ def verify_release(project, package, app_ids, kotlin):
             require(len(providers) == len(app["sessions"]), "Session registry differs from deployment capabilities")
             for provider in providers:
                 require(provider.replace(".", "/") + ".class" in names, "Session factory missing")
-            for entry in ("com/chunkzero/chunk/runtime/ChunkProcess.class", "com/chunkzero/chunk/multistom/ChunkMinestom.class",
-                          "net/minestom/server/ServerProcess.class", package.replace(".", "/") + "/BackendTypes.class",
-                          package.replace(".", "/") + "/BackendClient.class"):
-                require(entry in names, f"App executable missing {entry}")
-            require("com/chunkzero/chunk/runtime/BridgeMain.class" not in names, "Legacy runtime launcher remains")
-            facade = package.replace(".", "/") + "/CoroutineBackendClient.class"
-            require((facade in names) == kotlin, "Unexpected Kotlin facade")
-            if not kotlin:
-                require(not any(name.startswith(("kotlin/", "kotlinx/")) for name in names), "Java app contains Kotlin production classes")
-    require("classpath" not in manifest, "Apps must carry their own dependencies")
-    print(f"Verified {project.name}: {len(app_ids)} independent executable app(s) with generated session catalogs", flush=True)
+        for entry in ("com/chunkzero/chunk/runtime/ChunkProcess.class", "com/chunkzero/chunk/multistom/ChunkMinestom.class",
+                      "net/minestom/server/ServerProcess.class", package.replace(".", "/") + "/BackendTypes.class",
+                      package.replace(".", "/") + "/BackendClient.class"):
+            require(entry in packaged, f"App misses {entry}")
+        require("com/chunkzero/chunk/runtime/BridgeMain.class" not in packaged, "Legacy runtime launcher remains")
+        facade = package.replace(".", "/") + "/CoroutineBackendClient.class"
+        require((facade in packaged) == kotlin, "Unexpected Kotlin facade")
+        if not kotlin:
+            require(not any(name.startswith(("kotlin/", "kotlinx/")) for name in packaged), "Java app contains Kotlin production classes")
+    require("classpath" not in manifest, "A release must not name a shared classpath")
+    print(f"Verified {project.name}: {len(app_ids)} app(s) with generated session catalogs", flush=True)
 
 
 def main():

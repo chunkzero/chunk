@@ -26,7 +26,7 @@ pub struct JavaRuntime {
 pub(super) struct App {
     pub id: String,
     pub jar: PathBuf,
-    /// Runtime dependency JARs of a thin `chunk dev` app JAR; empty when `jar` bundles them.
+    /// The app's runtime dependency JARs, in classpath order; empty when `jar` bundles them.
     pub classpath: Vec<PathBuf>,
     pub java_version: u32,
     pub sessions: Vec<String>,
