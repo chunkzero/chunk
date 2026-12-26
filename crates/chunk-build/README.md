@@ -153,7 +153,8 @@ declared Java version.
 A release holds:
 
 - `backend.wasm`, `contract.json` and `backend.json`, the backend deployment, whose JSON leaves out its module;
-- `apps/<id>/<sha256>.jar`, each app's executable JAR with its own dependencies;
+- `apps/<id>/<sha256>.jar`, a small launcher JAR for each app, whose `Class-Path` names its own JAR and each dependency;
+- `libs/<sha256>.jar`, those JARs, each stored once however many apps use it;
 - `release.json` (version 4), the manifest control and management read: app identities, JAR hashes, Java version,
   session types with their profile and capacity, profiles, and `assets`, the worlds and packs its apps declare and each
   app's packs in order.
@@ -170,10 +171,9 @@ Inputs are limited to 4096 files and 256 MiB, and 128 MiB per file; symlinks and
 Directories and archives are published atomically and never replace existing content, and files identical to those of an
 earlier release in the same directory are hard-linked.
 
-`chunk dev` publishes development releases into `.chunk/local/releases` without an archive. Their apps are thin JARs
-behind a small launcher JAR whose `Class-Path` names each dependency under `libs/<sha256>.jar`. Installing a release, on
-a JVM machine or in core, verifies it again with the same checks, including that each `Class-Path` entry stays inside
-the release and matches its hash.
+`chunk dev` publishes development releases into `.chunk/local/releases` without an archive. Installing a release, on a
+JVM machine or in core, verifies it again with the same checks, including that each `Class-Path` entry stays inside the
+release and matches its hash.
 
 ## Repository tools
 

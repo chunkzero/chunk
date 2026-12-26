@@ -49,7 +49,7 @@ pub(super) async fn run(
             .arg("chunkArtifacts")
             .args(match mode {
                 BuildMode::Release => &["--no-daemon"][..],
-                BuildMode::Dev => &["-Dorg.gradle.daemon.idletimeout=900000", "-Pchunk.dev=true"],
+                BuildMode::Dev => &["-Dorg.gradle.daemon.idletimeout=900000"],
             })
             .arg("--console=plain")
             .arg(property)

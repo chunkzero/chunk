@@ -38,13 +38,9 @@ class ChunkPluginTest {
         assertEquals(listOf("lobby"), first.getAsJsonArray("apps").map { it.asJsonObject["id"].asString })
         assertFalse(first.toString().contains("kotlin"))
         assertFalse(first.has("classpath"))
-        JarFile(first.getAsJsonArray("apps")[0].asJsonObject["jar"].asString).use {
-            assertTrue(it.getEntry("fixture/generated/Bindings.class") != null)
-            assertEquals(
-                "2.0",
-                it.getInputStream(it.getEntry("fixture/shared-version.txt")).bufferedReader().readText(),
-            )
-        }
+        val lobby = first.getAsJsonArray("apps")[0].asJsonObject
+        JarFile(lobby["jar"].asString).use { assertTrue(it.getEntry("fixture/shared-version.txt") == null) }
+        assertTrue(packages(lobby, "fixture/generated/Bindings.class"))
         JarFile(directory.resolve("build/libs/chunk-backend.jar").toFile()).use {
             assertTrue(it.getEntry("fixture/generated/Bindings.class") != null)
             assertTrue(it.getEntry("META-INF/chunk/app.json") == null)
@@ -60,28 +56,13 @@ class ChunkPluginTest {
             descriptor().getAsJsonArray("apps").map { it.asJsonObject["id"].asString },
         )
         descriptor().getAsJsonArray("apps").forEach { app ->
-            JarFile(app.asJsonObject["jar"].asString).use { jar ->
-                val expected = if (app.asJsonObject["id"].asString == "lobby") "2.0" else "1.0"
-                assertEquals(
-                    expected,
-                    jar.getInputStream(jar.getEntry("fixture/shared-version.txt")).bufferedReader().readText(),
-                )
-            }
-        }
-        run("chunkArtifacts", "-Pchunk.dev=true")
-        val dev = descriptor()
-        assertSessionRegistries(dev)
-        dev.getAsJsonArray("apps").forEach { app ->
-            JarFile(
-                app.asJsonObject["jar"].asString,
-            ).use { assertTrue(it.getEntry("fixture/shared-version.txt") == null) }
             val shared = if (app.asJsonObject["id"].asString == "lobby") "shared-2.0.jar" else "shared-1.0.jar"
             assertTrue(app.asJsonObject.getAsJsonArray("classpath").any { it.asString.endsWith(shared) })
         }
     }
 
     @Test
-    fun `dev descriptors follow runtime classpath order`() {
+    fun `descriptors follow runtime classpath order`() {
         fixture()
         app("lobby")
         library("fixture", "alpha", "1.0")
@@ -96,7 +77,7 @@ class ChunkPluginTest {
                         "implementation(\"fixture:$it:1.0\")"
                     },
             )
-            run("chunkArtifacts", "-Pchunk.dev=true")
+            run("chunkArtifacts")
             return descriptor()
                 .getAsJsonArray("apps")[0]
                 .asJsonObject
@@ -116,14 +97,10 @@ class ChunkPluginTest {
         run("chunkArtifacts")
         assertSessionRegistries(descriptor())
         val apps = descriptor().getAsJsonArray("apps").associate { it.asJsonObject["id"].asString to it.asJsonObject }
-        JarFile(apps.getValue("lobby")["jar"].asString).use {
-            assertTrue(it.getEntry("fixture/generated/FacadeKt.class") != null)
-            assertTrue(it.getEntry("fixture/generated/Bindings.class") != null)
-        }
-        JarFile(apps.getValue("arena")["jar"].asString).use {
-            assertTrue(it.getEntry("fixture/generated/FacadeKt.class") == null)
-            assertTrue(it.getEntry("kotlin/Unit.class") == null)
-        }
+        assertTrue(packages(apps.getValue("lobby"), "fixture/generated/FacadeKt.class"))
+        assertTrue(packages(apps.getValue("lobby"), "fixture/generated/Bindings.class"))
+        assertFalse(packages(apps.getValue("arena"), "fixture/generated/FacadeKt.class"))
+        assertFalse(packages(apps.getValue("arena"), "kotlin/Unit.class"))
         assertTrue(calls().contains("gen kotlin"))
         val reused = run("chunkArtifacts")
         assertTrue(reused.output.contains("Reusing configuration cache"), reused.output)
@@ -134,8 +111,7 @@ class ChunkPluginTest {
         fixture(kotlin = true, kotlinInSettings = false)
         app("lobby", kotlin = true)
         run("chunkArtifacts")
-        val executable = descriptor().getAsJsonArray("apps")[0].asJsonObject["jar"].asString
-        JarFile(executable).use { assertTrue(it.getEntry("fixture/generated/FacadeKt.class") != null) }
+        assertTrue(packages(descriptor().getAsJsonArray("apps")[0].asJsonObject, "fixture/generated/FacadeKt.class"))
         directory.resolve("apps/lobby/build.gradle.kts").toFile().appendText(
             "\nkotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21 } }\n",
         )
@@ -160,8 +136,7 @@ class ChunkPluginTest {
         """,
         )
         run("chunkArtifacts")
-        val executable = descriptor().getAsJsonArray("apps")[0].asJsonObject["jar"].asString
-        JarFile(executable).use { assertTrue(it.getEntry("fixture/generated/FacadeKt.class") != null) }
+        assertTrue(packages(descriptor().getAsJsonArray("apps")[0].asJsonObject, "fixture/generated/FacadeKt.class"))
     }
 
     @Test
@@ -444,14 +419,33 @@ class ChunkPluginTest {
     }
 
     private fun assertComponentExecution() {
-        val jar = descriptor().getAsJsonArray("apps")[0].asJsonObject["jar"].asString
+        assertEquals("shared:app", execute())
+    }
+
+    /** The jars the app's JVM runs with, its own first. */
+    private fun jars(app: JsonObject) =
+        listOf(app["jar"].asString) + app.getAsJsonArray("classpath").map { it.asString }
+
+    private fun packages(
+        app: JsonObject,
+        entry: String,
+    ) = jars(app).any { jar -> JarFile(jar).use { it.getEntry(entry) != null } }
+
+    /** Runs the first app's main class and returns what it printed. */
+    private fun execute(): String {
+        val jars = jars(descriptor().getAsJsonArray("apps")[0].asJsonObject)
+        val main = JarFile(jars.first()).use { it.manifest.mainAttributes.getValue("Main-Class") }
         val process =
-            ProcessBuilder("${System.getProperty("chunk.test.java.home")}/bin/java", "-jar", jar)
-                .redirectErrorStream(true)
+            ProcessBuilder(
+                "${System.getProperty("chunk.test.java.home")}/bin/java",
+                "-cp",
+                jars.joinToString(File.pathSeparator),
+                main,
+            ).redirectErrorStream(true)
                 .start()
         val output = process.inputStream.bufferedReader().use { it.readText() }
         assertEquals(0, process.waitFor(), output)
-        assertEquals("shared:app", output.trim())
+        return output.trim()
     }
 
     private fun configurationFixture(kotlin: Boolean) {
@@ -590,13 +584,7 @@ class ChunkPluginTest {
             val metadata = JsonParser.parseString(it.getInputStream(manifest).bufferedReader().readText()).asJsonObject
             assertEquals("ping", metadata.getAsJsonArray("methods")[0].asJsonObject["name"].asString)
         }
-        val process =
-            ProcessBuilder("${System.getProperty("chunk.test.java.home")}/bin/java", "-jar", jar)
-                .redirectErrorStream(true)
-                .start()
-        val output = process.inputStream.bufferedReader().use { it.readText() }
-        assertEquals(0, process.waitFor(), output)
-        assertEquals("echo:ok", output.trim())
+        assertEquals("echo:ok", execute())
     }
 
     private fun fixture(

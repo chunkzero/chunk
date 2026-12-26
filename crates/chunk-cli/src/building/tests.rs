@@ -93,7 +93,7 @@ async fn project_build_packages_only_after_the_requested_gradle_task_finishes() 
     let arguments = fs::read_to_string(fixture.root.join("wrapper-arguments.txt")).unwrap();
     assert_eq!(
         arguments.lines().skip(2).take(2).collect::<Vec<_>>(),
-        ["-Dorg.gradle.daemon.idletimeout=900000", "-Pchunk.dev=true"]
+        ["-Dorg.gradle.daemon.idletimeout=900000", "--console=plain"]
     );
     let archive = built.release.archive.unwrap();
     assert_eq!(archive.parent().unwrap(), fixture.root.join("dist"));

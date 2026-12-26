@@ -1,8 +1,6 @@
 package com.chunkzero.chunk.gradle
 
-import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
 import org.gradle.api.Project
-import org.gradle.api.file.DuplicatesStrategy
 import org.gradle.api.plugins.JavaApplication
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.tasks.SourceSetContainer
@@ -15,12 +13,6 @@ internal fun configureModule(
     appId: String,
 ) {
     configureComponents(project, appId)
-    // `chunk dev` runs thin app JARs over their runtime classpath instead of rebuilding a shadow JAR.
-    val dev =
-        project.providers
-            .gradleProperty("chunk.dev")
-            .map(String::toBoolean)
-            .getOrElse(false)
     project.tasks.named("jar", Jar::class.java) {
         isPreserveFileTimestamps = false
         isReproducibleFileOrder = true
@@ -28,7 +20,6 @@ internal fun configureModule(
     val registry =
         if (appId.isNotEmpty()) {
             project.pluginManager.apply("application")
-            project.pluginManager.apply("com.gradleup.shadow")
             val application = project.extensions.getByType(JavaApplication::class.java)
             val sources = project.extensions.getByType(SourceSetContainer::class.java).named("main")
             val generate = project.rootProject.tasks.named("generateChunkBackend", GenerateChunkBackend::class.java)
@@ -78,24 +69,6 @@ internal fun configureModule(
             project.tasks.named("jar", Jar::class.java) {
                 manifest.attributes(mapOf("Main-Class" to application.mainClass))
             }
-            project.tasks.named("shadowJar", ShadowJar::class.java) {
-                mergeServiceFiles()
-                filesMatching(listOf("META-INF/services/**", "META-INF/*.kotlin_module")) {
-                    duplicatesStrategy =
-                        DuplicatesStrategy.INCLUDE
-                }
-                filesMatching("**/*.class") {
-                    duplicatesStrategy =
-                        DuplicatesStrategy.FAIL
-                }
-                exclude(
-                    "module-info.class",
-                    "META-INF/versions/*/module-info.class",
-                )
-                isPreserveFileTimestamps = false
-                isReproducibleFileOrder = true
-                failOnDuplicateEntries.set(true)
-            }
             registry
         } else {
             null
@@ -109,12 +82,8 @@ internal fun configureModule(
             projectPath.set(project.path)
             javaVersion.set(java.toolchain.languageVersion.map { it.asInt() })
             javaExecutable.set(launcher.map { it.executablePath.asFile.absolutePath })
-            jarFile.set(
-                project.tasks.named(if (appId.isEmpty() || dev) "jar" else "shadowJar", Jar::class.java).flatMap {
-                    it.archiveFile
-                },
-            )
-            if (appId.isNotEmpty() && dev) {
+            jarFile.set(project.tasks.named("jar", Jar::class.java).flatMap { it.archiveFile })
+            if (appId.isNotEmpty()) {
                 classpath.from(project.configurations.named("runtimeClasspath"))
             }
             outputFile.set(project.layout.buildDirectory.file("chunk/module.json"))
