@@ -13,8 +13,8 @@ use chunk_contract::{DatabaseSchema, Deployment, MigrationKind};
 
 use super::BackendMetadata;
 
-/// Type-checks and bundles shared and app-local TypeScript, compiles the bundle to WebAssembly with scriptc, and reads
-/// the contract from the module. Produces `backend.wasm` and `contract.json` for immutable publication; no JVM
+/// Type-checks and bundles shared and app-local TypeScript, compiles the bundle to WebAssembly with scriptc, runs its
+/// top-level code, and reads the contract from the module. Produces `backend.wasm` and `contract.json` for immutable publication; no JVM
 /// compilation is required. The first compilation downloads scriptc.
 /// # Errors
 /// Reports compiler diagnostics, unsupported imports, declarations that fail as the module describes itself, or invalid
@@ -115,7 +115,8 @@ struct Described {
     backs: Backs,
 }
 
-/// Bundles `files` and `migrations` in `staging`, compiles the bundle as `name` and reads its contract.
+/// Bundles `files` and `migrations` in `staging`, compiles the bundle as `name`, runs its top-level code and reads its
+/// contract.
 fn build(
     project: &Path,
     staging: &Path,
@@ -133,9 +134,9 @@ fn build(
     let deployment = |error: &dyn std::fmt::Display| {
         io::Error::other(format!("Backend deployment at {}: {error}", project.display()))
     };
-    let described: Described =
-        serde_json::from_slice(&module::described(project, name, &wasm).map_err(|error| deployment(&error))?)
-            .map_err(|error| deployment(&error))?;
+    let module::Initialized { wasm, description } =
+        module::initialized(project, name, &wasm).map_err(|error| deployment(&error))?;
+    let described: Described = serde_json::from_slice(&description).map_err(|error| deployment(&error))?;
     let contract = described.contract;
     Deployment {
         contracts: contract.contracts.clone(),

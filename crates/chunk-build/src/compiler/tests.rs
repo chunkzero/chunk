@@ -46,6 +46,44 @@ fn build_error(functions: &str) -> String {
 }
 
 #[test]
+fn top_level_code_runs_once_in_the_build_and_every_call_starts_from_there() {
+    let project = tempfile::tempdir().unwrap();
+    let output = tempfile::tempdir().unwrap();
+    fs::create_dir_all(project.path().join("server/schema")).unwrap();
+    fs::write(
+        project.path().join("server/schema/index.ts"),
+        "import {defineSchema} from '#chunk/schema'; export default defineSchema({});",
+    )
+    .unwrap();
+    fs::write(
+        project.path().join("server/functions.ts"),
+        "import {query,v} from '#chunk'; const seen=new Map([['started', 1]]); console.log('starting'); \
+         export const count=query({args:{},returns:v.integer(),handler:()=>{ \
+           const next=(seen.get('started') ?? 0)+1; seen.set('started', next); return next; }});",
+    )
+    .unwrap();
+    compile(project.path(), output.path()).unwrap();
+    let contract: BackendMetadata =
+        serde_json::from_slice(&fs::read(output.path().join("contract.json")).unwrap()).unwrap();
+    let export = &contract.functions["shared/functions/count"].export;
+    for _ in 0..2 {
+        let result = guest::invoke(output.path(), export, &json!({}), |op, _| {
+            assert_ne!(op, "log", "top-level code ran again");
+            None
+        });
+        assert_eq!(result.unwrap(), 2);
+    }
+    let built = fs::read(output.path().join("backend.wasm")).unwrap();
+    for cached in [true, false] {
+        if !cached {
+            fs::remove_file(project.path().join(".chunk/scriptc/backend/initialized")).unwrap();
+        }
+        compile(project.path(), output.path()).unwrap();
+        assert!(fs::read(output.path().join("backend.wasm")).unwrap() == built, "a rebuild changed the module");
+    }
+}
+
+#[test]
 fn top_level_randomness_fails_the_build() {
     let error = build_error(
         "import {query,v} from '#chunk'; const salt=Math.random(); \

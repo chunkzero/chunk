@@ -1,9 +1,17 @@
-//! Compiles a bundle into a deployment's WebAssembly module with scriptc, and reads the contract the module declares.
+//! Compiles a bundle into a deployment's WebAssembly module with scriptc, initializes it, and reads the contract the
+//! module declares.
 
-use std::{fs, future::Future, io, path::Path, time::Instant};
+use std::{
+    fs,
+    future::Future,
+    io,
+    path::Path,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Instant,
+};
 
 use chunk_contract::Logs;
-use chunk_wasm::{Clock, Config, Host, HostError, LogStream, Runtime};
+use chunk_wasm::{CallError, Clock, Config, Host, HostError, LogStream, Runtime, SnapshotError};
 use oxc_sourcemap::SourceMap;
 use sha2::{Digest, Sha256};
 
@@ -70,17 +78,30 @@ pub(super) fn compile(project: &Path, staging: &Path, name: &str) -> io::Result<
     scriptc::compile(&Toolchain::install()?, &directory, &locate)
 }
 
-/// Serves `chunk_describe` in the environment an invocation gives a module until it starts: the clock at zero, no
-/// randomness, and no op but `log`, within an invocation's log budget.
-#[derive(Default)]
-struct Describe(Logs);
+/// The environment top-level code and `chunk_describe` run in: the clock at zero, no randomness, and no op but `log`,
+/// within an invocation's log budget.
+#[derive(Clone, Default)]
+struct Describe(Arc<Mutex<Logs>>);
+
+impl Describe {
+    fn logs(&self) -> MutexGuard<'_, Logs> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Prints what top-level code logged: it runs only here, so no call logs it.
+    fn report(&self) {
+        for log in std::mem::take(&mut *self.logs()).into_entries() {
+            eprintln!("Top-level console.{}: {}", log.level, log.message);
+        }
+    }
+}
 
 impl Host for Describe {
     fn call(&mut self, op: &str, request: &[u8], _: usize) -> impl Future<Output = Result<Vec<u8>, HostError>> + Send {
         std::future::ready(if std::str::from_utf8(request).is_err() {
             Err(HostError::Reject(br#"{"name":"TypeError","message":"Host requests must be UTF-8"}"#.to_vec()))
         } else if op == "log" {
-            self.0.serve(request).map(|()| b"null".to_vec()).map_err(|refusal| {
+            self.logs().serve(request).map(|()| b"null".to_vec()).map_err(|refusal| {
                 HostError::Reject(
                     serde_json::json!({"name": refusal.name(), "message": refusal.to_string()})
                         .to_string()
@@ -93,7 +114,7 @@ impl Host for Describe {
     }
 
     fn log(&mut self, stream: LogStream, bytes: &[u8]) {
-        self.0.output(stream == LogStream::Stderr, bytes);
+        self.logs().output(stream == LogStream::Stderr, bytes);
     }
 
     fn time(&mut self, _: Clock) -> u64 {
@@ -101,55 +122,82 @@ impl Host for Describe {
     }
 
     fn random(&mut self, _: &mut [u8]) -> Result<(), String> {
-        Err("Top-level code can't use randomness; use it inside a handler".into())
+        Err(chunk_contract::TOP_LEVEL_RANDOMNESS.into())
     }
 }
 
-/// The rules a description was checked under. Bump it when [`Describe`] or the limits it applies change, so cached
-/// descriptions are checked again.
-const DESCRIBE_RULES: u32 = 1;
+/// The rules a module was initialized and described under. Bump it when [`Describe`], the limits it applies or how a
+/// module is initialized change, so cached modules are initialized again.
+const RULES: u32 = 2;
 
-/// What `wasm` describes, reusing the description of the module `name` last compiled to when it and the rules it was
+/// A module whose top-level code has run, and what it describes.
+pub(super) struct Initialized {
+    pub wasm: Vec<u8>,
+    pub description: Vec<u8>,
+}
+
+/// Runs `wasm`'s top-level code, reusing the result for the module `name` last compiled to when it and the rules it was
 /// checked under are unchanged.
-pub(super) fn described(project: &Path, name: &str, wasm: &[u8]) -> io::Result<Vec<u8>> {
-    let cache = project.join(".chunk/scriptc").join(name).join("describe.json");
-    let digest = format!("{DESCRIBE_RULES}:{:x}\n", Sha256::digest(wasm));
-    if let Ok(cached) = fs::read(&cache)
-        && let Some(description) = cached.strip_prefix(digest.as_bytes())
-    {
-        return Ok(description.to_vec());
+pub(super) fn initialized(project: &Path, name: &str, wasm: &[u8]) -> io::Result<Initialized> {
+    let cache = project.join(".chunk/scriptc").join(name).join("initialized");
+    let key = format!("{RULES}:{:x}:", Sha256::digest(wasm));
+    if let Some(cached) = fs::read(&cache).ok().and_then(|cached| decode(&cached, &key)) {
+        return Ok(cached);
     }
-    let description = describe(wasm)?;
-    let mut file =
-        tempfile::NamedTempFile::new_in(cache.parent().ok_or_else(|| error("describe cache has no parent"))?)?;
-    io::Write::write_all(&mut file, &[digest.as_bytes(), &description].concat())?;
+    let module = initialize(wasm)?;
+    let mut file = tempfile::NamedTempFile::new_in(cache.parent().ok_or_else(|| error("module cache has no parent"))?)?;
+    let header = format!("{key}{}\n", module.description.len());
+    io::Write::write_all(&mut file, &[header.as_bytes(), &module.description, &module.wasm].concat())?;
     file.persist(&cache).map_err(error)?;
-    Ok(description)
+    Ok(module)
 }
 
-/// Runs `wasm`'s `chunk_describe` without host capabilities, within a query's limits and time.
-fn describe(wasm: &[u8]) -> io::Result<Vec<u8>> {
+/// Reads a cache entry: `key` and the description's length on one line, the description, then the module.
+fn decode(cached: &[u8], key: &str) -> Option<Initialized> {
+    let entry = cached.strip_prefix(key.as_bytes())?;
+    let line = entry.iter().position(|byte| *byte == b'\n')?;
+    let length = std::str::from_utf8(&entry[..line]).ok()?.parse().ok()?;
+    let (description, wasm) = entry[line + 1..].split_at_checked(length)?;
+    Some(Initialized { wasm: wasm.to_vec(), description: description.to_vec() })
+}
+
+/// Snapshots `wasm` once its top-level code has run, without host capabilities and within a query's limits and time,
+/// so calls start from there. Then runs the snapshot's `chunk_describe` the same way.
+fn initialize(wasm: &[u8]) -> io::Result<Initialized> {
     let config = Config {
         max_memory: chunk_contract::MODULE_MEMORY_BYTES,
         max_message_bytes: chunk_contract::MODULE_MESSAGE_BYTES,
         ..Config::default()
     };
     let runtime = Runtime::new(&config).map_err(error)?;
-    let module = runtime.load(wasm).map_err(error)?;
     let executor = tokio::runtime::Builder::new_current_thread().enable_time().build()?;
-    executor.block_on(module.describe(Describe::default(), Instant::now() + chunk_contract::MODULE_EXECUTION)).map_err(
-        |failure| match failure {
-            chunk_wasm::CallError::Failed(body) => io::Error::other(String::from_utf8_lossy(&body).into_owned()),
-            chunk_wasm::CallError::Host(message) => io::Error::other(message),
-            failure => error(failure),
-        },
-    )
+    let host = Describe::default();
+    let snapshot = executor.block_on(runtime.snapshot(wasm, host.clone(), chunk_contract::MODULE_EXECUTION));
+    host.report();
+    let wasm = snapshot.map_err(|failure| match failure {
+        SnapshotError::Initialize(failure) => failed(failure),
+        SnapshotError::Module(failure) => error(failure),
+    })?;
+    let module = runtime.load(&wasm).map_err(error)?;
+    let deadline = Instant::now() + chunk_contract::MODULE_EXECUTION;
+    let description = executor.block_on(module.describe(Describe::default(), deadline)).map_err(failed)?;
+    Ok(Initialized { wasm, description })
+}
+
+/// The build error for top-level code or a `chunk_describe` that failed.
+fn failed(failure: CallError) -> io::Error {
+    match failure {
+        CallError::Failed(body) => io::Error::other(String::from_utf8_lossy(&body).into_owned()),
+        CallError::Host(message) => io::Error::other(message),
+        failure => error(failure),
+    }
 }
 
 /// Compiles a test script with the SDK's runtime, caching the module by its inputs.
 pub(super) fn script(script: &str) -> io::Result<Vec<u8>> {
     let toolchain = Toolchain::install()?;
     let mut hasher = Sha256::new();
+    hasher.update(RULES.to_le_bytes());
     for (name, source) in crate::sdk::SOURCES {
         hasher.update(name);
         hasher.update(source);
@@ -170,7 +218,7 @@ pub(super) fn script(script: &str) -> io::Result<Vec<u8>> {
     fs::create_dir(&staging)?;
     let executor = tokio::runtime::Builder::new_current_thread().build()?;
     executor.block_on(bundle::script(root.path(), &staging, &sdk))?;
-    let wasm = compile(root.path(), &staging, "script")?;
+    let wasm = initialize(&compile(root.path(), &staging, "script")?)?.wasm;
     let parent = cached.parent().ok_or_else(|| error("script cache has no parent"))?;
     fs::create_dir_all(parent)?;
     let mut file = tempfile::NamedTempFile::new_in(parent)?;

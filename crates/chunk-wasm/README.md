@@ -20,6 +20,13 @@ broke the protocol), `MessageTooLarge`, `Host` (the embedder returned `HostError
 `Instantiate` (for example, the pool is full) or `Failed` (the guest reported an error body). The instance is always
 dropped after the call, so a failure never affects later calls. Dropping the call future cancels it.
 
+`Runtime::snapshot(wasm, host, time)`, behind the `snapshot` feature, runs a module's `_initialize` and `chunk_init`
+once and returns a module that starts in the state they leave, using
+[Wizer](https://github.com/bytecodealliance/wasmtime/tree/main/crates/wizer): the same code without those exports, with
+its memory and globals as they were. chunk-build ships that module, so calls skip initialization. A snapshot is an
+ordinary module that loads like any other, and each call still gets memory of its own, mapped copy-on-write from the
+compiled module where the platform allows it.
+
 The embedder implements `Host` for each call: `call(op, request)` serves `chunk.call`; `log` receives stdout and stderr;
 `time` and `random` answer the WASI clock and random functions, so mutations can be deterministic; `random` may refuse,
 which fails the call with `Host`. `call` receives the largest reply the call accepts and must refuse to build a bigger
@@ -90,9 +97,9 @@ The host keeps a queue of pending messages per call. Messages reach the guest th
 
 A guest typically keeps one reusable buffer, for example 64 KiB, and grows it only for oversized messages. In scriptc, a
 callback declared as `(request: string, response: Uint8Array): number` lowers to exactly this pointer, length and `f64`
-shape. Modules that chunk-build compiles with scriptc run their top-level code in `chunk_init` and report a trap or an
-uncaught exception through `panic`, which fails the call with `Trap`. AssemblyScript can declare the same imports with
-`@external("chunk", "call")`.
+shape. Modules that chunk-build compiles with scriptc run their top-level code in `chunk_init`, which the build
+snapshots away, and report a trap or an uncaught exception through `panic`, which fails the call with `Trap`.
+AssemblyScript can declare the same imports with `@external("chunk", "call")`.
 
 ### WASI preview 1
 

@@ -1,10 +1,9 @@
-//! The limits a backend module runs under. A build's describe and every invocation share them, so a module that
-//! initializes within them at build time initializes within them on every call.
+//! The limits a backend module runs under. The build, which runs a module's top-level code once, and every invocation,
+//! which starts from the state that leaves, share them.
 
 use std::time::Duration;
 
-/// The time a query or mutation may run, its module's top-level code included. A describe gets the same, so top-level
-/// code that outlasts it fails the build.
+/// The time a query or mutation may run. Top-level code gets the same at build time, and fails the build past it.
 pub const MODULE_EXECUTION: Duration = Duration::from_secs(1);
 /// The longest any invocation may run: an action's limit, and the most a query or mutation's may be raised to.
 pub const MAX_EXECUTION: Duration = Duration::from_secs(30);
@@ -17,8 +16,8 @@ pub const MODULE_MEMORY_BYTES: usize = MODULE_HEAP_BYTES + (16 << 20);
 /// document, with its envelope.
 pub const MODULE_MESSAGE_BYTES: usize = 2 << 20;
 
-/// Why a module whose top-level code draws randomness fails. The runtime seeds once, on first use, so a seed drawn
-/// then would serve every call alike.
+/// Why a module whose top-level code draws randomness fails. That code runs once, in the build, so every call would share
+/// what it drew.
 pub const TOP_LEVEL_RANDOMNESS: &str = "Top-level code can't use randomness; use it inside a handler";
 
 /// The next 64 bits of an invocation's `SplitMix64` stream, whose state starts at the invocation's seed.
