@@ -78,20 +78,24 @@ pub(super) struct Actions {
     pub activity: chunk_service::Activity,
 }
 
+/// How many live actions [`Budgets::actions`] holds, at least one, each reserving its engine's heap in process or
+/// [`REMOTE_ACTION_BYTES`] on a runner.
+pub(super) fn limit(executor: &crate::Executor, budgets: &Budgets) -> usize {
+    let reservation = match executor {
+        crate::Executor::InProcess => Limits::default().heap_bytes,
+        crate::Executor::Remote { .. } => REMOTE_ACTION_BYTES,
+    };
+    (budgets.actions / reservation).max(1)
+}
+
 impl Actions {
-    /// Admits as many live actions as [`Budgets::actions`] holds, at least one, each reserving its engine's heap in
-    /// process or [`REMOTE_ACTION_BYTES`] on a runner.
     pub fn new(
         events: mpsc::Sender<Event>,
         incarnation: String,
         effects: crate::ActionEffects,
         budgets: &Budgets,
     ) -> Self {
-        let reservation = match effects.executor {
-            crate::Executor::InProcess => Limits::default().heap_bytes,
-            crate::Executor::Remote { .. } => REMOTE_ACTION_BYTES,
-        };
-        let limit = (budgets.actions / reservation).max(1);
+        let limit = limit(&effects.executor, budgets);
         Self {
             incarnation,
             limit,

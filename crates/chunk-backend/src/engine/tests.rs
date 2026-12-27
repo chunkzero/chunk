@@ -126,7 +126,7 @@ fn a_query_reads_its_snapshot_and_records_its_read_set() {
     let mut engine = Engine::new().unwrap();
     let id = DeploymentId::new("wasm").unwrap();
     engine
-        .register(id, &Loader::Local(None).load(&deployment.module, true).unwrap(), Limits::default(), Json::empty())
+        .register(id, &Loader::Local(None, 1).load(&deployment.module, true).unwrap(), Limits::default(), Json::empty())
         .unwrap();
 
     let call = call("count", Value::Null);
@@ -186,7 +186,7 @@ fn a_deadline_ends_an_action_parked_on_its_host() {
         }
     }
     let wasm = &wasm();
-    let code = Loader::Local(None).load(wasm, true).unwrap();
+    let code = Loader::Local(None, 1).load(wasm, true).unwrap();
     let started = Instant::now();
     let invocation = ActionInvocation {
         id: "nap".into(),
@@ -233,7 +233,7 @@ fn a_guest_repeating_a_large_reply_fails_on_a_runner_instead_of_filling_core() {
     )
     .unwrap();
     let runner = crate::tests::remote::TestRunner::start();
-    let code = Loader::new(&runner.executor()).unwrap().load(&guest, true).unwrap();
+    let code = Loader::new(&runner.executor(), 1).unwrap().load(&guest, true).unwrap();
     let invocation = ActionInvocation {
         id: "hog".into(),
         export: "hog".into(),

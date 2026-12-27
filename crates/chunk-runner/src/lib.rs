@@ -90,7 +90,7 @@ impl Runner {
     /// # Errors
     /// Reports a WebAssembly engine that can't start.
     pub fn new(config: Config) -> io::Result<Self> {
-        let modules = modules::Modules::new(config.module_cache_bytes, config.compiles)?;
+        let modules = modules::Modules::new(config.module_cache_bytes, config.compiles, config.instances)?;
         let shared = stream::Shared {
             modules: Arc::new(modules),
             tenants: tenants::Tenants::new(config.instances_per_environment, config.streams_per_environment),

@@ -39,15 +39,16 @@ pub(crate) enum Code {
 
 /// Readies deployments' modules to run where the backend's [`Executor`] says.
 pub(crate) enum Loader {
-    /// Compiles modules in a runtime that starts on first use.
-    Local(Option<wasm::Runtime>),
+    /// Compiles modules in a runtime that starts on first use, for this many calls at once.
+    Local(Option<wasm::Runtime>, u32),
     Remote(Arc<remote::Client>),
 }
 
 impl Loader {
-    pub fn new(executor: &Executor) -> Result<Self> {
+    /// `instances` is the most calls the backend runs at once.
+    pub fn new(executor: &Executor, instances: usize) -> Result<Self> {
         Ok(match executor {
-            Executor::InProcess => Self::Local(None),
+            Executor::InProcess => Self::Local(None, u32::try_from(instances).unwrap_or(u32::MAX)),
             Executor::Remote { endpoint, credential } => {
                 Self::Remote(Arc::new(remote::Client::new(endpoint, credential)?))
             }
@@ -58,10 +59,10 @@ impl Loader {
     /// compile fails here, and otherwise on its first call. Call this outside any async context.
     pub fn load(&mut self, module: &[u8], eager: bool) -> Result<Code> {
         match self {
-            Self::Local(runtime) => {
+            Self::Local(runtime, instances) => {
                 let runtime = match runtime {
                     Some(runtime) => runtime,
-                    None => runtime.insert(wasm::runtime()?),
+                    None => runtime.insert(wasm::runtime(*instances)?),
                 };
                 wasm::load(runtime, module).map(Code::Local)
             }

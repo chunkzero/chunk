@@ -1,5 +1,12 @@
 use std::time::Duration;
 
+use wasmtime::{Enabled, InstanceAllocationStrategy, PoolingAllocationConfig};
+
+/// What a pooled slot keeps resident between calls. A call that dirties less costs no page faults or remapping.
+const RESIDENT_MEMORY: usize = 1 << 20;
+const RESIDENT_TABLE: usize = 1 << 20;
+const RESIDENT_STACK: usize = 128 << 10;
+
 /// Engine-wide settings and the limits every instance runs under.
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -21,6 +28,11 @@ pub struct Config {
     /// How often the engine's epoch advances. Deadlines are checked, and busy
     /// guests yield to the executor, once per tick.
     pub epoch_tick: Duration,
+    /// The most calls that run at once, when the caller enforces that; one
+    /// past it fails to instantiate. Calls then reuse a pool's memory and
+    /// stacks, where the kernel can report which pages a call dirtied.
+    /// Otherwise, and when `None`, each call maps its own.
+    pub instances: Option<u32>,
 }
 
 impl Default for Config {
@@ -33,6 +45,7 @@ impl Default for Config {
             max_wasm_stack: 512 << 10,
             async_stack_size: 2 << 20,
             epoch_tick: Duration::from_millis(10),
+            instances: None,
         }
     }
 }
@@ -41,6 +54,35 @@ impl Config {
     pub(crate) fn engine(&self) -> wasmtime::Config {
         let mut config = wasmtime::Config::new();
         config.epoch_interruption(true).max_wasm_stack(self.max_wasm_stack).async_stack_size(self.async_stack_size);
+        // Without the page scan, resetting a slot copies or unmaps far more than the call dirtied, which costs more
+        // than fresh mappings.
+        if let Some(instances) = self.instances
+            && PoolingAllocationConfig::is_pagemap_scan_available()
+        {
+            config
+                .async_stack_zeroing(true)
+                .allocation_strategy(InstanceAllocationStrategy::Pooling(self.pool(instances)));
+        }
         config
+    }
+
+    fn pool(&self, instances: u32) -> PoolingAllocationConfig {
+        let mut pool = PoolingAllocationConfig::new();
+        pool.total_core_instances(instances)
+            .total_memories(instances)
+            .total_stacks(instances)
+            .total_tables(instances.saturating_mul(self.max_tables))
+            .max_tables_per_module(self.max_tables)
+            .table_elements(self.max_table_elements)
+            .max_memory_size(self.max_memory)
+            // Instance metadata is allocated per call, so this only has to exceed what any accepted module needs.
+            .max_core_instance_size(64 << 20)
+            // Reuse the slots already resident before touching another.
+            .max_unused_warm_slots(0)
+            .linear_memory_keep_resident(RESIDENT_MEMORY)
+            .table_keep_resident(RESIDENT_TABLE)
+            .async_stack_keep_resident(RESIDENT_STACK)
+            .pagemap_scan(Enabled::Yes);
+        pool
     }
 }
