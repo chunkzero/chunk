@@ -1,9 +1,10 @@
 use std::{
+    collections::BTreeSet,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
-use chunk_build::Release;
+use chunk_build::{Release, project::AppMetadata};
 use chunk_control::DrainPolicy;
 use notify::{EventKind, RecursiveMode, Watcher as _};
 use tokio::sync::mpsc;
@@ -28,6 +29,36 @@ pub(super) fn classify((current, current_assets): (&Release, &str), (next, next_
     } else {
         Change::Backend
     }
+}
+
+/// The Blood apps to build again for `changed` if running processes can take over their code: only Blood code is
+/// different, not what it's allowed to use or anything the backend is built from.
+pub(super) fn swappable<'a>(
+    root: &Path,
+    apps: &'a [AppMetadata],
+    changed: &BTreeSet<PathBuf>,
+) -> Option<Vec<&'a AppMetadata>> {
+    let code = |path: &PathBuf| {
+        path.extension().is_some_and(|extension| extension == "blood")
+            && !path.ends_with("package.blood")
+            && !path.ends_with("workspace.blood")
+    };
+    // Editors write a file next to the one they save and rename it, so it is gone by now.
+    let temporary = |path: &PathBuf| {
+        !path.exists()
+            && path.extension().is_none_or(|extension| extension != "ts" && extension != "blood")
+            && changed.iter().any(|other| code(other) && other.parent() == path.parent())
+    };
+    let changed: Vec<_> = changed.iter().filter(|path| !path.is_dir() && !temporary(path)).collect();
+    if changed.is_empty() || !changed.iter().all(|path| code(path)) {
+        return None;
+    }
+    let blood = apps.iter().filter(|app| app.gradle_project.is_none());
+    let owns = |app: &AppMetadata, path: &PathBuf| path.starts_with(root.join(&app.directory));
+    // Any app may use code outside of all of them.
+    let shared = changed.iter().any(|path| !apps.iter().any(|app| owns(app, path)));
+    let affected: Vec<_> = blood.filter(|app| shared || changed.iter().any(|path| owns(app, path))).collect();
+    (!affected.is_empty()).then_some(affected)
 }
 
 /// A replaced release draining in control, which stops it once its sessions have no players, or at its deadline.

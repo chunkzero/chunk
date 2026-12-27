@@ -151,8 +151,23 @@ Everything Blood compiles besides your apps is in `.chunk/blood/`, which each bu
 A process that holds more memory than its profile's `memory_mib` is stopped, in `chunk dev` too, which says so. On macOS
 `chunk dev` can't tell. As a rough guide, the example's lobby holds 50 MiB when empty and 400 MiB with 100 players.
 
-On a change, `chunk dev` starts the new release beside the old one, as it does for JVM apps: new players go to it, and
-the old process ends once it is empty or after `--drain-seconds`.
+## Changing code while you play
+
+When you save a `.blood` file, `chunk dev` compiles only that app's code and hands it to the processes that already run
+it, in one or two seconds. Players stay where they are and `Game` keeps what is in it. A session that is open already
+isn't opened again, so a change to `chunk.Game.open` shows in the next one. If the code doesn't compile, the old code
+goes on.
+
+- **A change to what `Game` holds**, such as a new field anywhere in it, can't be handed over. The process ends, which
+  disconnects its players, and sessions start over with the new code when they join again.
+- **The runtime's connection to core** has threads of its own, which run the code the process started with. That only
+  matters if you change Chunk itself.
+- **Any other change**, such as to TypeScript, assets, `chunk.toml` or a `package.blood`, builds a new release, which
+  `chunk dev` starts beside the old one as it does for JVM apps: new players go to it, and the old process ends once it
+  is empty or after `--drain-seconds`. Once you have changed Blood code in place, the next TypeScript change also
+  replaces the Blood processes, even if it wouldn't have otherwise.
+
+`r` in `chunk dev` restarts everything. None of this is in what `chunk build` and `chunk deploy` make.
 
 ## Deploying
 
@@ -173,7 +188,6 @@ using them, and prefer functions that answer an `Option` or declare `fails`.
 
 ## What doesn't work yet
 
-- **Changing code in a running session.** `chunk dev` replaces the process instead.
 - **Constants for `chunk.toml`'s `[vars]`**, which JVM apps get. Backend code reads them as always, and can return one
   from a query.
 - **Different commands in one process.** Players of every session see the commands of the first one that started, which

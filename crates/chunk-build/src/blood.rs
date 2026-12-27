@@ -1,7 +1,12 @@
 //! The Blood side of a project: its apps are packages of a Blood workspace at the project's root, and everything of
 //! Chunk's and bloodyhell's they depend on is written to `.chunk/blood`.
 
-use std::{collections::BTreeMap, ffi::OsString, fs, io, path::Path};
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 use crate::{
     codegen,
@@ -16,6 +21,9 @@ pub const TOOLCHAIN: &str = "0.0.25";
 /// Where bloodyhell comes from, and the commit Chunk is tested with.
 pub const BLOODYHELL: (&str, &str) =
     ("https://github.com/chunkzero/bloodyhell.git", "8ba9517b0fc686910a9363242500130de43cb74c");
+
+/// In a project, the directory with one of [`libraries`] for each deployment.
+pub const LIBRARIES: &str = ".chunk/build/live";
 
 const PACKAGES: &[(&str, &str)] = &[
     ("chunk/package.blood", include_str!("../../../blood/chunk/package.blood")),
@@ -46,6 +54,25 @@ pub fn entry(app: &AppMetadata) -> String {
     format!("chunk_{}.main", app.id)
 }
 
+/// The entry for `chunk dev` of a program that runs `app` and takes over newer code from [`libraries`].
+#[must_use]
+pub fn dev_entry(app: &AppMetadata) -> String {
+    format!("chunk_dev_{}.main", app.id)
+}
+
+/// The entry of such a library.
+#[must_use]
+pub fn library_entry(app: &AppMetadata) -> String {
+    format!("chunk_dev_{}.step", app.id)
+}
+
+/// Where the processes of a local `deployment` look for newer code, in a directory for each app. Its libraries have
+/// rising numbers for names.
+#[must_use]
+pub fn libraries(root: &Path, deployment: &str) -> PathBuf {
+    root.join(LIBRARIES).join(deployment)
+}
+
 /// Writes `.chunk/blood` of the project at `root` for the backend `contract` describes, with the packages of the
 /// `bloodyhell` checkout, and `workspace.blood` if there is none.
 /// # Errors
@@ -67,9 +94,10 @@ pub fn materialize(root: &Path, contract: &Path, bloodyhell: &Path) -> io::Resul
     for (name, source) in codegen::blood::generate(contract, &inventory)? {
         files.insert(format!("backend/{name}"), source.into_bytes());
     }
+    let libraries = std::path::absolute(root)?.join(LIBRARIES);
     for app in inventory.apps.iter().filter(|app| app.gradle_project.is_none()) {
-        for (name, source) in launcher(&app.id) {
-            files.insert(format!("apps/{}/{name}", app.id), source.into_bytes());
+        for (name, source) in launcher(&app.id, &libraries)? {
+            files.insert(name, source.into_bytes());
         }
     }
     let directory = root.join(".chunk/blood");
@@ -118,17 +146,18 @@ fn workspace(path: &Path) -> io::Result<()> {
     }
 }
 
-/// The package whose `main` runs the sessions of the app `id`.
-fn launcher(id: &str) -> [(&'static str, String); 2] {
-    [
-        ("package.blood", include_str!("blood/launcher.package.blood").replace("APP", id)),
-        (
-            "main.blood",
-            include_str!("blood/launcher.blood")
-                .replace("APP", id)
-                .replace("BINDINGS", &codegen::blood::namespace_name(&format!("apps/{id}"))),
-        ),
-    ]
+/// The package whose `main` runs the sessions of the app `id`, and the one that does so for `chunk dev`.
+fn launcher(id: &str, libraries: &Path) -> io::Result<[(String, String); 4]> {
+    let bindings = codegen::blood::namespace_name(&format!("apps/{id}"));
+    let libraries = codegen::blood::literal(&libraries.to_string_lossy())?;
+    let main = include_str!("blood/launcher.blood").replace("APP", id).replace("BINDINGS", &bindings);
+    let dev = include_str!("blood/dev.blood").replace("APP", id).replace("$libraries", &libraries);
+    Ok([
+        (format!("apps/{id}/package.blood"), include_str!("blood/launcher.package.blood").replace("APP", id)),
+        (format!("apps/{id}/main.blood"), main),
+        (format!("dev/{id}/package.blood"), include_str!("blood/dev.package.blood").replace("APP", id)),
+        (format!("dev/{id}/main.blood"), dev),
+    ])
 }
 
 /// Removes what an earlier build wrote and this one doesn't, because Blood compiles every file it finds.

@@ -24,8 +24,14 @@ use crate::building;
 /// Source changes closer together than this share one rebuild.
 const QUIET: Duration = Duration::from_millis(300);
 
-type Build = JoinHandle<io::Result<(Staged, Duration)>>;
+type Build = JoinHandle<io::Result<(Built, Duration)>>;
 type Watched = (reload::Watcher, mpsc::UnboundedReceiver<PathBuf>);
+
+enum Built {
+    Release(Box<Staged>),
+    /// Newer code of these Blood apps, for the processes of the current release.
+    Swap(Vec<String>),
+}
 
 enum Trigger {
     Change(PathBuf),
@@ -62,6 +68,9 @@ pub(super) struct Session<'a> {
     /// Retired releases whose JVMs have not all confirmed their exit. They keep their backend version and release
     /// directory until they have, however long that takes.
     stopping: Vec<Version>,
+    /// What changed since the last build that succeeded, and what the one under way is for.
+    changed: BTreeSet<PathBuf>,
+    building: BTreeSet<PathBuf>,
     /// Whether a release directory may have lost its last running version since the last prune.
     stale: bool,
 }
@@ -86,6 +95,8 @@ impl<'a> Session<'a> {
             retiring: JoinSet::new(),
             unreleased: Vec::new(),
             stopping: Vec::new(),
+            changed: BTreeSet::new(),
+            building: BTreeSet::new(),
             stale: true,
         }
     }
@@ -142,6 +153,7 @@ impl<'a> Session<'a> {
                     if let Some(watcher) = watcher.as_mut() {
                         watcher.cover(&path);
                     }
+                    self.changed.insert(path.clone());
                     quiet = Some((tokio::time::Instant::now() + QUIET, path));
                 }
                 () = tokio::time::sleep_until(settle.unwrap_or_else(tokio::time::Instant::now)), if settle.is_some() => {
@@ -178,8 +190,12 @@ impl<'a> Session<'a> {
         result
     }
 
-    fn rebuild(&self, trigger: Trigger, stop: &CancellationToken) -> (Build, bool) {
+    fn rebuild(&mut self, trigger: Trigger, stop: &CancellationToken) -> (Build, bool) {
         let forced = matches!(trigger, Trigger::Restart);
+        self.building = std::mem::take(&mut self.changed);
+        let current = self.live.iter().find(|live| live.drain.is_none()).map(|live| live.version.deployment.clone());
+        let current = current.filter(|_| !forced);
+        let changed = self.building.clone();
         match trigger {
             Trigger::Change(path) => {
                 let root = self.options.project.canonicalize().unwrap_or_default();
@@ -196,17 +212,30 @@ impl<'a> Session<'a> {
         let task = tokio::spawn(async move {
             let started = Instant::now();
             let project = building::inspect(root.canonicalize()?, releases)?;
+            if let Some(current) = current
+                && let Some(apps) = reload::swappable(&project.root, &project.metadata.apps, &changed)
+            {
+                building::blood::swap(&project.root, &current, &apps, &stop, &progress).await?;
+                return Ok((Built::Swap(apps.into_iter().map(|app| app.id.clone()).collect()), started.elapsed()));
+            }
             let built = building::execute(&project, building::BuildMode::Dev, stop.clone(), progress).await?;
             let staged = super::stage(&project, built, Some(&java), pack_url_prefix.as_deref(), &stop).await?;
-            Ok((staged, started.elapsed()))
+            Ok((Built::Release(Box::new(staged)), started.elapsed()))
         });
         (task, forced)
     }
 
-    async fn finish(&mut self, result: Result<io::Result<(Staged, Duration)>, JoinError>, forced: bool) {
+    async fn finish(&mut self, result: Result<io::Result<(Built, Duration)>, JoinError>, forced: bool) {
         self.stale = true;
         let outcome = match result.map_err(io::Error::other).and_then(|built| built) {
-            Ok((staged, elapsed)) => {
+            Ok((Built::Swap(apps), elapsed)) => {
+                if let Some(live) = self.live.iter_mut().find(|live| live.drain.is_none()) {
+                    live.version.swapped = true;
+                }
+                Ok(format!("{} · new code in {}", report::seconds(elapsed), apps.join(", ")))
+            }
+            Ok((Built::Release(staged), elapsed)) => {
+                let staged = *staged;
                 // Unchanged releases still pick up an edited `.dev.vars`.
                 self.shared.set_secrets(staged.secrets.clone());
                 self.settings.packs.serve(&staged.control.assets);
@@ -217,7 +246,10 @@ impl<'a> Session<'a> {
                     format!("{} · {summary}", report::seconds(elapsed))
                 })
             }
-            Err(error) => Err(error),
+            Err(error) => {
+                self.changed.append(&mut self.building);
+                Err(error)
+            }
         };
         match outcome {
             Ok(summary) => self.reporter.done("Reload", summary),
@@ -234,6 +266,9 @@ impl<'a> Session<'a> {
         let assets = staged.control.assets.revision_id.clone();
         let change = current.map_or(Change::Jvm, |index| {
             let version = &self.live[index].version;
+            if version.swapped {
+                return Change::Jvm;
+            }
             reload::classify((&version.release, version.assets()), (&staged.release, &assets))
         });
         let drain = Duration::from_secs(self.options.drain_seconds);
@@ -243,8 +278,10 @@ impl<'a> Session<'a> {
             Change::Jvm => (Some(drain), format!("app change; earlier releases drain within {}s", drain.as_secs())),
         };
         let id = staged.release.id.clone();
-        let resumed =
-            self.live.iter().position(|live| live.version.release.id == id && live.version.assets() == assets);
+        let resumed = self
+            .live
+            .iter()
+            .position(|live| live.version.release.id == id && live.version.assets() == assets && !live.version.swapped);
         let next = if let Some(index) = resumed {
             self.shared.activate(&self.live[index].version)?;
             self.live[index].drain = None;
@@ -414,6 +451,9 @@ impl<'a> Session<'a> {
     fn stopped(&mut self, version: Version) {
         self.reporter.done("Retire", format!("{} stopped", short(&version.release.id)));
         self.stale = true;
+        if let Ok(root) = self.options.project.canonicalize() {
+            let _ = std::fs::remove_dir_all(chunk_build::blood::libraries(&root, &version.deployment));
+        }
         self.release(version.deployment);
     }
 
@@ -461,7 +501,7 @@ impl<'a> Session<'a> {
     }
 }
 
-async fn finished(build: &mut Option<(Build, bool)>) -> (Result<io::Result<(Staged, Duration)>, JoinError>, bool) {
+async fn finished(build: &mut Option<(Build, bool)>) -> (Result<io::Result<(Built, Duration)>, JoinError>, bool) {
     let Some((task, forced)) = build else { return std::future::pending().await };
     let result = task.await;
     let forced = *forced;

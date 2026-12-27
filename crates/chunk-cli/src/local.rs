@@ -153,6 +153,8 @@ async fn serve(
     let state = options.state.clone().unwrap_or_else(|| root.join(".chunk/local"));
     fs::create_dir_all(&state)?;
     let state = state.canonicalize()?;
+    // What is left of an earlier run belongs to deployments that are gone.
+    let _ = fs::remove_dir_all(root.join(chunk_build::blood::LIBRARIES));
     let project = building::inspect(root, state.join("releases"))?;
     reporter.done("Project", project_summary(&project));
     let _lock = runner_lock(&state.join("runner.lock"))?;

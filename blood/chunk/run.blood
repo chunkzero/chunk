@@ -31,6 +31,24 @@ pub fn run<G: Game + bloodyhell.Game + java.Tap + std.Storable, M: Methods<G>>()
     }
 }
 
+/// What a program that swaps the app's code while it runs can have it do.
+pub const START: u64 = 0
+
+pub const TURN: u64 = 1
+
+pub const FITS: u64 = 2
+
+/// `run`, one step at a time. `START` returns the app, which the others are given. `TURN` returns 0 once the process
+/// should end, and `FITS` if the app was started by code whose `Game` looked different.
+pub fn step<G: Game + bloodyhell.Game + java.Tap + std.Storable, M: Methods<G>>(app: u64, op: u64) -> u64 needs { std.sys.Host, std.sys.Threads } {
+    if op == START { return if start<G>() is .Some(a) { std.hot.box_new(a) } else { 0 } }
+    let .Claimed(a) = std.hot.try_box_claim<App<G>>(app) else { return 0 }
+    if op == TURN { App.turn<G, M>(mut a) }
+    let over = a.exit.is_some()
+    std.hot.box_put(app, a)
+    if over { 0 } else { app }
+}
+
 priv fn start<G: Game + bloodyhell.Game + java.Tap + std.Storable>() -> Option<App<G>> needs { std.sys.Host, std.sys.Threads } {
     let launch = Launch.read() catch {
         Missing { name } => {

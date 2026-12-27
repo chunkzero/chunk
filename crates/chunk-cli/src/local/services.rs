@@ -117,6 +117,8 @@ pub(super) struct Version {
     pub deployment: String,
     pub destinations: Vec<Destination>,
     control: chunk_control::Release,
+    /// Its Blood apps run newer code than the release has.
+    pub swapped: bool,
 }
 
 impl Version {
@@ -131,6 +133,7 @@ impl Version {
             release: staged.release,
             deployment: staged.bundle.id,
             control: staged.control,
+            swapped: false,
         }
     }
 }

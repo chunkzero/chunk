@@ -23,6 +23,46 @@ fn identical_jars_make_a_backend_only_reload() {
 }
 
 #[test]
+fn only_changes_of_blood_code_can_be_swapped_in() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    std::fs::write(root.join("chunk.toml"), "").unwrap();
+    for (id, code, package) in [
+        ("lobby", "lobby.blood", "package.blood"),
+        ("mine", "mine.blood", "package.blood"),
+        ("kotlin", "Kotlin.kt", "build.gradle.kts"),
+    ] {
+        let app = root.join("apps").join(id);
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(app.join("app.ts"), format!("export default defineApp({{id:'{id}'}});")).unwrap();
+        std::fs::write(app.join(code), "").unwrap();
+        std::fs::write(app.join(package), "").unwrap();
+    }
+    let apps = chunk_build::project::inspect(root).unwrap().apps;
+    let swapped = |changed: &[&str]| {
+        let changed = changed.iter().map(|path| root.join(path)).collect();
+        let apps = swappable(root, &apps, &changed)?;
+        Some(apps.iter().map(|app| app.id.as_str()).collect::<Vec<_>>().join(" "))
+    };
+    assert_eq!(swapped(&["apps/lobby/lobby.blood"]).as_deref(), Some("lobby"));
+    // What an editor or a deletion leaves behind.
+    assert_eq!(swapped(&["apps/lobby/lobby.blood", "apps/lobby/sedX1", "apps/lobby"]).as_deref(), Some("lobby"));
+    assert_eq!(swapped(&["apps/mine/gone.blood", "apps/lobby/lobby.blood"]).as_deref(), Some("lobby mine"));
+    assert_eq!(swapped(&["shared/rules.blood"]).as_deref(), Some("lobby mine"));
+    for changed in [
+        &[][..],
+        &["apps/lobby/package.blood"],
+        &["workspace.blood"],
+        &["apps/mine/mine.blood", "apps/mine/app.ts"],
+        &["apps/lobby/lobby.blood", "apps/lobby/gone.ts"],
+        &["apps/lobby/lobby.blood", "server/gone"],
+        &["apps/kotlin/Kotlin.kt"],
+    ] {
+        assert_eq!(swapped(changed), None, "{changed:?}");
+    }
+}
+
+#[test]
 fn only_project_sources_trigger_rebuilds() {
     let root = Path::new("/project");
     let ignored = [PathBuf::from("/project/out/releases")];

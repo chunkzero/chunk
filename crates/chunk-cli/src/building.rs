@@ -4,7 +4,7 @@ use chunk_build::{JavaRuntime, Release, ReleaseInputs, assets::Store, project::P
 use chunk_contract::AssetRevision;
 use tokio_util::sync::CancellationToken;
 
-mod blood;
+pub(crate) mod blood;
 mod gradle;
 mod output;
 mod process;
