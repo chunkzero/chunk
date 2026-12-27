@@ -28,6 +28,8 @@ fn bindings_follow_the_contract_and_escape_what_blood_reserves() {
     contains("shared.profile.blood", "@std.Json(omit_empty) pub note: Option<str>");
     contains("shared.profile.blood", "@std.Json(rename: \"waiting\") Waiting { reason: str }");
     contains("shared.names.blood", "pub fn class(");
+    contains("shared.names.blood", "pub fn watch_class(");
+    assert!(!files["shared.profile.blood"].contains("watch_record"), "only queries are watched");
     contains(
         "backend.blood",
         "SharedProfileRecord { result: Result<backend.shared.profile.RecordResult, chunk.Failure> }",

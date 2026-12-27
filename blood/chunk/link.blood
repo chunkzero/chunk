@@ -1,6 +1,6 @@
 /// The process's connections to core. `grpc` blocks while it waits, so everything here runs on threads of its own and
-/// meets the game's thread only at the `Board`: one thread follows what core wants, one reports, and `CALLERS` make
-/// the game's calls.
+/// meets the game's thread only at the `Board`: one thread follows what core wants, one reports, `CALLERS` make
+/// the game's calls, and two are for the queries it watches.
 namespace chunk
 
 const CALLERS: u64 = 8
@@ -40,6 +40,9 @@ struct Board {
     /// Counts the followers started, of which only the latest goes on.
     follower: u64 = 0
     answers: Vec<Answer> = []
+    /// What core calls this process.
+    host: str = ""
+    watches: Watches = Watches {}
     closed: bool = false
 }
 
@@ -59,6 +62,7 @@ fn connect(move launch: Launch, endpoint: str) -> Option<u64>
     let started = spawn_follower(board, 1)
     started = spawn_reporter(board, move wake) && started
     for _ in 0..CALLERS { started = spawn_caller(board, std.sync.Channel.with_receiver(calls) { r => std.sync.Receiver.share(r) }) && started }
+    started = spawn_arranger(board) && started
     let link = Link { board: move board, wake: move alarm, calls: move calls }
     if !started {
         std.sys.Stdio.eprintln("Cannot start the threads that talk to core")
@@ -85,7 +89,7 @@ fn Link.release(move l: Link) {
 linear struct Task { board: std.sync.Shared<std.sync.Mutex<Board>>, number: u64 }
 
 /// A thread's handle has to go somewhere: these run until the process ends, so nobody joins them.
-priv fn forget(move started: Result<std.sys.Thread<bool>, std.sys.Thread.SpawnError<Task>>) -> bool {
+fn forget(move started: Result<std.sys.Thread<bool>, std.sys.Thread.SpawnError<Task>>) -> bool {
     match move started {
         .Ok(t) => match move std.hot.try_box_new_shared(move t) {
             .Ok(_) => true,
@@ -144,6 +148,7 @@ priv fn stream(board: std.sync.Shared<std.sync.Mutex<Board>>, number: u64) needs
         .Ok(bytes) => (try chunk.sync.v1.JvmRegistered.decode(bytes, LIMITS)).ok() ?? chunk.sync.v1.JvmRegistered {},
         .Err(e) => fail if retryable(e.code) { grpc.Status.unavailable(e.message) } else { grpc.Status.permission_denied(e.message) },
     }
+    std.sync.Shared.with_mutex(board) { mut b => b.host = host.host.clone() }
     let updates = core.subscribe_with(chunk.sync.v1.SubscribeRequest { topic: "jvm/${host.host}" }, options(token)?)?
     let name = ""
     let items: Vec<Item> = []

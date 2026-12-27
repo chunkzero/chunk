@@ -12,6 +12,7 @@ use super::{
     SyncService, app,
     auth::{Class, Principal},
     errors, position,
+    topics::watches,
 };
 use chunk_backend::DeploymentId;
 use chunk_proto::sync::v1::{
@@ -32,6 +33,8 @@ pub(super) async fn call(
     match method {
         "prepare" => return Ok((None, prepare(service, request).await?.encode_to_vec())),
         "manifest" => return Ok((None, manifest(service, principal, request).await?.encode_to_vec())),
+        "watch" => return watches::watch(service, principal, request).await.map(|()| (None, Vec::new())),
+        "unwatch" => return watches::unwatch(service, principal, request).map(|()| (None, Vec::new())),
         "active" => return active(service, principal, request).map(|()| (None, Vec::new())),
         _ => {}
     }

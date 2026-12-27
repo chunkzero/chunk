@@ -17,6 +17,7 @@ pub(super) enum Class {
 }
 
 /// A request's credential, the peer it came from, and the class they grant.
+#[derive(Clone)]
 pub(super) struct Principal {
     pub class: Class,
     pub credential: String,

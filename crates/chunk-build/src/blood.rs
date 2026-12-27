@@ -26,6 +26,7 @@ const PACKAGES: &[(&str, &str)] = &[
     ("chunk/rooms.blood", include_str!("../../../blood/chunk/rooms.blood")),
     ("chunk/route.blood", include_str!("../../../blood/chunk/route.blood")),
     ("chunk/run.blood", include_str!("../../../blood/chunk/run.blood")),
+    ("chunk/watches.blood", include_str!("../../../blood/chunk/watches.blood")),
     ("chunk/wire.blood", include_str!("../../../blood/chunk/wire.blood")),
     ("sync/package.blood", include_str!("../../../blood/sync/package.blood")),
     (

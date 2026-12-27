@@ -85,6 +85,12 @@ message JvmMethodCall {
 // - `chunk:method_result` takes JvmMethodResult and returns nothing. Its operation ID is the method's, as in its
 //   `method/<op>` key, and it names the JVM's current stream like `chunk:report`. Core records the first result for
 //   each method and then removes its key. A repeat, or a result for a key core no longer sends, changes nothing.
+// - `chunk:watch` takes JvmWatch, a query to follow on the JVM's `watches/<host>` topic, and returns nothing. It is the
+//   exception that names a deployment and caller, those the query runs with, as a call of the query itself would. It
+//   names the topic's current stream, and fails with STOPPED once that is superseded, as it does once the caller's
+//   session has finished. Watching a key the stream already follows changes nothing.
+// - `chunk:unwatch` takes JvmUnwatch and returns nothing. It names the same stream, whose loss is the only reason it
+//   fails with STOPPED, and ignores keys the stream doesn't follow.
 // - `chunk:move` takes JvmMove and returns JvmMoveResult. It asks core to move a player the JVM holds to another
 //   session, which the gateway holding the player's claim carries out like the operator's `chunk:move_player`, through
 //   the destination's admission policy. A seated player can't move, and the call fails with INVALID. It names no stream. Its operation ID, which the JVM chooses in at most 128
@@ -230,6 +236,26 @@ enum MoveRefusal {
   MOVE_REFUSAL_FULL = 3;
   // The player's release declares no such destination.
   MOVE_REFUSAL_UNKNOWN_DESTINATION = 4;
+}
+
+// The `watches/<host>` topic has the results of the queries one JVM follows. It takes no arguments, deployment or
+// caller, starts empty on every stream whatever its cursor, and a newer stream ends older ones with STOPPED.
+// `chunk:watch` adds a query under a key the JVM chooses, whose entry is then the query's latest result as JSON, or its
+// error, until a later one replaces it. The queries advance independently, so updates carry no position. Core removes
+// a key it stops following: after `chunk:unwatch`, once the caller's session or player is gone, or when the backend
+// drops the query. A JVM that still wants it calls `chunk:watch` again, which says what is wrong if anything is.
+
+// Arguments of `chunk:watch`.
+message JvmWatch {
+  string key = 1;
+  // The query's path, such as `shared/coins/balance`.
+  string function = 2;
+  bytes arguments_json = 3;
+}
+
+// Arguments of `chunk:unwatch`. None at all only checks that the stream is current.
+message JvmUnwatch {
+  repeated string keys = 1;
 }
 
 // A sample of the JVM's health.

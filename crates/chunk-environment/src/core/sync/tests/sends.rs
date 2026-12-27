@@ -186,6 +186,7 @@ fn service(fixture: &Fixture) -> SyncService {
         app: app::App::new(fixture.backend.clone()),
         streams: streams::StreamKey::new(),
         fences: streams::Fences::default(),
+        watches: Arc::default(),
         runs: Arc::default(),
         archives: platform::ArchiveReads::new(
             fixture.archives.clone(),

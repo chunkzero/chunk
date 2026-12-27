@@ -1,0 +1,256 @@
+/// The queries sessions watch. Core sends the results of all of them on one stream, which one thread follows, while
+/// another tells core which queries it should send. Neither starts before there is something to watch.
+namespace chunk
+
+/// How often to make sure that core still knows the stream.
+const CHECK_NS: u64 = 3_000_000_000
+
+/// How long to leave a query alone that core can't take on right now, or stopped sending.
+const AGAIN_NS: u64 = 500_000_000
+
+/// How many queries to tell core about before looking for changes again.
+const BATCH: u64 = 64
+
+struct Watches {
+    all: Map<u64, Watch> = Map.new()
+    /// Those core may still send though nobody wants them.
+    dropped: Vec<u64> = []
+    /// Counts the streams opened. `stream` is what core calls the latest, and empty while there is none.
+    streams: u64 = 0
+    stream: str = ""
+    /// Which follower goes on, if any, and how many were started.
+    follower: u64 = 0
+    started: u64 = 0
+}
+
+struct Watch {
+    session: str
+    player: Option<bloodyhell.EntityId>
+    caller: str
+    function: str
+    arguments: Vec<u8>
+    /// The stream that has it.
+    on: u64 = 0
+    /// When core may be asked for it.
+    due: u64 = 0
+    last: Option<Result<Vec<u8>, Failure>> = .None
+}
+
+/// Passes on a result unless it's the one the session had last, as after a new stream.
+priv fn Board.watched(mut b: Board, id: u64, result: Result<Vec<u8>, Failure>) {
+    let answer: Option<Answer> = .None
+    let _ = b.watches.all.modify(id) { w =>
+        if !same(w.last, result) {
+            w.last = .Some(result.clone())
+            answer = .Some(Answer { call: CallId { raw: id }, player: w.player, function: w.function.clone(), result: result.clone(), session: w.session.clone(), moved: false })
+        }
+    }
+    if answer is .Some(answer) { b.answers.push(answer) }
+}
+
+priv fn same(last: Option<Result<Vec<u8>, Failure>>, result: Result<Vec<u8>, Failure>) -> bool {
+    match last {
+        .None => false,
+        .Some(.Ok(a)) => if result is .Ok(b) { a == b } else { false },
+        .Some(.Err(a)) => if result is .Err(b) { a.message() == b.message() } else { false },
+    }
+}
+
+/// Stops watching, and takes back what the session hasn't read yet.
+fn Board.unwatch(mut b: Board, id: u64) {
+    if b.watches.all.remove(id).is_none() { return }
+    b.watches.dropped.push(id)
+    b.answers = [a.clone() for a in b.answers if a.call.raw != id]
+}
+
+/// What someone who is gone was watching goes with them.
+fn Board.forget(mut b: Board, players: Vec<bloodyhell.EntityId>, sessions: Vec<str>) {
+    for id in b.watches.all.keys() {
+        let .Some(w) = b.watches.all.get_view(id) else { continue }
+        let gone = sessions.contains(w.session) || (if w.player is .Some(p) { players.contains(p) } else { false })
+        if gone { b.unwatch(id) }
+    }
+}
+
+fn failure(e: chunk.sync.v1.Error) -> Failure {
+    let message = e.message.clone()
+    match e.code {
+        .Application => .Threw { message },
+        .Unavailable | .Overloaded => .Unavailable { message },
+        _ => .Refused { message },
+    }
+}
+
+fn spawn_arranger(board: std.sync.Shared<std.sync.Mutex<Board>>) -> bool
+    needs { std.sys.Threads, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+{
+    forget(std.sys.Thread.spawn(Task { board: std.sync.Shared.share(board), number: 0 }, { move task =>
+        let Task { board, .. } = move task
+        arrange(board)
+        std.sync.Shared.release_mutex(move board)
+        true
+    }))
+}
+
+enum Step { End, Rest, Follow { number: u64 }, Tell { stream: str, number: u64, deployment: str, dropped: Vec<u64>, added: Vec<(u64, Watch)> } }
+
+/// Brings what core sends in line with what sessions watch.
+priv fn arrange(board: std.sync.Shared<std.sync.Mutex<Board>>)
+    needs { std.sys.Threads, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+{ provide { http.DnsLookup } {
+    let line = Line { core: .None }
+    let checked: u64 = 0
+    loop {
+        let now = std.perf.now_ns()
+        let step = std.sync.Shared.with_mutex(board) { mut b => if b.closed { Step.End } else { b.step(now, now.saturating_sub(checked) > CHECK_NS) } }
+        match step {
+            .End => break,
+            .Rest => std.sys.Clock.sleep(std.time.millis(20)),
+            .Follow { number } => {
+                checked = now
+                if !spawn_watcher(board, number) { std.sys.Clock.sleep(std.time.millis(1000)) }
+            }
+            .Tell { stream, number, deployment, dropped, added } => {
+                let known = line.tell(board, stream, dropped)
+                if known && !added.is_empty() { known = line.add(board, stream, number, deployment, added) }
+                checked = std.perf.now_ns()
+                if !known {
+                    std.sync.Shared.with_mutex(board) { mut b => if b.watches.streams == number {
+                        b.watches.stream = ""
+                        b.watches.follower = 0
+                    } }
+                }
+            }
+        }
+    }
+    Line.close(move line)
+} }
+
+priv fn Board.step(mut b: Board, now: u64, check: bool) -> Step {
+    if b.watches.follower == 0 {
+        if b.watches.all.is_empty() { return .Rest }
+        b.watches.started += 1
+        b.watches.follower = b.watches.started
+        return .Follow { number: b.watches.follower }
+    }
+    if b.watches.stream.is_empty() { return .Rest }
+    let added: Vec<(u64, Watch)> = []
+    for id in b.watches.all.keys_view() {
+        let .Some(w) = b.watches.all.get_view(id) else { continue }
+        if w.on == b.watches.streams || w.due > now { continue }
+        if b.watches.all.lookup(id) is .Some(w) { added.push((id, w)) }
+        if added.len() == BATCH { break }
+    }
+    if added.is_empty() && b.watches.dropped.is_empty() && !check { return .Rest }
+    .Tell { stream: b.watches.stream.clone(), number: b.watches.streams, deployment: b.launch.deployment.clone(), dropped: std.mem.take(mut b.watches.dropped), added }
+}
+
+/// Drops queries. Whether core still knows the stream; if it can't be asked, the stream is as good as lost.
+priv fn Line.tell(mut l: Line, board: std.sync.Shared<std.sync.Mutex<Board>>, stream: str, dropped: Vec<u64>) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, http.HostLookup }
+{
+    let arguments = chunk.sync.v1.JvmUnwatch { keys: ["$id" for id in dropped] }.encode()
+    match l.ask(board, chunk.sync.v1.CallRequest { method: "chunk:unwatch", stream: stream.clone(), arguments }, REPLY_MS) {
+        .Ok(_) => true,
+        .Err(e) if e.code is .Overloaded => {
+            std.sync.Shared.with_mutex(board) { mut b => for id in dropped { b.watches.dropped.push(id) } }
+            true
+        }
+        .Err(_) => false,
+    }
+}
+
+/// Adds queries. Whether core still knows the stream.
+priv fn Line.add(mut l: Line, board: std.sync.Shared<std.sync.Mutex<Board>>, stream: str, number: u64, deployment: str, added: Vec<(u64, Watch)>) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, http.HostLookup }
+{
+    for (id, w) in added {
+        // Sessions may have moved on since. What core is told now comes before the drop it's told of later.
+        let wanted = std.sync.Shared.with_mutex(board) { mut b =>
+            b.watches.all.modify(id) { w => w.on = number }
+        }
+        if !wanted { continue }
+        let watch = chunk.sync.v1.JvmWatch { key: "$id", function: w.function.clone(), arguments_json: w.arguments.clone() }
+        let request = chunk.sync.v1.CallRequest {
+            method: "chunk:watch", stream: stream.clone(), deployment: deployment.clone(), arguments: watch.encode(),
+            caller: .Some(chunk.sync.v1.Caller { session: w.session.clone(), player: w.caller.clone() }),
+        }
+        let e = match l.ask(board, request, REPLY_MS) {
+            .Ok(_) => continue,
+            .Err(e) => e,
+        }
+        // Core says the same of a stream it doesn't know and of a session that has ended.
+        if e.code is .Stopped && !l.tell(board, stream, []) { return false }
+        std.sync.Shared.with_mutex(board) { mut b =>
+            if retryable(e.code) { b.later(id) } else {
+                b.watched(id, .Err(failure(e)))
+                let _ = b.watches.all.remove(id)
+            }
+        }
+        if retryable(e.code) { return true }
+    }
+    true
+}
+
+/// Has core asked for a query again after a while.
+priv fn Board.later(mut b: Board, id: u64) {
+    let _ = b.watches.all.modify(id) { w =>
+        w.on = 0
+        w.due = std.perf.now_ns() + AGAIN_NS
+    }
+}
+
+priv fn spawn_watcher(board: std.sync.Shared<std.sync.Mutex<Board>>, number: u64) -> bool
+    needs { std.sys.Threads, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+{
+    forget(std.sys.Thread.spawn(Task { board: std.sync.Shared.share(board), number }, { move task =>
+        let Task { board, number } = move task
+        attempt(board, number)
+        std.sys.Clock.sleep(std.time.millis(MIN_PAUSE_MS.to_i64()))
+        std.sync.Shared.with_mutex(board) { mut b => if b.watches.follower == number {
+            b.watches.stream = ""
+            b.watches.follower = 0
+        } }
+        std.sync.Shared.release_mutex(move board)
+        true
+    }))
+}
+
+priv fn attempt(board: std.sync.Shared<std.sync.Mutex<Board>>, number: u64) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    provide { http.DnsLookup } { let _ = try watch(board, number) }
+}
+
+/// Follows one stream until it ends or another follower takes over.
+priv fn watch(board: std.sync.Shared<std.sync.Mutex<Board>>, number: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, http.HostLookup } fails { grpc.Status } {
+    let (endpoint, token, host) = std.sync.Shared.with_mutex(board) { mut b => (b.launch.endpoint.clone(), b.launch.token.clone(), b.host.clone()) }
+    let core = dial(endpoint)?
+    defer chunk.sync.v1.CoreClient.close(move core)
+    let updates = core.subscribe_with(chunk.sync.v1.SubscribeRequest { topic: "watches/$host" }, options(token)?)?
+    while updates.recv(mut core)? is .Some(u) {
+        if u.error is .Some(e) { fail grpc.Status.unavailable(e.message.clone()) }
+        let goes_on = std.sync.Shared.with_mutex(board) { mut b =>
+            let mine = !b.closed && b.watches.follower == number
+            if mine { b.take_in(u) }
+            mine
+        }
+        if !goes_on { return }
+    }
+}
+
+priv fn Board.take_in(mut b: Board, u: chunk.sync.v1.Update) {
+    if !u.stream.is_empty() {
+        b.watches.streams += 1
+        b.watches.stream = u.stream.clone()
+        b.watches.dropped = []
+    }
+    for e in u.upserts {
+        let .Some(id) = (try std.num.parse_u64(e.key)).ok() else { continue }
+        match e.state {
+            .Some(.Value(value)) => b.watched(id, .Ok(value.clone())),
+            .Some(.Error(e)) => b.watched(id, .Err(failure(e))),
+            .None => (),
+        }
+    }
+    // Core gives up queries whose player or session is gone, which the game is about to hear.
+    for key in u.removed { if (try std.num.parse_u64(key)).ok() is .Some(id) { b.later(id) } }
+}

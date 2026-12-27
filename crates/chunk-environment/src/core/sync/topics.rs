@@ -6,6 +6,7 @@ mod jvm;
 mod operator;
 mod queries;
 mod seating;
+pub(super) mod watches;
 
 use super::{SyncService, auth::Principal, caller::Grant, errors, minecraft, streams::Sender};
 use chunk_proto::sync::v1::{Error, SubscribeRequest, Update};
@@ -21,6 +22,7 @@ pub(super) enum Topic {
     Jvm(jvm::Jvm),
     Operator(operator::Operator),
     Seating(seating::Seating),
+    Watches(watches::Watches),
 }
 
 /// What every stream carries besides its topic's state.
@@ -65,6 +67,9 @@ impl Topic {
             topic if topic.starts_with(seating::PREFIX) => {
                 seating::open(service, &principal, request).map(Self::Seating)
             }
+            topic if topic.starts_with(watches::PREFIX) => {
+                watches::open(service, principal, request).map(Self::Watches)
+            }
             _ => Err(errors::invalid("unknown topic")),
         }
     }
@@ -78,6 +83,7 @@ impl Topic {
             Self::Jvm(jvm) => jvm.run(sender, stop).await,
             Self::Operator(operator) => operator.run(sender, stop).await,
             Self::Seating(seating) => seating.run(sender, stop).await,
+            Self::Watches(watches) => watches.run(sender, stop).await,
         }
     }
 }

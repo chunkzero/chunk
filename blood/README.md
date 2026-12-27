@@ -62,6 +62,7 @@ The `chunk.Session` a game keeps is its way to core:
 | `session.read(path)`          | `Event.File`: an asset of the app or the project, or `worlds/NAME.polar` |
 | `session.log(line)`           | None; the line is in the app's log, which `chunk dev` shows              |
 | A function of `backend`       | `Event.Answer`; see below                                                |
+| `session.unwatch(id)`         | None; ends a [watch](#watching-queries)                                  |
 
 ## Backend calls
 
@@ -95,6 +96,22 @@ fn heard(mut g: Game, mut s: bloodyhell.Server, e: chunk.Event) {
 - Core refuses calls for a player who has left. On `Quit`, call as the session and pass the player's ID as an argument.
 - `backend.apps.mine.implementation(session)` is an enum of the app's `implementations` with their typed configuration,
   and `backend.apps.mine.destinations.STONE` a destination for `move_player`.
+
+### Watching queries
+
+Each query also has a `watch_` function. It answers like the query does, and again whenever the result changes, whoever
+changed it:
+
+```blood
+backend.shared.coins.watch_balance(g.session, .Some(player))
+```
+
+Every answer has the `CallId` that `watch_balance` returned and is read as `.SharedCoinsBalance`. A watch ends with
+`session.unwatch(id)`, when its player leaves, or with the session. If changes come faster than they can be sent, only
+the latest arrives. A query that throws answers with the failure and stays watched. While core can't be reached nothing
+comes, and afterwards only what is different. The one end you hear of is a refusal, such as for an unknown function.
+
+A process watches up to 4096 queries at once, all on one connection.
 
 ## Building
 
@@ -136,7 +153,6 @@ using them, and prefer functions that answer an `Option` or declare `fails`.
 ## What doesn't work yet
 
 - **Changing code in a running session.** `chunk dev` replaces the process instead.
-- **Watching queries.** An app can ask again, but isn't told of changes.
 - **Session methods**, which the build refuses to declare for a Blood app.
 - **Generated variables** of `chunk.toml`'s `[vars]`.
 - **A memory limit in `chunk dev`.** There a profile's `memory_mib` counts when sessions are placed, but nothing holds a

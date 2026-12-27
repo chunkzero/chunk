@@ -36,6 +36,17 @@ impl Grant {
         self.credentials.control.subscribe()
     }
 
+    /// Resolves with why once the credential itself is revoked, whatever it was opened for.
+    pub async fn revoked(&self) -> Error {
+        let mut changes = self.changes();
+        while self.credentials.holds(&self.principal) {
+            if changes.changed().await.is_err() {
+                return std::future::pending().await;
+            }
+        }
+        errors::error(Code::Stopped, "the credential was revoked or its process stopped")
+    }
+
     /// Resolves with why the grant lapsed, rechecking it now and whenever control's state changes, as when the
     /// credential is revoked.
     pub async fn lapsed(&self) -> Error {

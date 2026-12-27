@@ -115,6 +115,14 @@ impl Package {
             kind.to_lowercase(),
             names::escape(&name),
         );
+        if function.kind == FunctionKind::Query {
+            let watch = format!("watch_{name}");
+            self.claim(namespace, &watch)?;
+            let _ = writeln!(
+                self.source(namespace)?,
+                "\n/// Watches the query {path}: an `Event.Answer` now and whenever its result changes, until `session.unwatch`.\npub fn {watch}(session: chunk.Session, player: Option<bloodyhell.EntityId>{parameter}) -> chunk.CallId {{\n    session.watch(player, {path}, {arguments})\n}}",
+            );
+        }
         Ok(result)
     }
 
