@@ -30,7 +30,9 @@ pub use verify::{VerifiedRelease, verify_release};
 #[derive(Deserialize, Serialize)]
 struct Metadata {
     version: u32,
-    java_version: u32,
+    /// The Java its JVM apps need, if it has any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    java_version: Option<u32>,
     apps: Vec<chunk_contract::AppArtifact>,
     profiles: BTreeMap<String, MachineProfile>,
     assets: chunk_contract::AssetContract,

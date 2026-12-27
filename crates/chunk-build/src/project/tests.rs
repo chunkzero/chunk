@@ -191,7 +191,7 @@ fn app_ts_discovery_uses_stable_ids_and_never_loads_imported_behavior() {
     fs::write(directory.join("app.ts"), "import {defineApp} from '#chunk'; import {schema,entered} from './missing-generated.ts'; throw new Error('must not execute'); export default defineApp({id:'arena',runtime:{maxPlayers:24,warm:2},implementations:{default:{config:schema,runtime:{oneSession:true}}},hooks:{entered}});").unwrap();
     let metadata = inspect(root).unwrap();
     assert_eq!(metadata.apps[0].id, "arena");
-    assert_eq!(metadata.apps[0].gradle_project, ":apps:games:renamable");
+    assert_eq!(metadata.apps[0].gradle_project.as_deref(), Some(":apps:games:renamable"));
     assert_eq!(metadata.apps[0].domain, "games/renamable");
     assert_eq!(metadata.apps[0].runtime.capacity, Some(24));
     assert_eq!(metadata.apps[0].runtime.machine_profile.as_deref(), Some("small"));
@@ -329,4 +329,18 @@ fn the_server_icon_is_optional_and_must_be_a_small_64x64_png() {
         let error = png(width, length).err().unwrap().to_string();
         assert!(error.contains("server-icon.png") && error.contains(rule), "{error}");
     }
+}
+
+#[test]
+fn an_app_with_a_blood_package_has_no_gradle_project() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    fs::write(root.join("chunk.toml"), LOCAL).unwrap();
+    app(root, "lobby", "");
+    let directory = root.join("apps/lobby");
+    fs::write(directory.join("package.blood"), "Package { name: \"lobby\" }").unwrap();
+    let error = inspect(root).unwrap_err().to_string();
+    assert!(error.contains("package.blood"), "{error}");
+    fs::remove_file(directory.join("build.gradle.kts")).unwrap();
+    assert_eq!(inspect(root).unwrap().apps[0].gradle_project, None);
 }

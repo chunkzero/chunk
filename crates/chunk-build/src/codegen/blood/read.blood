@@ -1,0 +1,36 @@
+
+/// What came of a call to one of the project's functions.
+pub enum Answer {
+$answers    /// A call that wasn't made through this package.
+    Other
+}
+
+/// Reads what an `Event.Answer` holds.
+pub fn read(a: chunk.Answer) -> Answer {
+    match a.function {
+$arms        _ => .Other,
+    }
+}
+
+priv fn done(a: chunk.Answer) -> Result<(), chunk.Failure> {
+    match a.result { .Ok(_) => .Ok(()), .Err(f) => .Err(f.clone()) }
+}
+
+priv fn decoded<T: std.Json>(a: chunk.Answer) -> Result<T, chunk.Failure> {
+    match a.result {
+        .Err(f) => .Err(f.clone()),
+        .Ok(bytes) => match (try std.json.decode_bytes<T>(bytes)).ok() {
+            .Some(value) => .Ok(value),
+            // The function ran, but its deployment isn't the one this was built with.
+            .None => .Err(.Unknown { message: "The result isn't of the type this app was built with" }),
+        },
+    }
+}
+
+/// A session's configuration.
+fn config<T: std.Json>(session: chunk.Session) -> T fails { chunk.Unfit } {
+    let .Some(config) = (try std.json.decode_bytes<T>(session.config)).ok() else {
+        fail chunk.Unfit { why: "The configuration isn't of the type this app was built with" }
+    }
+    config
+}

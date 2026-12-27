@@ -69,7 +69,7 @@ fn a_pull_skips_a_world_whose_source_is_not_a_file() {
     let app = AppMetadata {
         id: "arena".into(),
         directory: "apps/arena".into(),
-        gradle_project: ":arena".into(),
+        gradle_project: Some(":arena".into()),
         domain: String::new(),
         runtime: RuntimeRequirements::default(),
         sessions: BTreeMap::default(),

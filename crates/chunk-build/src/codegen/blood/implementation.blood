@@ -1,0 +1,10 @@
+
+/// Which of the app's `implementations` a session is.
+pub enum Implementation {
+$variants}
+
+pub fn implementation(session: chunk.Session) -> Implementation fails { chunk.Unfit } {
+    match session.kind {
+$arms        _ => fail chunk.Unfit { why: "This app has no ${session.kind}" },
+    }
+}

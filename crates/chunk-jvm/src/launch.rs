@@ -2,6 +2,7 @@
 
 use crate::{Failure, aot, config::Config, memory};
 use chunk_build::VerifiedRelease;
+use chunk_contract::Program;
 use chunk_proto::sync::v1::JvmLaunch;
 use std::{
     fs,
@@ -64,16 +65,19 @@ pub(crate) fn prepare(
         .iter()
         .find(|app| app.id == launch.app)
         .ok_or_else(|| Failure::verify(format!("release {} has no app {:?}", release.id, launch.app)))?;
+    let Program::Jar { jar, .. } = &app.program else {
+        return Err(Failure::java(format!("app {:?} is a Blood app, which JVM machines can't run yet", app.id)));
+    };
     let image = java_major(&config.java_home)?;
-    if release.java_version > image {
+    if let Some(java) = release.java_version.filter(|java| *java > image) {
         return Err(Failure::java(format!(
-            "release {} needs Java {}, but this image has Java {image}",
-            release.id, release.java_version
+            "release {} needs Java {java}, but this image has Java {image}",
+            release.id
         )));
     }
     let profile = release.profiles.get(&launch.profile).map(|profile| u64::from(profile.memory_mib));
     let heap = heap_mib(memory::visible_mib(&config.proc), profile)?;
-    let jar = app_jar(directory, &app.jar)?;
+    let jar = app_jar(directory, jar)?;
     let working = tempfile::Builder::new()
         .prefix("chunk-jvm-")
         .tempdir_in(&config.work_root)

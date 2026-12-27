@@ -28,7 +28,7 @@ async fn launch_registration_is_frozen_and_only_owned_children_can_be_released()
         "Manifest-Version: 1.0\r\nClass-Path: {}\r\n\r\n",
         library_path.strip_prefix(&unpacked).unwrap().display()
     ));
-    std::fs::write(unpacked.join(&artifact.jar), &launcher).unwrap();
+    std::fs::write(unpacked.join(artifact.program.file()), &launcher).unwrap();
     artifact.sha256 = format!("{:x}", Sha256::digest(&launcher));
     let mut release = release(artifact);
     release.profiles.insert("large".into(), crate::MachineProfile { memory_mib: 1024, max_sessions: 2 });
@@ -99,7 +99,7 @@ async fn jvms_learn_the_machines_private_address_the_environments_name_and_their
     std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut artifact = crate::tests::test_app();
     let jar = manifest_jar("Manifest-Version: 1.0\r\n\r\n");
-    std::fs::write(unpacked(&directory).join(&artifact.jar), &jar).unwrap();
+    std::fs::write(unpacked(&directory).join(artifact.program.file()), &jar).unwrap();
     artifact.sha256 = format!("{:x}", Sha256::digest(&jar));
     let mut release = release(artifact);
     let store = chunk_build::assets::Store::new(directory.path().join("assets"));
@@ -133,6 +133,39 @@ async fn jvms_learn_the_machines_private_address_the_environments_name_and_their
     assert!(host.release(&id).await.unwrap());
 }
 
+#[tokio::test]
+async fn a_native_app_runs_without_java_on_the_platform_it_was_built_for() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut artifact = crate::tests::test_app();
+    let program = b"#!/bin/sh\necho \"$CHUNK_APP_ID\"\nexec sleep 60\n";
+    let native = |platform: &str| chunk_contract::Program::Native {
+        executable: "apps/bridge/program".into(),
+        platform: platform.into(),
+    };
+    artifact.program = native(&chunk_contract::platform());
+    artifact.sha256 = format!("{:x}", Sha256::digest(program));
+    let path = unpacked(&directory).join(artifact.program.file());
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, program).unwrap();
+    let mut release = release(artifact);
+    let host = host(directory.path(), "no-java".into());
+    host.configure("http://127.0.0.1:1".into()).unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    host.launch(&id, &release, "bridge", "local").unwrap().unwrap();
+    let log = host.path(&id, "jvm.log").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while std::fs::read_to_string(&log).unwrap() != "bridge\n" {
+        assert!(Instant::now() < deadline, "the app logged its ID");
+        sleep(Duration::from_millis(10)).await;
+    }
+    assert!(host.release(&id).await.unwrap());
+
+    release.apps.get_mut("bridge").unwrap().program = native("other");
+    let elsewhere = uuid::Uuid::new_v4().to_string();
+    let error = host.launch(&elsewhere, &release, "bridge", "local").err().unwrap();
+    assert!(error.to_string().contains("another platform"), "{error}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn authentication_does_not_wait_for_a_launch_reading_its_artifact() {
     let directory = tempfile::tempdir().unwrap();
@@ -143,7 +176,7 @@ async fn authentication_does_not_wait_for_a_launch_reading_its_artifact() {
     let jar = manifest_jar("Manifest-Version: 1.0\r\n\r\n");
     artifact.sha256 = format!("{:x}", Sha256::digest(&jar));
     // Reading the artifact blocks until the test writes it, as a slow disk would.
-    let path = unpacked(&directory).join(&artifact.jar);
+    let path = unpacked(&directory).join(artifact.program.file());
     assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
     let release = release(artifact);
     let host = Arc::new(host(directory.path(), java));
@@ -191,7 +224,7 @@ async fn a_jvm_whose_host_crashed_after_registration_re_attaches_by_its_launch_r
     std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut artifact = crate::tests::test_app();
     let jar = manifest_jar("Manifest-Version: 1.0\r\n\r\n");
-    std::fs::write(unpacked(&directory).join(&artifact.jar), &jar).unwrap();
+    std::fs::write(unpacked(&directory).join(artifact.program.file()), &jar).unwrap();
     artifact.sha256 = format!("{:x}", Sha256::digest(&jar));
     let release = release(artifact);
     let crashed = host(directory.path(), java.clone());
@@ -390,7 +423,7 @@ async fn a_jvm_whose_pid_cannot_be_recorded_never_starts() {
     std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut artifact = crate::tests::test_app();
     let jar = manifest_jar("Manifest-Version: 1.0\r\n\r\n");
-    std::fs::write(unpacked(&directory).join(&artifact.jar), &jar).unwrap();
+    std::fs::write(unpacked(&directory).join(artifact.program.file()), &jar).unwrap();
     artifact.sha256 = format!("{:x}", Sha256::digest(&jar));
     let host = host(directory.path(), java);
     host.configure("http://127.0.0.1:1".into()).unwrap();

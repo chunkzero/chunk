@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use chunk_contract::SessionDeclaration;
+use chunk_contract::{Program, SessionDeclaration};
 
 use super::{
     Manifest, Metadata, archive, content_digest, descriptor, directory, jars, launcher, read_jvm_descriptor, verify,
@@ -19,7 +19,10 @@ use crate::{
 pub struct ReleaseInputs {
     pub project: PathBuf,
     pub backend: PathBuf,
-    pub jvm_descriptor: PathBuf,
+    /// What Gradle built, if the project has JVM apps.
+    pub jvm_descriptor: Option<PathBuf>,
+    /// The executable of each Blood app, by app ID.
+    pub executables: BTreeMap<String, PathBuf>,
     /// Also publish the portable `.tar.gz`; `chunk dev` runs releases from their directory alone.
     pub archive: bool,
 }
@@ -41,11 +44,12 @@ pub struct Release {
 /// oversized inputs, nonportable paths and modified published content.
 pub fn publish_release(inputs: &ReleaseInputs, dist: &Path) -> io::Result<Release> {
     let project = project::inspect_inventory(&inputs.project)?;
-    let jvm = read_jvm_descriptor(&inputs.jvm_descriptor)?;
-    let descriptor_apps: BTreeMap<_, _> = jvm.apps.iter().map(|app| (app.id.as_str(), app)).collect();
-    let discovered: BTreeSet<_> = project.apps.iter().map(|app| app.id.as_str()).collect();
-    if descriptor_apps.len() != jvm.apps.len() || descriptor_apps.keys().copied().collect::<BTreeSet<_>>() != discovered
-    {
+    let jvm = inputs.jvm_descriptor.as_deref().map(read_jvm_descriptor).transpose()?;
+    let jars = jvm.as_ref().map_or(&[][..], |jvm| &jvm.apps);
+    let descriptor_apps: BTreeMap<_, _> = jars.iter().map(|app| (app.id.as_str(), app)).collect();
+    let discovered: BTreeSet<_> =
+        project.apps.iter().filter(|app| app.gradle_project.is_some()).map(|app| app.id.as_str()).collect();
+    if descriptor_apps.len() != jars.len() || descriptor_apps.keys().copied().collect::<BTreeSet<_>>() != discovered {
         return Err(io::Error::other("JVM descriptor apps must exactly match the discovered app inventory"));
     }
     let mut files = Files::new();
@@ -54,12 +58,34 @@ pub fn publish_release(inputs: &ReleaseInputs, dist: &Path) -> io::Result<Releas
         return Err(io::Error::other("compiled asset declarations no longer match the project; recompile the backend"));
     }
     assets.validate().map_err(io::Error::other)?;
-    let mut metadata =
-        Metadata { version: 4, java_version: jvm.java.version, apps: Vec::new(), profiles: BTreeMap::new(), assets };
+    let mut metadata = Metadata {
+        version: 4,
+        java_version: jvm.as_ref().map(|jvm| jvm.java.version),
+        apps: Vec::new(),
+        profiles: BTreeMap::new(),
+        assets,
+    };
     for app in &project.apps {
-        let input = descriptor_apps[app.id.as_str()];
-        let artifact = app_artifact(app, input, project.local.as_ref(), &mut files, &mut metadata.profiles)?;
-        metadata.apps.push(artifact);
+        let (program, sha256) = if let Some(input) = descriptor_apps.get(app.id.as_str()) {
+            validate_implementations(app, &input.sessions)?;
+            let bytes = executable_jar(input, &mut files)?;
+            let sha256 = content_digest(&bytes);
+            let jar = format!("apps/{}/{sha256}.jar", app.id);
+            insert(&mut files, jar.clone(), bytes)?;
+            (Program::Jar { jar, java_version: input.java_version }, sha256)
+        } else {
+            let path = inputs
+                .executables
+                .get(&app.id)
+                .ok_or_else(|| io::Error::other(format!("app {} has no executable", app.id)))?;
+            let bytes = read_limited(path, 128 * 1024 * 1024)?;
+            let sha256 = content_digest(&bytes);
+            let executable = format!("apps/{}/{sha256}", app.id);
+            insert(&mut files, executable.clone(), bytes)?;
+            (Program::Native { executable, platform: chunk_contract::platform() }, sha256)
+        };
+        let sessions = session_declarations(app, project.local.as_ref(), &mut metadata.profiles)?;
+        metadata.apps.push(chunk_contract::AppArtifact { id: app.id.clone(), program, sha256, sessions });
     }
     destination_profiles(&backend, project.local.as_ref(), &mut metadata)?;
     if let Some(compiled) = &backend.contracts.domains {
@@ -103,21 +129,15 @@ pub fn publish_release(inputs: &ReleaseInputs, dist: &Path) -> io::Result<Releas
     Ok(Release { id, directory, archive, apps: verified.apps })
 }
 
-/// Adds `app`'s JAR to `files` and declares its session types, adding the machine profiles they use to `profiles`.
-fn app_artifact(
+/// Declares `app`'s session types, adding the machine profiles they use to `profiles`.
+fn session_declarations(
     app: &project::AppMetadata,
-    input: &descriptor::App,
     local: Option<&project::LocalConfig>,
-    files: &mut Files,
     profiles: &mut BTreeMap<String, MachineProfile>,
-) -> io::Result<chunk_contract::AppArtifact> {
-    let bytes = executable_jar(input, files)?;
-    let sha256 = content_digest(&bytes);
-    let jar = format!("apps/{}/{}.jar", app.id, sha256);
-    validate_implementations(app, &input.sessions)?;
+) -> io::Result<BTreeMap<String, SessionDeclaration>> {
     let mut sessions = BTreeMap::new();
-    for id in &input.sessions {
-        let requirements = app.sessions.get(id).unwrap_or(&app.runtime);
+    for id in app.implementations() {
+        let requirements = app.sessions.get(&id).unwrap_or(&app.runtime);
         let machine_profile = requirements
             .machine_profile
             .as_ref()
@@ -133,7 +153,7 @@ fn app_artifact(
         }
         let reconnect = requirements.reconnect.unwrap_or(true);
         sessions.insert(
-            id.clone(),
+            id,
             SessionDeclaration {
                 machine_profile: machine_profile.into(),
                 capacity,
@@ -143,8 +163,7 @@ fn app_artifact(
             },
         );
     }
-    insert(files, jar.clone(), bytes)?;
-    Ok(chunk_contract::AppArtifact { id: app.id.clone(), jar, sha256, java_version: input.java_version, sessions })
+    Ok(sessions)
 }
 
 /// Returns the JAR an app's JVM runs: the bundled JAR itself, or a launcher over the thin JAR and the classpath JARs
@@ -178,9 +197,7 @@ fn assemble_launcher(main: &str, jars: impl IntoIterator<Item = Vec<u8>>, files:
 }
 
 fn validate_implementations(app: &project::AppMetadata, actual: &[String]) -> io::Result<()> {
-    let expected: BTreeSet<_> =
-        if app.sessions.is_empty() { ["default"].into() } else { app.sessions.keys().map(String::as_str).collect() };
-    if expected != actual.iter().map(String::as_str).collect() {
+    if app.implementations().into_iter().collect::<BTreeSet<_>>() != actual.iter().cloned().collect() {
         return Err(io::Error::other(format!(
             "app {} implementations must exactly match its packaged session providers",
             app.id

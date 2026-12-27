@@ -1,0 +1,294 @@
+/// The process's connections to core. `grpc` blocks while it waits, so everything here runs on threads of its own and
+/// meets the game's thread only at the `Board`: one thread follows what core wants, one reports, and `CALLERS` make
+/// the game's calls.
+namespace chunk
+
+const CALLERS: u64 = 8
+
+/// How many calls may wait for a caller.
+const MAX_CALLS: u64 = 1024
+
+/// How long core may take to answer.
+const REPLY_MS: u64 = 5000
+
+const HEALTH_NS: u64 = 3_000_000_000
+
+/// How long a stream core no longer takes reports on may go on before another one is opened next to it.
+const STUCK_NS: u64 = 5_000_000_000
+
+const MESSAGE_BYTES: u64 = 16 << 20
+
+/// What the threads and the game leave for each other.
+struct Board {
+    launch: Launch
+    endpoint: str
+    /// Counts the streams opened. `stream` is what core calls the latest.
+    streams: u64 = 0
+    stream: str = ""
+    /// What core wants, until the game takes it.
+    wanted: Option<Vec<Item>> = .None
+    /// Why core will never talk to this process again.
+    refused: Option<str> = .None
+    /// The stream the game last read `wanted` from, and what the process holds since. It is sent in full each time.
+    seen: u64 = 0
+    report: chunk.sync.v1.JvmReport = chunk.sync.v1.JvmReport {}
+    changes: u64 = 0
+    /// The last of `changes` core has.
+    heard: u64 = 0
+    health: chunk.sync.v1.JvmHealth = chunk.sync.v1.JvmHealth {}
+    ticked: u64 = 0
+    /// Counts the followers started, of which only the latest goes on.
+    follower: u64 = 0
+    answers: Vec<Answer> = []
+    closed: bool = false
+}
+
+struct Item { key: str, value: Vec<u8> }
+
+/// The game's end of the link.
+linear struct Link { board: std.sync.Shared<std.sync.Mutex<Board>>, wake: std.sync.Sink<bool>, calls: std.sync.Channel<Call> }
+
+/// Starts the threads and returns a handle on the `Link`, which plain state can hold.
+fn connect(move launch: Launch, endpoint: str) -> Option<u64>
+    needs { std.sys.Threads, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+{
+    let board: std.sync.Shared<std.sync.Mutex<Board>> = std.sync.Shared.new_mutex(Board { launch, endpoint: endpoint.clone(), follower: 1 })
+    let wake = std.sync.Channel.new<bool>(1)
+    let calls = std.sync.Channel.new<Call>(MAX_CALLS)
+    let alarm = wake.sink()
+    let started = spawn_follower(board, 1)
+    started = spawn_reporter(board, move wake) && started
+    for _ in 0..CALLERS { started = spawn_caller(board, std.sync.Channel.with_receiver(calls) { r => std.sync.Receiver.share(r) }) && started }
+    let link = Link { board: move board, wake: move alarm, calls: move calls }
+    if !started {
+        std.sys.Stdio.eprintln("Cannot start the threads that talk to core")
+        link.release()
+        return .None
+    }
+    match move std.hot.try_box_new<Link>(move link) {
+        .Ok(raw) => .Some(raw),
+        .Err(link) => {
+            link.release()
+            .None
+        }
+    }
+}
+
+fn Link.release(move l: Link) {
+    let Link { board, wake, calls } = move l
+    std.sync.Shared.release_mutex(move board)
+    std.sync.Sink.release(move wake)
+    std.sync.Channel.release(move calls)
+}
+
+/// What a thread is started with.
+linear struct Task { board: std.sync.Shared<std.sync.Mutex<Board>>, number: u64 }
+
+/// A thread's handle has to go somewhere: these run until the process ends, so nobody joins them.
+priv fn forget(move started: Result<std.sys.Thread<bool>, std.sys.Thread.SpawnError<Task>>) -> bool {
+    match move started {
+        .Ok(t) => match move std.hot.try_box_new_shared(move t) {
+            .Ok(_) => true,
+            .Err(t) => {
+                let _ = std.sys.Thread.join(move t)
+                false
+            }
+        },
+        .Err(e) => {
+            let Task { board, .. } = move e.arg
+            std.sync.Shared.release_mutex(move board)
+            false
+        }
+    }
+}
+
+priv fn spawn_follower(board: std.sync.Shared<std.sync.Mutex<Board>>, number: u64) -> bool
+    needs { std.sys.Threads, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+{
+    forget(std.sys.Thread.spawn(Task { board: std.sync.Shared.share(board), number }, { move task =>
+        let Task { board, number } = move task
+        follow(board, number)
+        std.sync.Shared.release_mutex(move board)
+        true
+    }))
+}
+
+/// A stream's updates until one of them completes what core wants.
+priv fn follow(board: std.sync.Shared<std.sync.Mutex<Board>>, number: u64) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } { provide { http.DnsLookup } {
+    let pause = MIN_PAUSE_MS
+    while current(board, number) {
+        let from = std.perf.now_ns()
+        let refused: Option<str> = try {
+            stream(board, number)?
+            .None
+        } catch { s => if s.code is .Unauthenticated { .Some("its credential: ${s.message}") } else if s.code is .PermissionDenied { .Some(s.message) } else { .None } }
+        if refused is .Some(why) {
+            std.sync.Shared.with_mutex(board) { mut b => b.refused = .Some(why.clone()) }
+            return
+        }
+        // A stream that lasted was a good one, so the next is tried soon.
+        if std.perf.now_ns() - from > 10_000_000_000 { pause = MIN_PAUSE_MS }
+        std.sys.Clock.sleep(std.time.millis(pause.to_i64()))
+        pause = std.num.min(pause * 2, MAX_PAUSE_MS)
+    }
+} }
+
+priv fn current(board: std.sync.Shared<std.sync.Mutex<Board>>, number: u64) -> bool { std.sync.Shared.with_mutex(board) { mut b => !b.closed && b.follower == number } }
+
+/// Registers and follows one stream until it ends. `PermissionDenied` stands for a registration core refused for good.
+priv fn stream(board: std.sync.Shared<std.sync.Mutex<Board>>, number: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, http.HostLookup } fails { grpc.Status } {
+    let (endpoint, token, registration) = std.sync.Shared.with_mutex(board) { mut b => (b.launch.endpoint.clone(), b.launch.token.clone(), b.registration()) }
+    let core = dial(endpoint)?
+    defer chunk.sync.v1.CoreClient.close(move core)
+    let host = match call(mut core, token, chunk.sync.v1.CallRequest { method: "chunk:register", arguments: registration }, REPLY_MS)? {
+        .Ok(bytes) => (try chunk.sync.v1.JvmRegistered.decode(bytes, LIMITS)).ok() ?? chunk.sync.v1.JvmRegistered {},
+        .Err(e) => fail if retryable(e.code) { grpc.Status.unavailable(e.message) } else { grpc.Status.permission_denied(e.message) },
+    }
+    let updates = core.subscribe_with(chunk.sync.v1.SubscribeRequest { topic: "jvm/${host.host}" }, options(token)?)?
+    let name = ""
+    let items: Vec<Item> = []
+    while updates.recv(mut core)? is .Some(u) {
+        if u.error is .Some(e) { fail grpc.Status.unavailable(e.message.clone()) }
+        if !u.stream.is_empty() { name = u.stream.clone() }
+        for e in u.upserts { if e.state is .Some(.Value(value)) { items.push(Item { key: e.key.clone(), value: value.clone() }) } }
+        if u.continued { continue }
+        let wanted = std.mem.take(mut items)
+        let goes_on = std.sync.Shared.with_mutex(board) { mut b =>
+            let mine = !b.closed && b.follower == number
+            if mine {
+                if b.stream != name {
+                    b.streams += 1
+                    b.stream = name.clone()
+                }
+                b.wanted = .Some(wanted.clone())
+            }
+            mine
+        }
+        if !goes_on { return }
+    }
+}
+
+fn Board.registration(b: Board) -> Vec<u8> {
+    chunk.sync.v1.JvmRegistration {
+        process_id: b.launch.process.clone(), generation: b.launch.generation, app: b.launch.app.clone(), profile: b.launch.profile.clone(),
+        artifact_digest: b.launch.digest.clone(), deployment: b.launch.deployment.clone(), player_endpoint: b.endpoint.clone(), protocol: java.PROTOCOL,
+    }.encode()
+}
+
+priv linear struct Reporter { board: std.sync.Shared<std.sync.Mutex<Board>>, wake: std.sync.Channel<bool> }
+
+priv fn spawn_reporter(board: std.sync.Shared<std.sync.Mutex<Board>>, move wake: std.sync.Channel<bool>) -> bool
+    needs { std.sys.Threads, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+{
+    match move std.sys.Thread.spawn(Reporter { board: std.sync.Shared.share(board), wake: move wake }, { move r =>
+        let Reporter { board, wake } = move r
+        report(board, wake)
+        std.sync.Shared.release_mutex(move board)
+        std.sync.Channel.release(move wake)
+        true
+    }) {
+        .Ok(t) => match move std.hot.try_box_new_shared(move t) {
+            .Ok(_) => true,
+            .Err(t) => std.sys.Thread.join(move t),
+        },
+        .Err(e) => {
+            let Reporter { board, wake } = move e.arg
+            std.sync.Shared.release_mutex(move board)
+            std.sync.Channel.release(move wake)
+            false
+        }
+    }
+}
+
+/// Sends what the process holds whenever that changes, and its health in between.
+priv fn report(board: std.sync.Shared<std.sync.Mutex<Board>>, wake: std.sync.Channel<bool>)
+    needs { std.sys.Threads, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+{ provide { http.DnsLookup } {
+    let line = Line { core: .None }
+    let sent_stream: u64 = 0
+    let sent_changes: u64 = 0
+    let due: u64 = 0
+    let failing: Option<u64> = .None
+    loop {
+        let now = std.perf.now_ns()
+        let next = std.sync.Shared.with_mutex(board) { mut b =>
+            // The first report on a stream has to follow the first look at what core wants.
+            let fresh = b.seen != sent_stream
+            let what = if b.closed { Next.End } else if b.seen == 0 || b.seen != b.streams || !(fresh || b.changes != sent_changes || now >= due) { Next.Wait } else { Next.Send {
+                stream: b.stream.clone(), number: b.seen, changes: b.changes,
+                bytes: chunk.sync.v1.JvmReport { complete: fresh, health: .Some(b.health_at(now)), sessions: b.report.sessions.clone(), deliveries: b.report.deliveries.clone() }.encode(),
+            } }
+            what
+        }
+        match next {
+            .End => break,
+            .Wait => (),
+            .Send { stream, number, changes, bytes } => {
+                let request = chunk.sync.v1.CallRequest { method: "chunk:report", stream, arguments: bytes }
+                if line.ask(board, request, REPLY_MS) is .Ok(_) {
+                    sent_stream = number
+                    sent_changes = changes
+                    std.sync.Shared.with_mutex(board) { mut b => b.heard = changes }
+                    due = now + HEALTH_NS
+                    failing = .None
+                    continue
+                }
+                let since = failing ?? now
+                failing = .Some(since)
+                if now - since > STUCK_NS {
+                    // Core gave the stream up, and `recv` may never notice. Whoever waits on it finds itself replaced.
+                    failing = .None
+                    let number = std.sync.Shared.with_mutex(board) { mut b =>
+                        b.follower += 1
+                        b.follower
+                    }
+                    let _ = spawn_follower(board, number)
+                }
+                std.sys.Clock.sleep(std.time.millis(250))
+            }
+        }
+        let _ = wake.recv_timeout(500_000_000)
+    }
+    Line.close(move line)
+} }
+
+enum Next { End, Wait, Send { stream: str, number: u64, changes: u64, bytes: Vec<u8> } }
+
+fn Board.health_at(b: Board, now: u64) -> chunk.sync.v1.JvmHealth {
+    chunk.sync.v1.JvmHealth { last_tick_age_millis: now.saturating_sub(b.ticked) / 1_000_000, ..b.health.clone() }
+}
+
+/// A connection for calls, opened when there is one to make and again after it broke.
+struct Line { core: Option<chunk.sync.v1.CoreClient> }
+
+fn Line.close(move l: Line) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let Line { core } = l
+    match move core {
+        .Some(core) => chunk.sync.v1.CoreClient.close(move core),
+        .None => (),
+    }
+}
+
+/// Makes one call. A failure of the connection comes back as `Unavailable`, whether or not core got the call.
+fn Line.ask(mut l: Line, board: std.sync.Shared<std.sync.Mutex<Board>>, request: chunk.sync.v1.CallRequest, timeout_ms: u64) -> Result<Vec<u8>, chunk.sync.v1.Error>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, http.HostLookup }
+{
+    let (endpoint, token) = std.sync.Shared.with_mutex(board) { mut b => (b.launch.endpoint.clone(), b.launch.token.clone()) }
+    try {
+        let core = match move std.mem.take(mut l.core) {
+            .Some(core) => core,
+            .None => dial(endpoint)?,
+        }
+        let r = try call(mut core, token, request, timeout_ms)
+        match move r {
+            .Ok(r) => {
+                if std.mem.replace(mut l.core, .Some(core)) is .Some(old) { chunk.sync.v1.CoreClient.close(move old) }
+                r
+            }
+            .Err(s) => {
+                chunk.sync.v1.CoreClient.close(move core)
+                fail s
+            }
+        }
+    } catch { s => .Err(chunk.sync.v1.Error { code: if s.code is .Unauthenticated { .Denied } else { .Unavailable }, message: s.message.clone() }) }
+}

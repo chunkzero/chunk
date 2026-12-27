@@ -1,0 +1,15 @@
+/// `chunk`: runs a bloodyhell game's sessions for core: placement, admission, moves and backend calls.
+Package {
+    name: "chunk",
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio],
+    deps: [
+        Dep { name: "bloodyhell" },
+        Dep { name: "java", caps: [.Net, .Random] },
+        Dep { name: "java.wire" },
+        Dep { name: "mc" },
+        Dep { name: "chunk.sync", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+        Dep { name: "grpc", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+        Dep { name: "proto", source: .Blood, caps: [] },
+    ],
+}

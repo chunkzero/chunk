@@ -176,6 +176,47 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # Compiles `blood/` and the Blood example. Nothing may upload or cache what this generates from Minecraft's data:
+  # everyone can read a public repository's artifacts and caches, and Mojang doesn't allow redistributing it.
+  blood:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BLOOD_URL: https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz
+      BLOOD_SHA256: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install --no-self-update --profile minimal
+      - uses: ./.github/actions/rust-cache
+        with:
+          key: cli
+          save: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter chunk-monorepo
+      - run: node scripts/install-typescript.mjs
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - name: Install Blood
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/blood.tar.gz" "$BLOOD_URL"
+          echo "$BLOOD_SHA256  $RUNNER_TEMP/blood.tar.gz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/blood"
+          tar xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - run: cargo build -p chunk-cli
+      - run: target/debug/chunk build examples/blood
+
   typescript:
     needs: changes
     if: needs.changes.outputs.management == 'true'
@@ -238,7 +279,7 @@ jobs:
   # One result for the whole workflow, in which a skipped job passes.
   check:
     if: always()
-    needs: [changes, checks, clippy, rust, jvm, typescript, jvm-image, image]
+    needs: [changes, checks, clippy, rust, jvm, blood, typescript, jvm-image, image]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

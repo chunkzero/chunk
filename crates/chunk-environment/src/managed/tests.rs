@@ -322,7 +322,13 @@ fn publish(root: &Path, status: u8) -> std::path::PathBuf {
     });
     let jvm_descriptor = root.join("artifacts.json");
     fs::write(&jvm_descriptor, descriptor.to_string()).unwrap();
-    let inputs = chunk_build::ReleaseInputs { project, backend, jvm_descriptor, archive: true };
+    let inputs = chunk_build::ReleaseInputs {
+        project,
+        backend,
+        jvm_descriptor: Some(jvm_descriptor),
+        executables: BTreeMap::new(),
+        archive: true,
+    };
     chunk_build::publish_release(&inputs, &root.join("dist")).unwrap().archive.unwrap()
 }
 

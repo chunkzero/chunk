@@ -1,11 +1,13 @@
-use std::{io, path::PathBuf, time::Instant};
+use std::{collections::BTreeMap, io, path::PathBuf, time::Instant};
 
 use chunk_build::{JavaRuntime, Release, ReleaseInputs, assets::Store, project::ProjectMetadata};
 use chunk_contract::AssetRevision;
 use tokio_util::sync::CancellationToken;
 
+mod blood;
 mod gradle;
 mod output;
+mod process;
 pub(crate) mod progress;
 
 use progress::{Event, Phase, Progress};
@@ -41,7 +43,8 @@ pub(crate) enum BuildMode {
 
 pub(crate) struct Built {
     pub release: Release,
-    pub java: JavaRuntime,
+    /// The Java its JVM apps run on, if it has any.
+    pub java: Option<JavaRuntime>,
     /// The asset revision built from the project's sources, written to `asset_store`.
     pub assets: AssetRevision,
     pub asset_store: PathBuf,
@@ -69,12 +72,7 @@ pub(crate) async fn run(options: Options) -> io::Result<()> {
     chunk_service::run(|stop| async move {
         let project = prepare(&options)?;
         cliclack::log::info("Building application release…")?;
-        let progress = Progress::new(|event| {
-            if let Event::Started(Phase::Toolchain) = event {
-                let _ = cliclack::log::step(format!("{}…", Phase::Toolchain.detail()));
-            }
-        });
-        let built = execute(&project, BuildMode::Release, stop, progress).await?;
+        let built = execute(&project, BuildMode::Release, stop, Progress::downloads()).await?;
         warn_irreversible(&project.root.join(".chunk/build/backend/contract.json"))?;
         let release = built.release.archive.as_ref().unwrap_or(&built.release.directory);
         cliclack::log::success(format!(
@@ -103,15 +101,34 @@ pub(crate) async fn execute(
     }
     let started = Instant::now();
     progress.emit(Event::Started(Phase::Compile));
-    gradle::run(&project.root, &std::env::current_exe()?, mode, project.frozen, &stop, &progress).await?;
+    let backend = project.root.join(".chunk/build/backend");
+    let (jvm, blood): (Vec<_>, Vec<_>) = project.metadata.apps.iter().partition(|app| app.gradle_project.is_some());
+    if jvm.is_empty() {
+        let (root, backend, frozen) = (project.root.clone(), backend.clone(), project.frozen);
+        tokio::task::spawn_blocking(move || chunk_build::compile_with(&root, &backend, frozen))
+            .await
+            .map_err(io::Error::other)??;
+    } else {
+        gradle::run(&project.root, &std::env::current_exe()?, mode, project.frozen, &stop, &progress).await?;
+    }
     progress.emit(Event::Finished(Phase::Compile, started.elapsed()));
+    let mut executables = BTreeMap::new();
+    if !blood.is_empty() {
+        cancelled(&stop)?;
+        let bloodyhell = blood::bloodyhell(&stop, &progress).await?;
+        let started = Instant::now();
+        progress.emit(Event::Started(Phase::Blood));
+        executables = blood::run(&project.root, &backend, bloodyhell, &blood, mode, &stop, &progress).await?;
+        progress.emit(Event::Finished(Phase::Blood, started.elapsed()));
+    }
     cancelled(&stop)?;
     let started = Instant::now();
     progress.emit(Event::Started(Phase::Release));
     let inputs = ReleaseInputs {
         project: project.root.clone(),
-        backend: project.root.join(".chunk/build/backend"),
-        jvm_descriptor: project.root.join(".chunk/build/jvm/artifacts.json"),
+        backend,
+        jvm_descriptor: (!jvm.is_empty()).then(|| project.root.join(".chunk/build/jvm/artifacts.json")),
+        executables,
         archive: mode == BuildMode::Release,
     };
     let output = project.output.clone();
@@ -120,12 +137,18 @@ pub(crate) async fn execute(
         BuildMode::Dev => project.root.join(".chunk/local/assets"),
     };
     let built = tokio::task::spawn_blocking(move || {
-        let descriptor = chunk_build::read_jvm_descriptor(&inputs.jvm_descriptor).map_err(|error| {
-            io::Error::new(error.kind(), format!("Gradle JVM descriptor {}: {error}", inputs.jvm_descriptor.display()))
-        })?;
+        let java = match &inputs.jvm_descriptor {
+            Some(path) => {
+                let descriptor = chunk_build::read_jvm_descriptor(path).map_err(|error| {
+                    io::Error::new(error.kind(), format!("Gradle JVM descriptor {}: {error}", path.display()))
+                })?;
+                Some(descriptor.java)
+            }
+            None => None,
+        };
         let release = chunk_build::publish_release(&inputs, &output)?;
         let assets = chunk_build::assets::build_revision(&inputs.project, &Store::new(&asset_store))?;
-        Ok::<_, io::Error>(Built { release, java: descriptor.java, assets, asset_store })
+        Ok::<_, io::Error>(Built { release, java, assets, asset_store })
     })
     .await
     .map_err(io::Error::other)??;

@@ -1,0 +1,350 @@
+/// The sessions of a process and the players core sends to them. Core says what it wants, all of it each time, and
+/// `turn` brings the process closer to that.
+namespace chunk
+
+const MAX_SESSIONS: u64 = 256
+
+const MAX_GUESTS: u64 = 4096
+
+/// How many players to remember the generation of.
+const MAX_FENCE: u64 = 65536
+
+/// How long a player's place waits for its session to start, and then for the player.
+const WAIT_NS: u64 = 30_000_000_000
+
+const CONNECT_NS: u64 = 60_000_000_000
+
+/// How long the gateway has to say who a login is.
+const ANSWER_NS: u64 = 5_000_000_000
+
+const FAILURE_CHARS: u64 = 512
+
+pub struct Rooms<G: Discard> {
+    desk: u64
+    environment: str
+    assets: str
+    /// What core wanted last.
+    sessions: Map<str, chunk.sync.v1.JvmSession> = Map.new()
+    deliveries: Map<str, chunk.sync.v1.JvmDelivery> = Map.new()
+    rooms: Map<str, Room> = Map.new()
+    games: Vec<G> = []
+    /// Where in `games` a session's is.
+    slots: Map<str, u64> = Map.new()
+    /// By operation.
+    guests: Map<str, Guest> = Map.new()
+    /// The operation behind a login, and later the player.
+    seats: Map<bloodyhell.EntityId, str> = Map.new()
+    worlds: Map<bloodyhell.WorldId, str> = Map.new()
+    /// The latest generation each player came with, so that an older one can't come back.
+    fence: Map<str, (u64, u64)> = Map.new()
+    asked: Map<bloodyhell.EntityId, (i32, u64)> = Map.new()
+    /// Core wants the process to end.
+    stopping: bool = false
+}
+
+struct Room {
+    type_name: str
+    capacity: u32
+    phase: chunk.sync.v1.JvmSessionPhase
+    failure: str = ""
+}
+
+/// A player core sent, from before they connect until core has heard that they are gone.
+struct Guest {
+    session: str
+    generation: chunk.sync.v1.Position
+    id: str
+    name: str
+    skin: bloodyhell.Skin
+    /// `Unspecified` while their session hasn't started.
+    phase: chunk.sync.v1.JvmDeliveryPhase = .Unspecified
+    secret: Vec<u8> = []
+    player: Option<bloodyhell.EntityId> = .None
+    /// When `phase` changed.
+    since: u64
+    /// The report that first said `Closed`.
+    told: u64 = 0
+}
+
+fn Guest.live(g: Guest) -> bool { !(g.phase is .Closed | .Unspecified) }
+
+fn Guest.enter(mut g: Guest, phase: chunk.sync.v1.JvmDeliveryPhase) {
+    g.phase = phase
+    g.since = std.perf.now_ns()
+}
+
+/// Takes in a new list of what core wants.
+fn Rooms.want<G>(mut r: Rooms<G>, items: Vec<Item>) {
+    r.sessions = Map.new()
+    r.deliveries = Map.new()
+    for i in items {
+        if i.key == "stop" { r.stopping = true }
+        if after(i.key, "session/") is .Some(id) {
+            if (try chunk.sync.v1.JvmSession.decode(i.value, LIMITS)).ok() is .Some(session) { r.sessions.insert(id, session) }
+        }
+        if after(i.key, "delivery/") is .Some(id) {
+            if (try chunk.sync.v1.JvmDelivery.decode(i.value, LIMITS)).ok() is .Some(delivery) { r.deliveries.insert(id, delivery) }
+        }
+    }
+}
+
+priv fn after(key: str, prefix: str) -> Option<str> {
+    if key.starts_with(prefix) { .Some(key[prefix.len()..key.len()].clone()) } else { .None }
+}
+
+/// Starts and ends sessions, and expects and lets go of players, as far as that is possible now. `heard` is the last
+/// report core has.
+fn Rooms.turn<G: Game + bloodyhell.Game>(mut r: Rooms<G>, mut s: bloodyhell.Server, heard: u64) needs { std.sys.Random, std.sys.Stdio } {
+    for id in r.sessions.keys() {
+        let ending = r.stopping || (if r.sessions.get_view(id) is .Some(session) { session.finish } else { true })
+        match r.phase(id) {
+            .None => if r.sessions.lookup(id) is .Some(session) { r.start(mut s, id, session) },
+            .Some(.Ready) if ending => r.finish(mut s, id),
+            _ => (),
+        }
+    }
+    for id in r.rooms.keys() {
+        let wanted = r.sessions.contains(id)
+        match r.phase(id) {
+            .Some(.Ready) if !wanted => r.finish(mut s, id),
+            .Some(.Ending) => r.clear_away(mut s, id),
+            .Some(.Ended | .Failed) if !wanted => { let _ = r.rooms.remove(id) }
+            _ => (),
+        }
+    }
+    for op in r.deliveries.keys() {
+        if r.guests.contains(op) || r.guests.len() >= MAX_GUESTS { continue }
+        if r.deliveries.lookup(op) is .Some(d) { r.guests.insert(op.clone(), guest(d)) }
+    }
+    let now = std.perf.now_ns()
+    for op in r.guests.keys() {
+        let .Some(g) = r.guests.get_view(op) else { continue }
+        let (phase, since, told, player, session) = (g.phase, g.since, g.told, g.player, g.session.clone())
+        let wanted = if r.deliveries.get_view(op) is .Some(d) { !d.withdraw && !r.stopping } else { false }
+        let waited = now.saturating_sub(since)
+        let gone = if player is .Some(p) { !s.players.contains(p) && !s.logins.contains(p) } else { false }
+        match phase {
+            .Closed => if !r.deliveries.contains(op) && told != 0 && told <= heard { let _ = r.guests.remove(op) },
+            // Who leaves before they were in the game does so without a `Quit`.
+            _ if gone => if player is .Some(p) { r.part(p) },
+            _ if !wanted => r.dismiss(mut s, op),
+            .Unspecified => match r.phase(session) {
+                .Some(.Ready) => r.expect(op),
+                .None if waited < WAIT_NS => (),
+                _ => r.dismiss(mut s, op),
+            },
+            .Prepared => if waited > CONNECT_NS { r.dismiss(mut s, op) },
+            _ => (),
+        }
+    }
+    for (login, (_, at)) in r.asked.entries() {
+        if !s.logins.contains(login) { let _ = r.asked.remove(login) } else if now.saturating_sub(at) > ANSWER_NS { r.reject(mut s, login) }
+    }
+}
+
+fn Rooms.phase<G>(r: Rooms<G>, id: str) -> Option<chunk.sync.v1.JvmSessionPhase> {
+    if r.rooms.get_view(id) is .Some(room) { .Some(room.phase) } else { .None }
+}
+
+priv fn Rooms.start<G: Game + bloodyhell.Game>(mut r: Rooms<G>, mut s: bloodyhell.Server, id: str, session: chunk.sync.v1.JvmSession) needs { std.sys.Stdio } {
+    let room = Room { type_name: session.session_type.clone(), capacity: session.capacity, phase: .Ended }
+    if session.finish || r.stopping {
+        r.rooms.insert(id.clone(), room)
+        return
+    }
+    let kind = session.session_type.split("/")
+    let c = Session {
+        id: id.clone(), kind: if kind.len() == 2 { kind[1].clone() } else { "" }, capacity: session.capacity,
+        config: if session.configuration_json.is_empty() { std.bytes.of_str("{}") } else { session.configuration_json.clone() },
+        environment: r.environment.clone(), desk: r.desk,
+    }
+    let failure = if r.games.len() >= MAX_SESSIONS { "The process runs $MAX_SESSIONS sessions already" } else {
+        try {
+            let g = Game.open<G>(mut s, c)?
+            r.slots.insert(id.clone(), r.games.len())
+            r.games.push(g)
+            ""
+        } catch { Unfit { why } => if why.is_empty() { "The game refused to start" } else { why } }
+    }
+    r.own(s, id)
+    room.phase = if failure.is_empty() { .Ready } else { .Failed }
+    if !failure.is_empty() {
+        std.sys.Stdio.eprintln("Session $id of ${session.session_type} can't start: $failure")
+        r.remove_worlds(mut s, id)
+        room.failure = failure[0..failure.floor_char_boundary(std.num.min(failure.len(), FAILURE_CHARS))].clone()
+    }
+    r.rooms.insert(id.clone(), room)
+}
+
+/// Lets nobody else in and sends those who are there away. The session goes once they have left.
+fn Rooms.finish<G: Game + bloodyhell.Game>(mut r: Rooms<G>, mut s: bloodyhell.Server, id: str) {
+    let _ = r.rooms.modify(id) { room => room.phase = .Ending }
+    r.tell(mut s, id, .Ending)
+    for op in r.guests.keys() { if r.guests.get_view(op) is .Some(g) && g.session == id { r.dismiss(mut s, op) } }
+    r.clear_away(mut s, id)
+}
+
+priv fn Rooms.clear_away<G>(mut r: Rooms<G>, mut s: bloodyhell.Server, id: str) {
+    for g in r.guests.values_view() { if g.session == id && g.live() { return } }
+    if r.slots.remove(id) is .Some(i) {
+        let _ = try r.games.remove(i)
+        for other in r.slots.keys() { let _ = r.slots.modify(other) { n => if n > i { n -= 1 } } }
+    }
+    r.remove_worlds(mut s, id)
+    let _ = r.rooms.modify(id) { room => room.phase = .Ended }
+}
+
+/// Worlds that show another's chunks have to go before it, whichever order they were added in.
+priv fn Rooms.remove_worlds<G>(mut r: Rooms<G>, mut s: bloodyhell.Server, id: str) {
+    let mine = [w for w in r.worlds.keys() if r.worlds.get_view(w) is .Some(of) && of == id]
+    for _ in 0..mine.len() { for w in mine { let _ = s.remove_world(w) } }
+    for w in mine { let _ = r.worlds.remove(w) }
+}
+
+/// Worlds nobody owned yet are this session's, because only its code just ran.
+fn Rooms.own<G>(mut r: Rooms<G>, s: bloodyhell.Server, id: str) {
+    for w in s.worlds.keys_view() { if !r.worlds.contains(w) { r.worlds.insert(w, id.clone()) } }
+}
+
+fn Rooms.tell<G: Game>(mut r: Rooms<G>, mut s: bloodyhell.Server, id: str, e: Event) {
+    let .Some(i) = r.slots.lookup(id) else { return }
+    Game.heard<G>(mut r.games[i], mut s, e)
+    r.own(s, id)
+}
+
+priv fn guest(d: chunk.sync.v1.JvmDelivery) -> Guest {
+    let who = d.player.clone() ?? chunk.sync.v1.PlayerIdentity {}
+    let skin = bloodyhell.Skin {}
+    for c in who.claims {
+        if c.key != "minecraft:profile" { continue }
+        let profile = (try chunk.minecraft.v1.Profile.decode(c.value, LIMITS)).ok() ?? chunk.minecraft.v1.Profile {}
+        for p in profile.properties { if p.name == "textures" { skin = bloodyhell.Skin { textures: p.value.clone(), signature: p.signature.clone() ?? "" } } }
+    }
+    Guest { session: d.session.clone(), generation: d.generation.clone() ?? chunk.sync.v1.Position {}, id: who.player_id.clone(), name: who.display_name.clone(), skin, since: std.perf.now_ns() }
+}
+
+/// Keeps a place for a player and makes the secret their gateway has to show.
+priv fn Rooms.expect<G>(mut r: Rooms<G>, op: str) needs { std.sys.Random } {
+    let secret = random(32)
+    let _ = r.guests.modify(op) { g =>
+        g.secret = secret.clone()
+        g.enter(.Prepared)
+    }
+}
+
+/// Ends a player's stay. Those who are connected are gone once the server says so.
+fn Rooms.dismiss<G>(mut r: Rooms<G>, mut s: bloodyhell.Server, op: str) {
+    let .Some(g) = r.guests.get_view(op) else { return }
+    if g.phase is .Withdrawing | .Closed { return }
+    let player = g.player
+    let _ = r.guests.modify(op) { g =>
+        g.secret = []
+        g.enter(if player.is_some() { .Withdrawing } else { .Closed })
+    }
+    let .Some(p) = player else { return }
+    if s.players.contains(p) { s.kick(p, mc.Text.of("This session has ended")) } else { s.turn_away(p, mc.Text.of("This session has ended")) }
+}
+
+/// Asks a login which player of core's it is.
+fn Rooms.question<G>(mut r: Rooms<G>, mut s: bloodyhell.Server, login: bloodyhell.EntityId) {
+    s.delay(login)
+    let question = java.ask(mut s, login, "chunk:delivery", [])
+    r.asked.insert(login, (question, std.perf.now_ns()))
+}
+
+fn Rooms.reject<G>(mut r: Rooms<G>, mut s: bloodyhell.Server, login: bloodyhell.EntityId) {
+    let _ = r.asked.remove(login)
+    s.turn_away(login, mc.Text.of("Delivery rejected"))
+}
+
+/// Lets a login in as the player it has the secret for.
+fn Rooms.admit<G>(mut r: Rooms<G>, mut s: bloodyhell.Server, login: bloodyhell.EntityId, data: [u8]) -> bool {
+    let .Ok(setup) = try chunk.sync.v1.PlayerSetup.decode(data, proto.Options { max_message_bytes: 4096, max_unknown_bytes: 1024 }) else { return false }
+    let .Some(g) = r.guests.get_cloned(setup.operation_id) else { return false }
+    if !(g.phase is .Prepared) || !(r.phase(g.session) is .Some(.Ready)) || !std.crypto.ct_eq(g.secret, setup.capability) { return false }
+    let .Ok(uuid) = try std.Uuid.parse(g.id) else { return false }
+    let generation = (g.generation.epoch, g.generation.revision)
+    if r.fence.get_view(g.id) is .Some(last) && !newer(generation, (last.0, last.1)) { return false }
+    let same = false
+    let _ = s.logins.modify(login) { l =>
+        same = l.name == g.name
+        if same {
+            l.uuid = uuid
+            l.skin = g.skin.clone()
+            l.verified = true
+        }
+    }
+    if !same { return false }
+    if r.fence.len() >= MAX_FENCE {
+        let here = [x.id.clone() for x in r.guests.values_view()]
+        for id in r.fence.keys() { if !here.contains(id) { let _ = r.fence.remove(id) } }
+    }
+    r.fence.insert(g.id.clone(), generation)
+    r.seats.insert(login, setup.operation_id.clone())
+    let _ = r.guests.modify(setup.operation_id) { g =>
+        g.player = .Some(login)
+        g.secret = []
+        g.enter(.Attached)
+    }
+    s.admit(login)
+    true
+}
+
+priv fn newer(a: (u64, u64), b: (u64, u64)) -> bool { a.0 > b.0 || (a.0 == b.0 && a.1 > b.1) }
+
+/// Their client has confirmed where it is.
+fn Rooms.arrive<G>(mut r: Rooms<G>, player: bloodyhell.EntityId) {
+    let .Some(op) = r.seats.lookup(player) else { return }
+    let _ = r.guests.modify(op) { g => if g.phase is .Attached { g.enter(.Arrived) } }
+}
+
+fn Rooms.part<G>(mut r: Rooms<G>, player: bloodyhell.EntityId) {
+    let .Some(op) = r.seats.remove(player) else { return }
+    let _ = r.guests.modify(op) { g =>
+        g.secret = []
+        g.enter(.Closed)
+    }
+}
+
+fn Rooms.room_of<G>(r: Rooms<G>, player: bloodyhell.EntityId) -> Option<str> {
+    let op = r.seats.get_view(player)?
+    .Some(r.guests.get_view(op)?.session.clone())
+}
+
+/// What core gets to know. `number` is the report's.
+fn Rooms.report<G>(mut r: Rooms<G>, number: u64) -> chunk.sync.v1.JvmReport {
+    let deliveries: Vec<chunk.sync.v1.JvmDeliveryStatus> = []
+    let prepared: Map<str, u32> = Map.new()
+    let attached: Map<str, u32> = Map.new()
+    for op in r.guests.keys() {
+        let _ = r.guests.modify(op) { g =>
+            if g.phase is .Closed && g.told == 0 { g.told = number }
+            if g.phase is .Prepared { prepared.insert(g.session.clone(), (prepared.lookup(g.session) ?? 0) + 1) }
+            if g.live() && !(g.phase is .Prepared) { attached.insert(g.session.clone(), (attached.lookup(g.session) ?? 0) + 1) }
+            if !(g.phase is .Unspecified) {
+                deliveries.push(chunk.sync.v1.JvmDeliveryStatus {
+                    operation_id: op.clone(), generation: .Some(g.generation.clone()), phase: g.phase, capability: g.secret.clone(),
+                })
+            }
+        }
+    }
+    let sessions = [chunk.sync.v1.JvmSessionStatus {
+        id: x.0.clone(), session_type: x.1.type_name.clone(), capacity: x.1.capacity, phase: x.1.phase, failure: x.1.failure.clone(),
+        prepared: prepared.lookup(x.0) ?? 0, attached: attached.lookup(x.0) ?? 0,
+    } for x in r.rooms.entries()]
+    chunk.sync.v1.JvmReport { sessions, deliveries }
+}
+
+/// Tells each `Session` who is in it.
+fn Rooms.seat<G>(r: Rooms<G>, s: bloodyhell.Server) {
+    let players: Map<str, Vec<bloodyhell.EntityId>> = Map.new()
+    for id in r.slots.keys() { players.insert(id.clone(), []) }
+    for g in r.guests.values_view() { if g.player is .Some(p) && s.players.contains(p) && g.phase is .Attached | .Arrived { let _ = players.modify(g.session) { all => all.push(p) } } }
+    std.hot.with_box_mut<Desk, ()>(r.desk, { mut d => d.players = players.clone() })
+}
+
+/// Who core knows a player as.
+fn Rooms.identity<G>(r: Rooms<G>, player: bloodyhell.EntityId) -> Option<str> {
+    let op = r.seats.get_view(player)?
+    .Some(r.guests.get_view(op)?.id.clone())
+}

@@ -240,7 +240,7 @@ impl<'a> Session<'a> {
         let (deadline, summary) = match change {
             Change::Unchanged => return Ok("no changes".into()),
             Change::Backend => (None, "backend only; existing sessions stay pinned".to_owned()),
-            Change::Jvm => (Some(drain), format!("JVM change; earlier releases drain within {}s", drain.as_secs())),
+            Change::Jvm => (Some(drain), format!("app change; earlier releases drain within {}s", drain.as_secs())),
         };
         let id = staged.release.id.clone();
         let resumed =

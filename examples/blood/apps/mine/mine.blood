@@ -1,0 +1,62 @@
+/// Solid rock that pays a coin or more for each block.
+namespace mine
+
+@derive(bloodyhell.Arg)
+enum Command {
+    /// Goes back to the lobby.
+    Leave
+}
+
+pub struct Game { session: chunk.Session, rock: bloodyhell.WorldId, block: mc.Block, pay: i64 }
+
+impl chunk.Game for Game {
+    fn open(mut s: bloodyhell.Server, session: chunk.Session) -> Game fails { chunk.Unfit } {
+        let .Quarry { config } = backend.apps.mine.implementation(session)?
+        let block = match config.block { .Stone => mc.block.STONE, .Deepslate => mc.block.DEEPSLATE }
+        Game { session: session.clone(), rock: s.add_world(bloodyhell.World {}), block, pay: config.pay }
+    }
+
+    fn heard(mut g: Game, mut s: bloodyhell.Server, e: chunk.Event) {
+        match e {
+            .Answer { answer } => match backend.read(answer) {
+                .SharedCoinsEarn { result } => {
+                    let text = match result { .Ok(coins) => "$coins coins", .Err(f) => "That block paid nothing: ${f.message()}" }
+                    if answer.player is .Some(player) { s.show_action_bar([player], mc.Text.of(text)) }
+                }
+                _ => (),
+            },
+            .Stays { player, why } => s.say([player], mc.Text.of(why)),
+            _ => (),
+        }
+    }
+}
+
+impl bloodyhell.Game for Game {
+    fn commands(_g: Game) -> bloodyhell.Shape { bloodyhell.commands<Command>() }
+
+    fn on(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+        match e {
+            .Join { player } => {
+                s.set_slot(player, 0, bloodyhell.Stack { item: mc.item.IRON_PICKAXE, count: 1 })
+                s.spawn(player, g.rock, mc.Pos.new(0.5, -48.0, 0.5))
+            }
+            .NeedChunk { world, at } => {
+                let c = bloodyhell.Chunk.blank()
+                for y in 0..16i32 { for x in 0..16i32 { for z in 0..16i32 { c.set(x, y, z, g.block) } } }
+                s.set_chunk(world, at, c)
+            }
+            .Break { player, .. } => backend.shared.coins.earn(g.session, .Some(player), .{ amount: g.pay }),
+            .Place { .. } => return .Deny,
+            .Command { player, line } => {
+                if s.parse<Command>(player, line) is .Some(.Leave) {
+                    g.session.move_player(player, backend.apps.lobby.destinations.MAIN)
+                }
+                return .Deny
+            }
+            _ => (),
+        }
+        .Allow
+    }
+}
+
+impl java.Tap for Game {}

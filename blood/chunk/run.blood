@@ -1,0 +1,208 @@
+/// The process around the sessions: a bloodyhell server for Java players, and the link to core.
+namespace chunk
+
+/// Everything that outlives a turn. All of it is plain data; the link's threads are behind a handle.
+struct App<G: Discard> {
+    server: bloodyhell.Server
+    java: java.Front
+    rooms: Rooms<G>
+    link: u64
+    /// The last report, to tell whether there is something new.
+    reported: Vec<u8> = []
+    changes: u64 = 0
+    heard: u64 = 0
+    /// What the process ends with.
+    exit: Option<u8> = .None
+}
+
+/// Ports a system gives out by itself. We can't have it choose, because `std.sys.Net` can't say which one it chose.
+const FIRST_PORT: u16 = 49152
+
+const PORTS: u64 = 16384
+
+const TRIES: u64 = 64
+
+/// Runs the app's sessions until core stops the process. `chunk` writes the `main` that calls this.
+pub fn run<G: Game + bloodyhell.Game + java.Tap + std.Storable>() -> u8 needs { std.sys.Host, std.sys.Threads } {
+    let .Some(app) = start<G>() else { return 1 }
+    loop {
+        if app.exit is .Some(code) { return code }
+        app.turn()
+    }
+}
+
+priv fn start<G: Game + bloodyhell.Game + java.Tap + std.Storable>() -> Option<App<G>> needs { std.sys.Host, std.sys.Threads } {
+    let launch = Launch.read() catch {
+        Missing { name } => {
+            std.sys.Stdio.eprintln("$name is missing. Start this app with `chunk dev`")
+            return .None
+        }
+    }
+    let .Some(front) = listen(launch.address) else { return .None }
+    let endpoint = front.options.at.text()
+    let desk = std.hot.box_new(Desk {})
+    let rooms = Rooms<G> { desk, environment: launch.environment.clone(), assets: launch.assets.clone() }
+    let link = connect(launch, endpoint)?
+    .Some(App<G> { server: bloodyhell.Server.new(), java: front, rooms, link })
+}
+
+priv fn listen(address: str) -> Option<java.Front> needs { std.sys.Net, std.sys.Random, std.sys.Stdio } {
+    let at = std.sys.SocketAddr.parse_ip(address, 0) catch {
+        _ => {
+            std.sys.Stdio.eprintln("CHUNK_PLAYER_ADDRESS is no address: $address")
+            return .None
+        }
+    }
+    let why = ""
+    for _ in 0..TRIES {
+        let port = FIRST_PORT + (std.bytes.load_u32_le(random(4), 0).to_u64() % PORTS).to_u16()
+        // The gateway has checked who connects, and is near enough that compressing would only cost time.
+        let options = java.Options { at: at.with_port(port), max_players: 65536, compress_from: .None, limits: java.Limits { per_address: 65536 } }
+        try { return .Some(java.open(options)?) } catch { std.sys.IoError { kind, .. } => why = kind.message() }
+    }
+    std.sys.Stdio.eprintln("Cannot listen on $address: $why")
+    .None
+}
+
+priv fn App.turn<G: Game + bloodyhell.Game + java.Tap>(mut a: App<G>) needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    a.java.receive(mut a.server, mut a.rooms)
+    a.hear()
+    a.rooms.turn(mut a.server, a.heard)
+    a.rooms.seat(a.server)
+    a.server.tick(mut a.rooms)
+    a.ask()
+    a.tell()
+    a.java.flush(a.server, mut a.rooms)
+    a.server.clear()
+    if a.rooms.stopping && a.rooms.games.is_empty() && a.exit is .None {
+        // The last report went out if core has it. Core ends the process itself if that takes too long.
+        if a.heard >= a.changes {
+            std.hot.with_box<Link, ()>(a.link, { l => std.sync.Shared.with_mutex(l.board) { mut b => b.closed = true } })
+            a.java.close()
+            a.exit = .Some(0)
+            return
+        }
+    }
+    std.sys.Clock.sleep(a.server.rest())
+}
+
+/// Takes what the link has for the sessions.
+priv fn App.hear<G: Game + bloodyhell.Game>(mut a: App<G>) needs { std.sys.Stdio } {
+    let (wanted, answers, refused, heard) = std.hot.with_box<Link, (Option<Vec<Item>>, Vec<Answer>, Option<str>, u64)>(a.link, { l =>
+        std.sync.Shared.with_mutex(l.board) { mut b =>
+            b.ticked = std.perf.now_ns()
+            if b.wanted.is_some() { b.seen = b.streams }
+            (std.mem.take(mut b.wanted), std.mem.take(mut b.answers), b.refused.clone(), b.heard)
+        }
+    })
+    a.heard = heard
+    if refused is .Some(why) {
+        std.sys.Stdio.eprintln("Core refused this process: $why")
+        a.exit = .Some(1)
+    }
+    if wanted is .Some(items) { a.rooms.want(items) }
+    for answer in answers {
+        let refusal: Option<str> = if answer.moved { moved(answer.result) } else { Option.None }
+        if !answer.moved { a.rooms.tell(mut a.server, answer.session, .Answer { answer: answer.clone() }) } else if refusal is .Some(why) && answer.player is .Some(player) {
+            a.rooms.tell(mut a.server, answer.session, .Stays { player, why })
+        }
+    }
+}
+
+priv fn moved(result: Result<Vec<u8>, Failure>) -> Option<str> {
+    match result {
+        .Err(.Unknown { .. }) => .None,
+        .Err(f) => .Some(f.message()),
+        .Ok(bytes) => match refusal(bytes) {
+            .Unspecified => .None,
+            .Offline => .Some("The player has left"),
+            .Stale => .Some("The player is still arriving or already moving"),
+            .Full => .Some("The destination is full"),
+            .UnknownDestination => .Some("There is no such destination"),
+            .Unknown(_) => .Some("Core refused"),
+        },
+    }
+}
+
+/// Sends off what the sessions asked for.
+priv fn App.ask<G: Game + bloodyhell.Game>(mut a: App<G>) needs { std.sys.Fs, std.sys.Stdio } {
+    let (wishes, lines) = std.hot.with_box_mut<Desk, (Vec<(CallId, str, Wish)>, Vec<str>)>(a.rooms.desk, { mut d =>
+        (std.mem.take(mut d.wishes), std.mem.take(mut d.lines))
+    })
+    for line in lines { let _ = try std.sys.Stdio.write_out("$line\n") }
+    for (id, session, wish) in wishes {
+        match wish {
+            .End => if a.rooms.phase(session) is .Some(.Ready) { a.rooms.finish(mut a.server, session) },
+            .Read { path } => {
+                let bytes: Result<Vec<u8>, str> = .Err("There is no such asset")
+                for part in ["app/", "shared/", ""] {
+                    try {
+                        bytes = .Ok(std.sys.Fs.read("${a.rooms.assets}/$part$path")?)
+                        break
+                    } catch {
+                        std.sys.IoError { kind: .NotFound, .. } => (),
+                        std.sys.IoError { kind, .. } => bytes = .Err(kind.message()),
+                    }
+                }
+                a.rooms.tell(mut a.server, session, .File { path: path.clone(), bytes })
+            }
+            .Call { kind, player, function, arguments } => {
+                let caller: Option<str> = if player is .Some(p) { a.rooms.identity(p) } else { .Some("") }
+                let function = function.clone()
+                let session = session.clone()
+                // Without its player, core would take the call for one the session makes for itself.
+                let .Some(caller) = caller else {
+                    let result: Result<Vec<u8>, Failure> = .Err(.Refused { message: "The player isn't here" })
+                    a.rooms.tell(mut a.server, session, .Answer { answer: Answer { call: id, player, function, result, session: session.clone(), moved: false } })
+                    continue
+                }
+                a.send(Call { id, session, player, caller, kind: kind.clone(), method: function, arguments: std.bytes.of_str(arguments), until: std.perf.now_ns() + if kind is .Action { ACTION_NS } else { CALL_NS } })
+            }
+            .Move { player, to } => {
+                let .Some(op) = a.rooms.seats.lookup(player) else { continue }
+                let .Some(g) = a.rooms.guests.get_view(op) else { continue }
+                let generation = g.generation.clone()
+                let demand = chunk.sync.v1.SessionDemand { key: to.key.clone(), session_type: to.session.clone(), machine_profile: to.profile.clone() }
+                let arguments = chunk.sync.v1.JvmMove { delivery: op, generation: .Some(generation), destination: .Some(demand) }.encode()
+                a.send(Call { id, session: session.clone(), player: .Some(player), caller: "", kind: .Move, method: "chunk:move", arguments, until: std.perf.now_ns() + CALL_NS })
+            }
+        }
+    }
+}
+
+priv fn App.send<G>(a: App<G>, move c: Call) {
+    std.hot.with_box<Link, ()>(a.link, { l =>
+        if l.calls.try_send(c.clone()) is .Err(_) {
+            let result: Result<Vec<u8>, Failure> = .Err(.Unavailable { message: "This app has $MAX_CALLS calls waiting already" })
+            std.sync.Shared.with_mutex(l.board) { mut b =>
+                b.answers.push(Answer { call: c.id, player: c.player, function: c.method.clone(), result: result.clone(), session: c.session.clone(), moved: c.kind is .Move })
+            }
+        }
+    })
+}
+
+/// Lets the reporter know if something changed.
+priv fn App.tell<G>(mut a: App<G>) {
+    let report = a.rooms.report(a.changes + 1)
+    let bytes = report.encode()
+    let new = a.changes == 0 || bytes != a.reported
+    if new {
+        a.changes += 1
+        a.reported = bytes
+    }
+    let changes = a.changes
+    let health = chunk.sync.v1.JvmHealth {
+        ready: !a.rooms.stopping, draining: a.rooms.stopping, tick_count: a.server.ticks,
+        sessions: a.rooms.games.len().to_u32(), players: a.server.players.len().to_u32(),
+    }
+    std.hot.with_box<Link, ()>(a.link, { l =>
+        std.sync.Shared.with_mutex(l.board) { mut b =>
+            b.health = health.clone()
+            if new {
+                b.report = report.clone()
+                b.changes = changes
+            }
+        }
+        if new { let _ = l.wake.try_send(true) }
+    })
+}
