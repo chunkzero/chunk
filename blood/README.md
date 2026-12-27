@@ -5,7 +5,7 @@ An app can be a [Blood](https://github.com/anomalyco/blood) program on
 executable: no JVM, no Gradle. A project can have both kinds, and players move between them without reconnecting.
 [`examples/blood`](../examples/blood/README.md) is a small one to run.
 
-Blood apps run under `chunk dev`. [What doesn't work yet](#what-doesnt-work-yet) lists the rest.
+[What doesn't work yet](#what-doesnt-work-yet) lists what JVM apps can do and these can't.
 
 | Directory        | Package      | Contents                                                                    |
 | ---------------- | ------------ | --------------------------------------------------------------------------- |
@@ -111,11 +111,18 @@ fn heard(mut g: Game, mut s: bloodyhell.Server, e: chunk.Event) {
 [Minecraft EULA](https://www.minecraft.net/en-us/eula) applies to you.** Don't publish the server or what is generated
 from it, for example in a build cache others can read.
 
-Everything Blood compiles besides your apps is in `.chunk/blood/`, which each build brings up to date. An executable
-runs only on the system and architecture it was built on, so a release with Blood apps does too.
+Everything Blood compiles besides your apps is in `.chunk/blood/`, which each build brings up to date.
 
 On a change, `chunk dev` starts the new release beside the old one, as it does for JVM apps: new players go to it, and
 the old process ends once it is empty or after `--drain-seconds`.
+
+## Deploying
+
+`chunk deploy` works as for JVM apps, and a release can have both kinds. An executable runs on one platform only:
+`chunk dev` builds for the machine it runs on, while `chunk build` and `chunk deploy` build for `linux-x86_64`, whatever
+machine you are on. When your install's machines are ARM, pass `--platform linux-aarch64`; a machine that gets the wrong
+one refuses to start it and says which to build. Release builds link with the Zig that Chunk already downloads for
+backend code, against glibc 2.34. x86 machines need AVX2.
 
 ## When a session crashes
 
@@ -128,12 +135,12 @@ using them, and prefer functions that answer an `Option` or declare `fails`.
 
 ## What doesn't work yet
 
-- **Deploying.** Management refuses a release with a Blood app, because its machines only have Java.
 - **Changing code in a running session.** `chunk dev` replaces the process instead.
 - **Watching queries.** An app can ask again, but isn't told of changes.
 - **Session methods**, which the build refuses to declare for a Blood app.
 - **Generated variables** of `chunk.toml`'s `[vars]`.
-- **A memory limit.** A profile's `memory_mib` counts when sessions are placed, but nothing holds a process to it.
+- **A memory limit in `chunk dev`.** There a profile's `memory_mib` counts when sessions are placed, but nothing holds a
+  process to it. A deployed app's machine has that much memory and no more.
 - **Different commands in one process.** Players of every session see the commands of the first one that started, which
   is the same list unless `Game.commands` depends on the session. The tab list shows everyone in the process.
 - **Bedrock players.** The gateway speaks Java Edition only.

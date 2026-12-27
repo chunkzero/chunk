@@ -216,6 +216,7 @@ jobs:
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
       - run: cargo build -p chunk-cli
       - run: target/debug/chunk build examples/blood
+      - run: target/debug/chunk build examples/blood --platform linux-aarch64
 
   typescript:
     needs: changes

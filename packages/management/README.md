@@ -90,7 +90,7 @@ core loads and reports as `DEPLOYMENT_STATE_ACTIVE` or `DEPLOYMENT_STATE_FAILED`
 pack the release's `release.json` declares, or the call fails with `FAILED_PRECONDITION`; `Promote`, `Rollback` and
 forks carry the revision along with the release. `Deploy`, `Promote`, `Rollback` and JVM capacity requests refuse a
 release with `FAILED_PRECONDITION` when there is no JVM image for it: `CHUNK_JVM_IMAGE` is unset, or `release.json` has
-no integer `java_version` from 1 to 1000.
+no integer `java_version` from 1 to 1000. A release of only Blood apps names no Java and runs in the image for Java 25.
 
 ## Assets
 

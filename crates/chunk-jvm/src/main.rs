@@ -11,6 +11,7 @@ mod launch;
 mod memory;
 mod supervise;
 
+use chunk_contract::Program;
 use chunk_proto::sync::v1::{JvmLaunch, jvm_launch::Aot};
 use config::Config;
 use rustix::process::Signal;
@@ -83,13 +84,13 @@ fn signals() -> std::io::Result<mpsc::UnboundedReceiver<Signal>> {
 pub(crate) async fn run(config: Config, mut signals: mpsc::UnboundedReceiver<Signal>) -> Result<i32, Failure> {
     let core = fetch::Core::new(&config)?;
     let boot = uuid::Uuid::new_v4().to_string();
-    let mut jvm = tokio::select! {
-        jvm = prepare(&config, &core, &boot) => jvm?,
+    let mut app = tokio::select! {
+        app = prepare(&config, &core, &boot) => app?,
         () = stopped(&mut signals) => return Ok(0),
     };
-    let exit = supervise::run(&mut jvm.command, &mut signals, config.stop_grace).await;
-    if let aot::Plan::Record(directory) = &jvm.aot {
-        aot::finish(&core, &boot, &jvm, directory.path(), matches!(exit, Ok(0)), &mut signals).await;
+    let exit = supervise::run(&mut app.command, &mut signals, config.stop_grace).await;
+    if let (aot::Plan::Record(directory), Some(create)) = (&app.aot, app.create) {
+        aot::finish(&core, &boot, create, directory.path(), matches!(exit, Ok(0)), &mut signals).await;
     }
     exit
 }
@@ -106,7 +107,7 @@ async fn stopped(signals: &mut mpsc::UnboundedReceiver<Signal>) {
 }
 
 /// Launches this host's boot `boot`. A failure once core asked for an AOT cache recording tells core no cache comes.
-async fn prepare(config: &Config, core: &fetch::Core, boot: &str) -> Result<launch::Jvm, Failure> {
+async fn prepare(config: &Config, core: &fetch::Core, boot: &str) -> Result<launch::App, Failure> {
     let player_address = match config.player_address {
         Some(address) => address,
         None => address::detect(config).await?,
@@ -127,7 +128,7 @@ async fn install(
     launch: &JvmLaunch,
     cache: &cache::Cache,
     player_address: std::net::IpAddr,
-) -> Result<launch::Jvm, Failure> {
+) -> Result<launch::App, Failure> {
     cross_check(config, launch)?;
     tracing::info!(host = %config.host, release = %launch.release_id, app = %launch.app, profile = %launch.profile, "core named the launch");
     let directory = cache.directory(&launch.release_id)?;
@@ -148,8 +149,16 @@ async fn install(
         release
     };
     let assets = assets::prepare(core, boot, launch, cache).await?;
-    let visible = memory::visible_mib(&config.proc);
-    let aot = aot::Plan::prepare(core, boot, launch, cache, &config.work_root, visible, config.cpus).await?;
+    let aot = if matches!(launch::app(&release, launch)?.program, Program::Jar { .. }) {
+        let visible = memory::visible_mib(&config.proc);
+        aot::Plan::prepare(core, boot, launch, cache, &config.work_root, visible, config.cpus).await?
+    } else {
+        // Core asks without knowing that the app isn't Java.
+        if matches!(launch.aot, Some(Aot::Record(_))) {
+            aot::abandon(core, boot).await;
+        }
+        aot::Plan::None
+    };
     launch::prepare(config, launch, &release, &directory, &assets, player_address, aot)
 }
 

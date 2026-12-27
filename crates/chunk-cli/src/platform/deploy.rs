@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
 use super::{EnvironmentArgs, Session, api_error, assets, resources::request_id, secrets};
-use crate::building::{self, BuildMode, progress::Progress};
+use crate::building::{self, BuildMode, Platform, progress::Progress};
 
 #[derive(clap::Args)]
 pub(crate) struct Options {
@@ -31,6 +31,9 @@ pub(crate) struct Options {
     /// Stop the deployments this one replaces at once, disconnecting their players, instead of draining them.
     #[arg(long)]
     stop_previous: bool,
+    /// What the environment's machines are, for the release's Blood apps. JVM apps run on either.
+    #[arg(long, value_enum, default_value_t)]
+    platform: Platform,
 }
 
 #[derive(clap::Args)]
@@ -58,7 +61,12 @@ pub(super) async fn run(options: Options) -> io::Result<()> {
     let session = Session::open()?;
     let (project, environment) = session.environment(&options.environment).await?;
     chunk_service::run(|stop| async move {
-        let local = building::prepare(&building::Options { project: options.path, output: None, frozen: false })?;
+        let local = building::prepare(&building::Options {
+            project: options.path,
+            output: None,
+            frozen: false,
+            platform: options.platform,
+        })?;
         cliclack::log::info("Building application release…")?;
         let built = building::execute(&local, BuildMode::Release, stop.clone(), Progress::downloads()).await?;
         let client = &session.client;

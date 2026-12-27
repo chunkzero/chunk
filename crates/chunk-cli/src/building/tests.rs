@@ -64,7 +64,8 @@ impl Fixture {
     }
 
     fn project(&self) -> Project {
-        prepare(&Options { project: self.root.clone(), output: None, frozen: false }).unwrap()
+        prepare(&Options { project: self.root.clone(), output: None, frozen: false, platform: Platform::default() })
+            .unwrap()
     }
 }
 
@@ -107,6 +108,7 @@ async fn project_build_packages_only_after_the_requested_gradle_task_finishes() 
         project: fixture.root.clone(),
         output: Some("target/consumer-releases".into()),
         frozen: false,
+        platform: Platform::default(),
     })
     .unwrap();
     assert_eq!(explicit.output, std::env::current_dir().unwrap().join("target/consumer-releases"));
@@ -114,7 +116,8 @@ async fn project_build_packages_only_after_the_requested_gradle_task_finishes() 
         prepare(&Options {
             project: fixture.root.clone(),
             output: Some(fixture.root.join(".chunk/build")),
-            frozen: false
+            frozen: false,
+            platform: Platform::default()
         })
         .is_err()
     );
@@ -125,7 +128,7 @@ async fn invalid_metadata_wrapper_failure_and_missing_descriptors_do_not_publish
     let fixture = Fixture::new();
     fs::write(fixture.root.join("chunk.toml"), "domains=[]").unwrap();
     assert!(
-        prepare(&Options { project: fixture.root.clone(), output: None, frozen: false })
+        prepare(&Options { project: fixture.root.clone(), output: None, frozen: false, platform: Platform::default() })
             .err()
             .unwrap()
             .to_string()

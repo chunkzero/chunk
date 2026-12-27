@@ -23,11 +23,44 @@ pub(crate) struct Options {
     /// Fail instead of recording additive schema changes in server/migrations/, for CI.
     #[arg(long)]
     pub frozen: bool,
+    /// What the machines that run the release's Blood apps are. JVM apps run on either.
+    #[arg(long, value_enum, default_value_t)]
+    pub platform: Platform,
+}
+
+/// A platform to build Blood apps for.
+#[derive(Clone, Copy, Default, clap::ValueEnum)]
+pub(crate) enum Platform {
+    #[default]
+    #[value(name = "linux-x86_64")]
+    X86_64,
+    #[value(name = "linux-aarch64")]
+    Aarch64,
+}
+
+impl Platform {
+    /// Its name in a release, as [`chunk_contract::platform`] gives a machine's own.
+    fn name(self) -> &'static str {
+        match self {
+            Self::X86_64 => "linux-x86_64",
+            Self::Aarch64 => "linux-aarch64",
+        }
+    }
+
+    /// Its name for Blood.
+    fn target(self) -> &'static str {
+        match self {
+            Self::X86_64 => "x86_64-unknown-linux-gnu",
+            Self::Aarch64 => "aarch64-unknown-linux-gnu",
+        }
+    }
 }
 
 pub(crate) struct Project {
     pub root: PathBuf,
     pub frozen: bool,
+    /// What release builds make Blood apps for; `chunk dev` makes them for this machine.
+    pub platform: Platform,
     pub metadata: ProjectMetadata,
     pub output: PathBuf,
 }
@@ -59,13 +92,13 @@ pub(crate) fn prepare(options: &Options) -> io::Result<Project> {
             return Err(io::Error::other("release output must be separate from project sources and build outputs"));
         }
     }
-    Ok(Project { frozen: options.frozen, ..inspect(root, output)? })
+    Ok(Project { frozen: options.frozen, platform: options.platform, ..inspect(root, output)? })
 }
 
 /// Inspects the project at canonical `root`, whose releases publish into `output`.
 pub(crate) fn inspect(root: PathBuf, output: PathBuf) -> io::Result<Project> {
     let metadata = chunk_build::project::inspect(&root)?;
-    Ok(Project { root, frozen: false, metadata, output })
+    Ok(Project { root, frozen: false, platform: Platform::default(), metadata, output })
 }
 
 pub(crate) async fn run(options: Options) -> io::Result<()> {
@@ -118,7 +151,8 @@ pub(crate) async fn execute(
         let bloodyhell = blood::bloodyhell(&stop, &progress).await?;
         let started = Instant::now();
         progress.emit(Event::Started(Phase::Blood));
-        executables = blood::run(&project.root, &backend, bloodyhell, &blood, mode, &stop, &progress).await?;
+        let target = (mode == BuildMode::Release).then(|| project.platform.target());
+        executables = blood::run(&project.root, &backend, bloodyhell, &blood, target, &stop, &progress).await?;
         progress.emit(Event::Finished(Phase::Blood, started.elapsed()));
     }
     cancelled(&stop)?;
@@ -129,6 +163,10 @@ pub(crate) async fn execute(
         backend,
         jvm_descriptor: (!jvm.is_empty()).then(|| project.root.join(".chunk/build/jvm/artifacts.json")),
         executables,
+        platform: match mode {
+            BuildMode::Release => project.platform.name().into(),
+            BuildMode::Dev => chunk_contract::platform(),
+        },
         archive: mode == BuildMode::Release,
     };
     let output = project.output.clone();

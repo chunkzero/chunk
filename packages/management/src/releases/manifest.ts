@@ -9,7 +9,7 @@ import { type ArchiveLimits, scanArchive } from "./archive.ts";
  */
 export interface ReleaseManifest {
   id: string;
-  /** The Java version every app in the release runs on; undefined when release.json declares none management can use. */
+  /** The Java version of the image its apps run in; undefined when release.json declares none management can use. */
   java_version: number | undefined;
   apps: { id: string; sessions: Record<string, { machine_profile: string; capacity: number }> }[];
   profiles: Record<string, { memory_mib: number; max_sessions: number }>;
@@ -20,6 +20,8 @@ export interface ReleaseManifest {
 const manifestPath = "release.json";
 const maxManifestBytes = 16 * 1024 * 1024;
 const manifestVersion = 4;
+/** The image of a release without JVM apps, whose release.json names no Java: any would do, so the one Chunk needs. */
+const nativeJavaVersion = 25;
 
 /**
  * Checks a stored archive in one pass: its size and digest against the declaration, its tar structure within
@@ -84,12 +86,16 @@ function readManifest(bytes: Uint8Array): ReleaseManifest | string {
   if (!Array.isArray(value.apps)) return "has no apps";
   const apps: ReleaseManifest["apps"] = [];
   const appIds = new Set<string>();
+  let allNative = value.apps.length > 0;
   for (const app of value.apps as unknown[]) {
     if (!isRecord(app) || !isName(app.id, namePattern)) return "has an invalid app";
     const appId = app.id;
     if (appIds.has(appId)) return `lists app ${appId} twice`;
     appIds.add(appId);
-    if (app.executable !== undefined) return `has app ${appId}, a Blood app, which only chunk dev runs so far`;
+    if (app.executable === undefined) allNative = false;
+    else if (typeof app.platform !== "string" || !app.platform.startsWith("linux-")) {
+      return `has app ${appId}, which was built for ${JSON.stringify(app.platform)}, but machines run Linux`;
+    }
     if (!isRecord(app.sessions)) return `has no sessions for ${appId}`;
     const sessions: [string, ReleaseManifest["apps"][number]["sessions"][string]][] = [];
     for (const [name, session] of Object.entries(app.sessions)) {
@@ -109,7 +115,8 @@ function readManifest(bytes: Uint8Array): ReleaseManifest | string {
   } catch (error) {
     return `has invalid assets: ${(error as Error).message}`;
   }
-  const java_version = isJavaVersion(value.java_version) ? value.java_version : undefined;
+  const declared = value.java_version ?? (allNative ? nativeJavaVersion : undefined);
+  const java_version = isJavaVersion(declared) ? declared : undefined;
   return { id: value.id, java_version, apps, profiles: Object.fromEntries(profiles), assets };
 }
 

@@ -1,12 +1,13 @@
 //! The Blood side of a project: its apps are packages of a Blood workspace at the project's root, and everything of
 //! Chunk's and bloodyhell's they depend on is written to `.chunk/blood`.
 
-use std::{collections::BTreeMap, fs, io, path::Path};
+use std::{collections::BTreeMap, ffi::OsString, fs, io, path::Path};
 
 use crate::{
     codegen,
     project::{AppMetadata, inspect_inventory},
     publication::{Files, collect},
+    scriptc::Toolchain,
     sdk::write_changed,
 };
 
@@ -75,6 +76,31 @@ pub fn materialize(root: &Path, contract: &Path, bloodyhell: &Path) -> io::Resul
         write_changed(&directory.join(name), bytes)?;
     }
     Ok(())
+}
+
+/// The environment in which `blood build --target` can link for other platforms than this one, with `clang` as the
+/// compiler and the Zig that `toolchain` has for backend code as the linker.
+/// # Errors
+/// Fails when the script that picks between them can't be written to the project at `root`.
+pub fn release_compiler(
+    root: &Path,
+    toolchain: &Toolchain,
+    clang: OsString,
+) -> io::Result<[(&'static str, OsString); 5]> {
+    let script = root.join(".chunk/build/blood-cc.sh");
+    write_changed(&script, include_bytes!("blood/cc.sh"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755))?;
+    }
+    Ok([
+        ("BLOOD_CC", script.into()),
+        ("CHUNK_CLANG", clang),
+        ("CHUNK_ZIG", toolchain.path("zig/zig").into()),
+        ("ZIG_GLOBAL_CACHE_DIR", toolchain.path("cache/zig").into()),
+        ("ZIG_LOCAL_CACHE_DIR", toolchain.path("cache/zig-local").into()),
+    ])
 }
 
 fn workspace(path: &Path) -> io::Result<()> {

@@ -7,23 +7,23 @@ use std::{
     time::Instant,
 };
 
-use chunk_build::{blood, project::AppMetadata};
+use chunk_build::{blood, project::AppMetadata, scriptc::Toolchain};
 use process_wrap::tokio::CommandWrap;
 use tokio_util::sync::CancellationToken;
 
-use super::BuildMode;
 use super::progress::{Event, Phase, Progress};
 
 /// Names a bloodyhell checkout to build with instead of the pinned one, for working on both.
 const CHECKOUT: &str = "CHUNK_BLOODYHELL";
 
-/// Builds each of `apps`, Blood packages of the project at `root`, and returns their executables by app ID.
+/// Builds each of `apps`, Blood packages of the project at `root`, and returns their executables by app ID: optimized
+/// for `target`, or quickly for this machine.
 pub(super) async fn run(
     root: &Path,
     backend: &Path,
     bloodyhell: PathBuf,
     apps: &[&AppMetadata],
-    mode: BuildMode,
+    target: Option<&str>,
     stop: &CancellationToken,
     progress: &Progress,
 ) -> io::Result<BTreeMap<String, PathBuf>> {
@@ -38,14 +38,26 @@ pub(super) async fn run(
     super::process::run("blood pkg fetch", command(root, compiler(), ["pkg", "fetch"]), stop, progress).await?;
     let output = root.join(".chunk/build/blood");
     std::fs::create_dir_all(&output)?;
+    let linking = match target {
+        Some(_) => {
+            let toolchain = Toolchain::cached()?.ok_or_else(|| io::Error::other("scriptc's toolchain is missing"))?;
+            let clang = std::env::var_os("BLOOD_CC").unwrap_or_else(|| "clang".into());
+            Vec::from(blood::release_compiler(root, &toolchain, clang)?)
+        }
+        None => Vec::new(),
+    };
     let mut executables = BTreeMap::new();
     // One at a time: a build ends any other in the same workspace.
     for app in apps {
         let (entry, executable) = (blood::entry(app), output.join(&app.id));
-        let kind = if mode == BuildMode::Release { "--release" } else { "--dev" };
-        let arguments = ["build".as_ref(), entry.as_ref(), kind.as_ref(), "-o".as_ref(), executable.as_os_str()];
-        super::process::run(&format!("blood build {entry}"), command(root, compiler(), arguments), stop, progress)
-            .await?;
+        let mut arguments: Vec<&OsStr> = vec!["build".as_ref(), entry.as_ref(), "-o".as_ref(), executable.as_ref()];
+        match target {
+            Some(target) => arguments.extend(["--release", "--target", target].map(OsStr::new)),
+            None => arguments.push("--dev".as_ref()),
+        }
+        let mut build = command(root, compiler(), arguments);
+        build.command_mut().envs(linking.iter().map(|(name, value)| (name, value)));
+        super::process::run(&format!("blood build {entry}"), build, stop, progress).await?;
         executables.insert(app.id.clone(), executable);
     }
     Ok(executables)

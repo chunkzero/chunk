@@ -28,12 +28,11 @@ const CHUNK: usize = 256;
 /// A one-app release archive, as `chunk build` publishes it, and its release ID.
 static RELEASE: LazyLock<(Vec<u8>, String)> = LazyLock::new(|| {
     let root = tempfile::tempdir().unwrap();
-    let archive = publish(root.path());
-    let id = archive.file_name().unwrap().to_str().unwrap().trim_end_matches(".tar.gz").to_owned();
-    (fs::read(archive).unwrap(), id)
+    publish(root.path(), None)
 });
 
-fn publish(root: &Path) -> PathBuf {
+/// Publishes a release of a JVM app, or of a Blood app that is `executable`.
+fn publish(root: &Path, executable: Option<(&str, &str)>) -> (Vec<u8>, String) {
     let (project, backend) = (root.join("project"), root.join("backend"));
     fs::create_dir_all(project.join("apps/lobby")).unwrap();
     fs::create_dir_all(&backend).unwrap();
@@ -44,7 +43,8 @@ fn publish(root: &Path) -> PathBuf {
     )
     .unwrap();
     fs::write(project.join("apps/lobby/app.ts"), "export default defineApp({id:'lobby'});").unwrap();
-    fs::write(project.join("apps/lobby/build.gradle.kts"), "").unwrap();
+    let build = if executable.is_some() { "package.blood" } else { "build.gradle.kts" };
+    fs::write(project.join("apps/lobby").join(build), "").unwrap();
     fs::write(backend.join("backend.wasm"), b"\0asm\x01\0\0\0").unwrap();
     fs::write(backend.join("contract.json"), r#"{"contract_version":3,"tables":{},"functions":{"status":{"kind":"query","visibility":"public","export":"status","arguments":{"type":"null"},"result":{"type":"integer"}}},"domains":{"version":1,"scopes":{"":{"parent":null},"lobby":{"parent":""}},"apps":{"lobby":"lobby"},"hooks":{}}}"#).unwrap();
     let mut jar = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -62,14 +62,22 @@ fn publish(root: &Path) -> PathBuf {
     });
     let jvm_descriptor = root.join("artifacts.json");
     fs::write(&jvm_descriptor, descriptor.to_string()).unwrap();
-    let inputs = chunk_build::ReleaseInputs {
+    let mut inputs = chunk_build::ReleaseInputs {
         project,
         backend,
         jvm_descriptor: Some(jvm_descriptor),
         executables: BTreeMap::new(),
+        platform: chunk_contract::platform(),
         archive: true,
     };
-    chunk_build::publish_release(&inputs, &root.join("dist")).unwrap().archive.unwrap()
+    if let Some((script, platform)) = executable {
+        fs::write(root.join("lobby"), script).unwrap();
+        inputs.jvm_descriptor = None;
+        inputs.executables.insert("lobby".into(), root.join("lobby"));
+        inputs.platform = platform.into();
+    }
+    let release = chunk_build::publish_release(&inputs, &root.join("dist")).unwrap();
+    (fs::read(release.archive.unwrap()).unwrap(), release.id)
 }
 
 /// How the fake core answers.
@@ -87,6 +95,8 @@ struct Script {
     stall: bool,
     /// What the launch says about the AOT cache.
     aot: Option<Aot>,
+    /// What it serves instead of [`RELEASE`].
+    release: Option<(Vec<u8>, String)>,
 }
 
 /// The AOT cache the fake core keeps.
@@ -113,8 +123,12 @@ struct FakeCore {
 }
 
 impl FakeCore {
+    fn release(&self) -> &(Vec<u8>, String) {
+        self.script.release.as_ref().unwrap_or_else(|| &RELEASE)
+    }
+
     fn launch(&self) -> JvmLaunch {
-        let (archive, id) = &*RELEASE;
+        let (archive, id) = self.release();
         JvmLaunch {
             deployment: "deployment-1".into(),
             release_id: id.clone(),
@@ -170,7 +184,7 @@ impl core_server::Core for Served {
                     std::future::pending::<()>().await;
                 }
                 let read = JvmArchiveRead::decode(request.arguments.as_slice()).unwrap();
-                let mut archive = RELEASE.0.clone();
+                let mut archive = core.release().0.clone();
                 archive.resize(archive.len() + core.script.extra, 0);
                 let start = usize::try_from(read.offset).unwrap();
                 let data = archive[start..archive.len().min(start + CHUNK)].to_vec();
@@ -426,6 +440,25 @@ async fn a_release_newer_than_the_images_java_is_refused() {
     fs::write(machine.path("java/release"), "JAVA_VERSION=\"21.0.4\"\n").unwrap();
     let (exit, _) = machine.run(Script::default()).await;
     assert_eq!(exit, Err(78));
+    assert!(!machine.path("java/bin/java.args").exists());
+}
+
+/// Core doesn't know that an app isn't Java, so it may ask for a recording.
+#[tokio::test]
+async fn a_blood_app_runs_as_itself_on_the_platform_it_was_built_for() {
+    let machine = Machine::new();
+    let ran = machine.path("ran");
+    let source = format!("#!/bin/sh\necho \"$CHUNK_APP_ID $CHUNK_PROCESS_TOKEN\" > '{}'\nexit 7\n", ran.display());
+    for (name, platform, expected) in
+        [("this", chunk_contract::platform(), Ok(7)), ("other", "linux-other".to_owned(), Err(78))]
+    {
+        let release = publish(&machine.path(name), Some((&source, &platform)));
+        let script = Script { release: Some(release), aot: Some(Aot::Record(JvmAotRecord {})), ..Script::default() };
+        let (exit, core) = machine.run(script).await;
+        assert_eq!(exit, expected);
+        assert!(core.abandoned.load(Ordering::SeqCst));
+    }
+    assert_eq!(fs::read_to_string(ran).unwrap().trim(), format!("lobby {CREDENTIAL}"));
     assert!(!machine.path("java/bin/java.args").exists());
 }
 
