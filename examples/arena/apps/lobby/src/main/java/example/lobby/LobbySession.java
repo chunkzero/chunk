@@ -4,9 +4,9 @@ import com.chunkzero.chunk.backend.api.PlayerId;
 import com.chunkzero.chunk.generated.BackendClient;
 import com.chunkzero.chunk.generated.BackendTypes.Shared.Stats.MineResult;
 import com.chunkzero.chunk.generated.Worlds;
-import com.chunkzero.chunk.multistom.Session;
-import com.chunkzero.chunk.multistom.SessionScope;
-import com.chunkzero.chunk.multistom.assets.Assets;
+import com.chunkzero.chunk.minestom.Session;
+import com.chunkzero.chunk.minestom.SessionScope;
+import com.chunkzero.chunk.minestom.assets.Assets;
 
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;

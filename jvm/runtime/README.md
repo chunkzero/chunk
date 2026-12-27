@@ -7,12 +7,11 @@ Minestom or Kotlin dependency.
 
 Apps use it together with an engine adapter:
 
-| Module                                    | Artifact                               | Contents                                                                |
-| ----------------------------------------- | -------------------------------------- | ----------------------------------------------------------------------- |
-| `jvm/runtime`                             | `com.chunkzero.chunk:runtime`          | `ChunkProcess`, the session, method and component contracts             |
-| [`jvm/multistom`](../multistom/README.md) | `com.chunkzero.chunk:multistom`        | The session API and its runtime on the multistom Minestom fork          |
-| `jvm/multistom-kotlin`                    | `com.chunkzero.chunk:multistom-kotlin` | Coroutine adapters, covered in the multistom README                     |
-| [`jvm/minestom`](../minestom/README.md)   | `com.chunkzero.chunk:minestom`         | Login handling for apps running their own sessions on upstream Minestom |
+| Module                                  | Artifact                              | Contents                                                                                          |
+| --------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `jvm/runtime`                           | `com.chunkzero.chunk:runtime`         | `ChunkProcess`, the session, method and component contracts                                       |
+| [`jvm/minestom`](../minestom/README.md) | `com.chunkzero.chunk:minestom`        | The session API and its runtime on Minestom, and `ChunkLogin` for apps running their own sessions |
+| `jvm/minestom-kotlin`                   | `com.chunkzero.chunk:minestom-kotlin` | Coroutine adapters, covered in the minestom README                                                |
 
 The [Gradle plugin](../gradle-plugin/README.md) adds the right one to each app.
 
@@ -23,7 +22,7 @@ Every app is an executable JAR whose `main` connects, starts the engine, reports
 ```java
 public static void main(String[] args) throws Exception {
     try (var chunk = ChunkProcess.connect();
-            var minestom = ChunkMinestom.attach(chunk, ServerProcess.create())) {
+            var minestom = ChunkMinestom.attach(chunk, MinecraftServer.init())) {
         // Process-wide setup, such as Minestom commands, goes here.
         minestom.start();
         chunk.ready();
@@ -50,7 +49,7 @@ single-use capability the JVM issued for that player's delivery.
 
 ## Running your own sessions
 
-The `multistom` module decides what a session is: a `Session` with its own scope in a shared Minestom process. An engine
+The `minestom` module decides what a session is: a `Session` with its own scope in a shared Minestom server. An engine
 adapter, or an app that wants other isolation, can instead implement `SessionHandler` and pass it to `chunk.host(...)`.
 The returned `ChunkSessions` keeps the accounting core relies on, whatever a session is:
 
@@ -111,7 +110,7 @@ The app build's contracts are engine-neutral, so a handler can use them too:
   components, given `BackendSession` and any types marked `@Component.Supplied`; close it when the session ends, and
   close the registry when the process stops.
 
-[`minestom`](../minestom/README.md) handles the login side for upstream Minestom.
+[`ChunkLogin`](../minestom/README.md#running-your-own-sessions) handles the login side for Minestom.
 
 ## Launch configuration
 

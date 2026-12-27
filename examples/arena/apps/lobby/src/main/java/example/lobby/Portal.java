@@ -1,7 +1,7 @@
 package example.lobby;
 
 import com.chunkzero.chunk.generated.Destinations;
-import com.chunkzero.chunk.multistom.SessionScope;
+import com.chunkzero.chunk.minestom.SessionScope;
 import com.chunkzero.chunk.runtime.MoveResult;
 
 import net.kyori.adventure.sound.Sound;
@@ -34,7 +34,7 @@ final class Portal {
     private static final Pos LABEL = new Pos(0.5, 66.4, 11.5, 180, 0);
 
     static void showLabel(SessionScope scope, Instance instance) {
-        var label = new Entity(scope.getProcess(), EntityType.TEXT_DISPLAY);
+        var label = new Entity(EntityType.TEXT_DISPLAY);
         label.editEntityMeta(
                 TextDisplayMeta.class,
                 meta ->

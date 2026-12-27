@@ -2,11 +2,11 @@ package com.chunkzero.chunk.example.lobby
 
 import com.chunkzero.chunk.example.ExampleSessions
 import com.chunkzero.chunk.example.LobbySession
-import com.chunkzero.chunk.multistom.ChunkMinestom
+import com.chunkzero.chunk.minestom.ChunkMinestom
 import com.chunkzero.chunk.runtime.ChunkProcess
 import com.chunkzero.chunk.runtime.SessionProvider
 import com.chunkzero.chunk.runtime.SessionType
-import net.minestom.server.ServerProcess
+import net.minestom.server.MinecraftServer
 
 @SessionType("default")
 class LobbySessions : SessionProvider<LobbySession> {
@@ -15,9 +15,8 @@ class LobbySessions : SessionProvider<LobbySession> {
 
 fun main() {
     ChunkProcess.connect().use { chunk ->
-        val server = ServerProcess.create()
-        ExampleSessions.register(server)
-        ChunkMinestom.attach(chunk, server).use { minestom ->
+        ChunkMinestom.attach(chunk, MinecraftServer.init()).use { minestom ->
+            ExampleSessions.register()
             minestom.start()
             chunk.ready()
             chunk.awaitShutdown()

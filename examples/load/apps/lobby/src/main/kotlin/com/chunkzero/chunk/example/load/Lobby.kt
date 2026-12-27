@@ -2,16 +2,16 @@ package com.chunkzero.chunk.example.load
 
 import com.chunkzero.chunk.example.load.generated.BackendTypes
 import com.chunkzero.chunk.example.load.generated.CoroutineBackendClient
-import com.chunkzero.chunk.multistom.ChunkMinestom
-import com.chunkzero.chunk.multistom.CoroutineSession
-import com.chunkzero.chunk.multistom.SessionScope
-import com.chunkzero.chunk.multistom.coroutines
-import com.chunkzero.chunk.multistom.own
+import com.chunkzero.chunk.minestom.ChunkMinestom
+import com.chunkzero.chunk.minestom.CoroutineSession
+import com.chunkzero.chunk.minestom.SessionScope
+import com.chunkzero.chunk.minestom.coroutines
+import com.chunkzero.chunk.minestom.own
 import com.chunkzero.chunk.runtime.ChunkProcess
 import com.chunkzero.chunk.runtime.SessionProvider
 import com.chunkzero.chunk.runtime.SessionType
 import kotlinx.coroutines.launch
-import net.minestom.server.ServerProcess
+import net.minestom.server.MinecraftServer
 import net.minestom.server.entity.Player
 import net.minestom.server.event.server.ServerTickMonitorEvent
 import net.minestom.server.instance.LightingChunk
@@ -69,9 +69,7 @@ class LobbySession : CoroutineSession() {
 private val LOG = System.getLogger("load")
 
 /** Logs the average and slowest tick, and the players online, every ten seconds. */
-private class TickLog(
-    private val server: ServerProcess,
-) {
+private class TickLog {
     private var ticks = 0
     private var total = 0.0
     private var slowest = 0.0
@@ -82,7 +80,7 @@ private class TickLog(
         total += milliseconds
         slowest = maxOf(slowest, milliseconds)
         if (ticks == TICKS_PER_LOG) {
-            val players = server.connectionManager().onlinePlayerCount
+            val players = MinecraftServer.getConnectionManager().onlinePlayerCount
             LOG.log(
                 System.Logger.Level.INFO,
                 "ticks: players=$players avg=%.2fms max=%.2fms".format(total / ticks, slowest),
@@ -96,10 +94,8 @@ private class TickLog(
 
 fun main() {
     ChunkProcess.connect().use { chunk ->
-        val server = ServerProcess.create()
-        val ticks = TickLog(server)
-        server.eventHandler().addListener(ServerTickMonitorEvent::class.java, ticks::record)
-        ChunkMinestom.attach(chunk, server).use { minestom ->
+        ChunkMinestom.attach(chunk, MinecraftServer.init()).use { minestom ->
+            MinecraftServer.getGlobalEventHandler().addListener(ServerTickMonitorEvent::class.java, TickLog()::record)
             minestom.start()
             chunk.ready()
             chunk.awaitShutdown()

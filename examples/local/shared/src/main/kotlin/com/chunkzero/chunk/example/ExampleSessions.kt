@@ -4,17 +4,17 @@ import com.chunkzero.chunk.backend.client.QueryResult
 import com.chunkzero.chunk.example.generated.CoroutineBackendClient
 import com.chunkzero.chunk.example.generated.Destinations
 import com.chunkzero.chunk.example.generated.SessionMethods
-import com.chunkzero.chunk.multistom.CoroutineSession
-import com.chunkzero.chunk.multistom.Session
-import com.chunkzero.chunk.multistom.SessionScope
-import com.chunkzero.chunk.multistom.coroutines
+import com.chunkzero.chunk.minestom.CoroutineSession
+import com.chunkzero.chunk.minestom.Session
+import com.chunkzero.chunk.minestom.SessionScope
+import com.chunkzero.chunk.minestom.coroutines
 import com.chunkzero.chunk.runtime.MoveResult
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.launch
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.NamedTextColor
-import net.minestom.server.ServerProcess
+import net.minestom.server.MinecraftServer
 import net.minestom.server.command.builder.Command
 import net.minestom.server.command.builder.arguments.ArgumentType
 import net.minestom.server.entity.Player
@@ -34,8 +34,8 @@ object ExampleSessions {
             "large" to Destinations.Arena.large,
         )
 
-    fun register(process: ServerProcess) {
-        process.commandManager().register(
+    fun register() {
+        MinecraftServer.getCommandManager().register(
             Command("coin").apply {
                 setDefaultExecutor { sender, _ -> (sender as? Player)?.getTag(coinAction)?.run() }
             },

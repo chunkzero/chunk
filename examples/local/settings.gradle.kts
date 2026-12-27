@@ -21,9 +21,6 @@ extensions.configure<ChunkSettingsExtension> {
 
 dependencyResolutionManagement {
     repositories {
-        maven("https://maven.chunkzero.com/nightlies") {
-            mavenContent { includeGroup("com.chunkzero.multistom") }
-        }
         mavenCentral()
     }
     versionCatalogs { create("libs") { from(files("../../gradle/libs.versions.toml")) } }

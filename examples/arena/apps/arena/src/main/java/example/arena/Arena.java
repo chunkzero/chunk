@@ -2,18 +2,18 @@ package example.arena;
 
 import com.chunkzero.chunk.generated.ArenaSessionProviders;
 import com.chunkzero.chunk.generated.SessionConfigs;
-import com.chunkzero.chunk.multistom.ChunkMinestom;
+import com.chunkzero.chunk.minestom.ChunkMinestom;
 import com.chunkzero.chunk.runtime.ChunkProcess;
 import com.chunkzero.chunk.runtime.SessionCreation;
 import com.chunkzero.chunk.runtime.SessionType;
 
-import net.minestom.server.ServerProcess;
+import net.minestom.server.MinecraftServer;
 
 @SessionType("koth")
 public final class Arena implements ArenaSessionProviders.Koth<ArenaSession> {
     public static void main(String[] args) throws Exception {
         try (var chunk = ChunkProcess.connect();
-                var minestom = ChunkMinestom.attach(chunk, ServerProcess.create())) {
+                var minestom = ChunkMinestom.attach(chunk, MinecraftServer.init())) {
             minestom.start();
             chunk.ready();
             chunk.awaitShutdown();

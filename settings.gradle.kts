@@ -13,9 +13,6 @@ plugins {
 dependencyResolutionManagement {
     repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
     repositories {
-        maven("https://maven.chunkzero.com/nightlies") {
-            mavenContent { includeGroup("com.chunkzero.multistom") }
-        }
         mavenCentral()
     }
 }
@@ -27,6 +24,5 @@ include(":jvm:backend-api")
 include(":jvm:backend-client")
 include(":jvm:backend-client-kotlin")
 include(":jvm:runtime")
-include(":jvm:multistom")
-include(":jvm:multistom-kotlin")
 include(":jvm:minestom")
+include(":jvm:minestom-kotlin")

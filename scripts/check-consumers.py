@@ -97,7 +97,7 @@ def verify_release(project, package, app_ids, kotlin):
             require(len(providers) == len(app["sessions"]), "Session registry differs from deployment capabilities")
             for provider in providers:
                 require(provider.replace(".", "/") + ".class" in names, "Session factory missing")
-        for entry in ("com/chunkzero/chunk/runtime/ChunkProcess.class", "com/chunkzero/chunk/multistom/ChunkMinestom.class",
+        for entry in ("com/chunkzero/chunk/runtime/ChunkProcess.class", "com/chunkzero/chunk/minestom/ChunkMinestom.class",
                       "net/minestom/server/ServerProcess.class", package.replace(".", "/") + "/BackendTypes.class",
                       package.replace(".", "/") + "/BackendClient.class"):
             require(entry in packaged, f"App misses {entry}")

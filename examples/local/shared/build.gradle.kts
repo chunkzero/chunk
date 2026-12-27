@@ -9,7 +9,7 @@ kotlin {
 }
 
 dependencies {
-    api("com.chunkzero.chunk:multistom-kotlin:${libs.versions.chunk.get()}")
+    api("com.chunkzero.chunk:minestom-kotlin:${libs.versions.chunk.get()}")
     testImplementation("com.chunkzero.chunk:proto:${libs.versions.chunk.get()}")
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)

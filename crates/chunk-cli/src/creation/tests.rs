@@ -6,7 +6,7 @@ fn source(root: &Path) -> PathBuf {
     for name in WRAPPER.iter().map(|(name, _)| *name).chain([
         "settings.gradle.kts",
         "jvm/gradle-plugin/settings.gradle.kts",
-        "jvm/multistom/build.gradle.kts",
+        "jvm/minestom/build.gradle.kts",
     ]) {
         let path = source.join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -36,7 +36,6 @@ fn cli_creates_both_languages_without_adjacent_sdk_files() {
         assert_eq!(metadata.apps[0].id, "lobby");
         let settings = fs::read_to_string(options.directory.join("settings.gradle.kts")).unwrap();
         assert!(settings.contains("https://maven.chunkzero.com"));
-        assert!(settings.contains("https://maven.chunkzero.com/nightlies"));
         assert!(settings.contains(&format!("version {:?}", crate::RELEASE_VERSION)));
         assert!(settings.contains(&format!("version {:?}", versions["foojay"].as_str().unwrap())));
         assert_eq!(
@@ -45,8 +44,8 @@ fn cli_creates_both_languages_without_adjacent_sdk_files() {
         );
         assert!(settings.contains(&format!("rootProject.name = {name:?}")));
         let engine = match language {
-            Language::Java => "multistom",
-            Language::Kotlin => "multistom-kotlin",
+            Language::Java => "minestom",
+            Language::Kotlin => "minestom-kotlin",
         };
         let app_build = fs::read_to_string(options.directory.join("apps/lobby/build.gradle.kts")).unwrap();
         assert!(app_build.contains(&format!("\"com.chunkzero.chunk:{engine}:{}\"", crate::RELEASE_VERSION)));
