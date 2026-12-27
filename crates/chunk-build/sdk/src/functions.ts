@@ -271,6 +271,7 @@ export function isFunction(value: unknown): value is FunctionDefinition {
 }
 
 export function defineFunctions<T extends Tables>(schema: SchemaDefinition<T>) {
+  const open = documents(schema);
   function typed<K extends "query" | "mutation">(kind: K, visibility: Visibility) {
     type Context = K extends "query" ? QueryContext<T> : MutationContext<T>;
     return builder<K, Context>(
@@ -279,7 +280,7 @@ export function defineFunctions<T extends Tables>(schema: SchemaDefinition<T>) {
       (handler) => (ctx, args) =>
         handler(
           protect(ctx, {
-            db: documents(schema, ctx.db, kind === "mutation"),
+            db: open(ctx.db, kind === "mutation"),
             ...(kind === "mutation" ? { scheduler: scheduler((ctx as RawMutationContext).scheduler) } : {}),
           }) as Context,
           args,
