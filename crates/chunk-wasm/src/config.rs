@@ -2,8 +2,9 @@ use std::time::Duration;
 
 use wasmtime::{Enabled, InstanceAllocationStrategy, PoolingAllocationConfig};
 
-/// What a pooled slot keeps resident between calls. A call that dirties less costs no page faults or remapping.
-const RESIDENT_MEMORY: usize = 1 << 20;
+/// The most a pooled slot keeps resident between calls, of what they dirtied. Calls that dirty less cost no page faults;
+/// ones that read a few dozen rows dirty between one and two megabytes of memory.
+const RESIDENT_MEMORY: usize = 4 << 20;
 const RESIDENT_TABLE: usize = 1 << 20;
 const RESIDENT_STACK: usize = 128 << 10;
 
