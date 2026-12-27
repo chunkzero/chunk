@@ -102,10 +102,12 @@ message Cancel {
 message Event {
   uint64 invocation = 1;
   uint64 sequence = 2;
+  reserved 5;
+  reserved "clock_read";
   oneof kind {
     Call call = 3;
     Started started = 4;
-    Output output = 5;
+    Output output = 6;
   }
 }
 
