@@ -40,6 +40,8 @@ struct Board {
     /// Counts the followers started, of which only the latest goes on.
     follower: u64 = 0
     answers: Vec<Answer> = []
+    /// What came of session methods, by operation, until core has it.
+    results: Vec<(str, Vec<u8>)> = []
     /// What core calls this process.
     host: str = ""
     watches: Watches = Watches {}
@@ -219,8 +221,10 @@ priv fn report(board: std.sync.Shared<std.sync.Mutex<Board>>, wake: std.sync.Cha
         let next = std.sync.Shared.with_mutex(board) { mut b =>
             // The first report on a stream has to follow the first look at what core wants.
             let fresh = b.seen != sent_stream
-            let what = if b.closed { Next.End } else if b.seen == 0 || b.seen != b.streams || !(fresh || b.changes != sent_changes || now >= due) { Next.Wait } else { Next.Send {
-                stream: b.stream.clone(), number: b.seen, changes: b.changes,
+            let what = if b.closed { Next.End } else if b.seen == 0 || b.seen != b.streams || !(fresh || !b.results.is_empty() || b.changes != sent_changes || now >= due) { Next.Wait } else if !fresh && !b.results.is_empty() { Next.Send {
+                stream: b.stream.clone(), result: .Some(b.results[0].0.clone()), number: b.seen, changes: b.changes, bytes: b.results[0].1.clone(),
+            } } else { Next.Send {
+                stream: b.stream.clone(), result: .None, number: b.seen, changes: b.changes,
                 bytes: chunk.sync.v1.JvmReport { complete: fresh, health: .Some(b.health_at(now)), sessions: b.report.sessions.clone(), deliveries: b.report.deliveries.clone() }.encode(),
             } }
             what
@@ -228,14 +232,22 @@ priv fn report(board: std.sync.Shared<std.sync.Mutex<Board>>, wake: std.sync.Cha
         match next {
             .End => break,
             .Wait => (),
-            .Send { stream, number, changes, bytes } => {
+            .Send { stream, result, number, changes, bytes } => {
                 let request = chunk.sync.v1.CallRequest { method: "chunk:report", stream, arguments: bytes }
+                if result is .Some(operation) {
+                    request.method = "chunk:method_result"
+                    request.operation_id = operation.clone()
+                }
                 if line.ask(board, request, REPLY_MS) is .Ok(_) {
+                    failing = .None
+                    if result is .Some(_) {
+                        std.sync.Shared.with_mutex(board) { mut b => { let _ = try b.results.remove(0) } }
+                        continue
+                    }
                     sent_stream = number
                     sent_changes = changes
                     std.sync.Shared.with_mutex(board) { mut b => b.heard = changes }
                     due = now + HEALTH_NS
-                    failing = .None
                     continue
                 }
                 let since = failing ?? now
@@ -257,7 +269,8 @@ priv fn report(board: std.sync.Shared<std.sync.Mutex<Board>>, wake: std.sync.Cha
     Line.close(move line)
 } }
 
-enum Next { End, Wait, Send { stream: str, number: u64, changes: u64, bytes: Vec<u8> } }
+/// Either a report or, with its operation, the `result` of a session method.
+enum Next { End, Wait, Send { stream: str, result: Option<str>, number: u64, changes: u64, bytes: Vec<u8> } }
 
 fn Board.health_at(b: Board, now: u64) -> chunk.sync.v1.JvmHealth {
     chunk.sync.v1.JvmHealth { last_tick_age_millis: now.saturating_sub(b.ticked) / 1_000_000, ..b.health.clone() }

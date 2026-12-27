@@ -1,0 +1,7 @@
+
+/// Runs a session method. The `main` that `chunk` writes calls this.
+pub fn call_method<G$bounds>(mut g: G, mut s: bloodyhell.Server, m: chunk.Method) -> Result<Vec<u8>, str> {
+    match "${m.kind}/${m.name}" {
+$arms        other => .Err("This app has no session method $other"),
+    }
+}

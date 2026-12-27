@@ -23,11 +23,11 @@ const PORTS: u64 = 16384
 const TRIES: u64 = 64
 
 /// Runs the app's sessions until core stops the process. `chunk` writes the `main` that calls this.
-pub fn run<G: Game + bloodyhell.Game + java.Tap + std.Storable>() -> u8 needs { std.sys.Host, std.sys.Threads } {
+pub fn run<G: Game + bloodyhell.Game + java.Tap + std.Storable, M: Methods<G>>() -> u8 needs { std.sys.Host, std.sys.Threads } {
     let .Some(app) = start<G>() else { return 1 }
     loop {
         if app.exit is .Some(code) { return code }
-        app.turn()
+        App.turn<G, M>(mut app)
     }
 }
 
@@ -64,11 +64,18 @@ priv fn listen(address: str) -> Option<java.Front> needs { std.sys.Net, std.sys.
     .None
 }
 
-priv fn App.turn<G: Game + bloodyhell.Game + java.Tap>(mut a: App<G>) needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+priv fn App.turn<G: Game + bloodyhell.Game + java.Tap, M: Methods<G>>(mut a: App<G>) needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
     a.java.receive(mut a.server, mut a.rooms)
     a.hear()
     a.rooms.turn(mut a.server, a.heard)
     a.rooms.seat(a.server)
+    let results = Rooms.call_methods<G, M>(mut a.rooms, mut a.server, now_ms())
+    if !results.is_empty() {
+        std.hot.with_box<Link, ()>(a.link, { l =>
+            std.sync.Shared.with_mutex(l.board) { mut b => for r in results { b.results.push(r.clone()) } }
+            let _ = l.wake.try_send(true)
+        })
+    }
     a.server.tick(mut a.rooms)
     a.ask()
     a.tell()

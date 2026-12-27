@@ -82,7 +82,7 @@ pub(super) fn check(files: &Files) -> io::Result<VerifiedRelease> {
         match (&app.program, metadata.java_version) {
             (Program::Jar { jar, .. }, Some(java)) => check_jar(app, jar, java, files, &backend.contracts)?,
             (Program::Jar { .. }, None) => return Err(io::Error::other("release names no Java version for its JARs")),
-            (Program::Native { executable, .. }, _) => check_native(app, executable, files, &backend.contracts)?,
+            (Program::Native { executable, .. }, _) => check_native(app, executable, files)?,
         }
     }
     Ok(VerifiedRelease {
@@ -165,15 +165,13 @@ fn check_catalog(metadata: &Metadata, backend: &Deployment) -> io::Result<BTreeM
     Ok(apps)
 }
 
-/// Checks an app's executable, which nothing here can look into: its session types are those `app.ts` declares.
-fn check_native(app: &AppArtifact, path: &str, files: &Files, contracts: &Contracts) -> io::Result<()> {
+/// Checks an app's executable, which nothing here can look into: its session types are those `app.ts` declares, and
+/// the bindings it was compiled with made it implement its session methods.
+fn check_native(app: &AppArtifact, path: &str, files: &Files) -> io::Result<()> {
     let intact = path == format!("apps/{}/{}", app.id, app.sha256)
         && files.get(path).is_some_and(|bytes| content_digest(bytes) == app.sha256);
     if !intact {
         return Err(io::Error::other(format!("app {} executable is missing or differs from the release", app.id)));
-    }
-    if contracts.session_methods.iter().flat_map(|methods| &methods.methods).any(|method| method.app == app.id) {
-        return Err(io::Error::other(format!("app {} is a Blood app, which can't have session methods yet", app.id)));
     }
     Ok(())
 }

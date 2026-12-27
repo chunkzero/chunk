@@ -23,6 +23,7 @@ const PACKAGES: &[(&str, &str)] = &[
     ("chunk/game.blood", include_str!("../../../blood/chunk/game.blood")),
     ("chunk/launch.blood", include_str!("../../../blood/chunk/launch.blood")),
     ("chunk/link.blood", include_str!("../../../blood/chunk/link.blood")),
+    ("chunk/methods.blood", include_str!("../../../blood/chunk/methods.blood")),
     ("chunk/rooms.blood", include_str!("../../../blood/chunk/rooms.blood")),
     ("chunk/route.blood", include_str!("../../../blood/chunk/route.blood")),
     ("chunk/run.blood", include_str!("../../../blood/chunk/run.blood")),
@@ -121,7 +122,12 @@ fn workspace(path: &Path) -> io::Result<()> {
 fn launcher(id: &str) -> [(&'static str, String); 2] {
     [
         ("package.blood", include_str!("blood/launcher.package.blood").replace("APP", id)),
-        ("main.blood", include_str!("blood/launcher.blood").replace("APP", id)),
+        (
+            "main.blood",
+            include_str!("blood/launcher.blood")
+                .replace("APP", id)
+                .replace("BINDINGS", &codegen::blood::namespace_name(&format!("apps/{id}"))),
+        ),
     ]
 }
 

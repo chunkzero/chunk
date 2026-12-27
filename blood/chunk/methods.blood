@@ -1,0 +1,63 @@
+/// Session methods: what the backend has a session do for one of its players, and what came of it.
+namespace chunk
+
+/// The most bytes core takes for a result.
+const RESULT_BYTES: u64 = 48 * 1024
+
+/// One call of a session method. The functions of `backend` run it with the right types.
+pub struct Method {
+    /// The player whose command or action called it.
+    pub player: bloodyhell.EntityId
+    /// Which of the app's `implementations` the session is.
+    pub kind: str
+    pub name: str
+    /// As JSON.
+    pub arguments: Vec<u8>
+}
+
+/// How the app's `Game` runs its methods. `chunk` writes the one for each app.
+pub trait Methods<G> {
+    /// The result as JSON, or why the method can't run.
+    fn call(mut g: G, mut s: bloodyhell.Server, m: Method) -> Result<Vec<u8>, str>;
+}
+
+/// Runs the methods core wants and hasn't been told about, each once. Returns what came of them.
+fn Rooms.call_methods<G: Game + bloodyhell.Game, M: Methods<G>>(mut r: Rooms<G>, mut s: bloodyhell.Server, now_ms: u64) -> Vec<(str, Vec<u8>)>
+    needs { std.sys.Stdio }
+{
+    let results: Vec<(str, Vec<u8>)> = []
+    for op in r.methods.keys() {
+        if r.called.contains(op) { continue }
+        let .Some(m) = r.methods.lookup(op) else { continue }
+        r.called.insert(op.clone(), true)
+        let result = chunk.sync.v1.JvmMethodResult { phase: .Cancelled }
+        if r.callable(m, now_ms) is .Some((player, slot, kind)) {
+            match Methods.call<M>(mut r.games[slot], mut s, Method { player, kind, name: m.method.clone(), arguments: m.arguments_json.clone() }) {
+                .Ok(json) if json.len() <= RESULT_BYTES => result = chunk.sync.v1.JvmMethodResult { phase: .Completed, result_json: json.clone() },
+                .Ok(json) => {
+                    std.sys.Stdio.eprintln("${m.method} returned ${json.len()} bytes, and $RESULT_BYTES are allowed")
+                    result.phase = .Failed
+                }
+                .Err(why) => {
+                    std.sys.Stdio.eprintln("${m.method} failed: $why")
+                    result.phase = .Failed
+                }
+            }
+            r.own(s, m.session)
+        }
+        results.push((op.clone(), result.encode()))
+    }
+    results
+}
+
+/// The player a method is for and where its session's game is, if it can still run.
+priv fn Rooms.callable<G>(r: Rooms<G>, m: chunk.sync.v1.JvmMethodCall, now_ms: u64) -> Option<(bloodyhell.EntityId, u64, str)> {
+    if m.cancel || r.stopping || now_ms >= m.deadline_ms || !(r.phase(m.session) is .Some(.Ready)) { return .None }
+    let g = r.guests.get_view(m.delivery)?
+    if !(g.phase is .Arrived) || g.session != m.session { return .None }
+    let kind = r.rooms.get_view(m.session)?.type_name.split("/")
+    .Some((g.player?, r.slots.lookup(m.session)?, kind[kind.len() - 1].clone()))
+}
+
+/// The time core's deadlines are in.
+fn now_ms() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000).to_u64() }
