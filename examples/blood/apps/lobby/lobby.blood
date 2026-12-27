@@ -1,30 +1,67 @@
-/// A flat room. The least an app has to be.
+/// A meadow to meet in, with the way to the mines.
 namespace lobby
 
-pub struct Game { session: chunk.Session, spawn: bloodyhell.WorldId }
+@derive(bloodyhell.Arg)
+enum Command {
+    /// Goes to a mine.
+    Mine(Mine)
+    /// Says how many coins you have.
+    Coins
+}
 
-impl java.Tap for Game {}
+@derive(bloodyhell.Arg)
+enum Mine { Stone, Deep }
+
+pub struct Game { session: chunk.Session, meadow: bloodyhell.WorldId }
 
 impl chunk.Game for Game {
     fn open(mut s: bloodyhell.Server, session: chunk.Session) -> Game fails { chunk.Unfit } {
-        Game { session: session.clone(), spawn: s.add_world(bloodyhell.World {}) }
+        Game { session: session.clone(), meadow: s.add_world(bloodyhell.World {}) }
+    }
+
+    fn heard(mut g: Game, mut s: bloodyhell.Server, e: chunk.Event) {
+        match e {
+            .Answer { answer } => match backend.read(answer) {
+                .SharedCoinsBalance { result } => {
+                    let text = match result { .Ok(coins) => "You have $coins coins", .Err(f) => "Your coins can't be counted: ${f.message()}" }
+                    if answer.player is .Some(player) { s.say([player], mc.Text.of(text)) }
+                }
+                _ => (),
+            },
+            .Stays { player, why } => s.say([player], mc.Text.of(why)),
+            _ => (),
+        }
     }
 }
 
 impl bloodyhell.Game for Game {
+    fn commands(_g: Game) -> bloodyhell.Shape { bloodyhell.commands<Command>() }
+
     fn on(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
         match e {
             .Join { player } => {
-                s.set_mode(player, .Creative)
-                s.spawn(player, g.spawn, mc.Pos.new(0.5, -60.0, 0.5))
+                s.spawn(player, g.meadow, mc.Pos.new(0.5, -60.0, 0.5))
+                backend.shared.coins.balance(g.session, .Some(player))
             }
             .NeedChunk { world, at } => {
                 let c = bloodyhell.Chunk.blank()
                 for x in 0..16i32 { for z in 0..16i32 { c.set(x, 3, z, mc.block.GRASS_BLOCK) } }
                 s.set_chunk(world, at, c)
             }
+            .Command { player, line } => {
+                match s.parse<Command>(player, line) {
+                    .Some(.Mine(.Stone)) => g.session.move_player(player, backend.apps.mine.destinations.STONE),
+                    .Some(.Mine(.Deep)) => g.session.move_player(player, backend.apps.mine.destinations.DEEP),
+                    .Some(.Coins) => backend.shared.coins.balance(g.session, .Some(player)),
+                    .None => (),
+                }
+                return .Deny
+            }
+            .Break { .. } | .Place { .. } => return .Deny,
             _ => (),
         }
         .Allow
     }
 }
+
+impl java.Tap for Game {}

@@ -150,7 +150,7 @@ priv fn Rooms.start<G: Game + bloodyhell.Game>(mut r: Rooms<G>, mut s: bloodyhel
     let c = Session {
         id: id.clone(), kind: if kind.len() == 2 { kind[1].clone() } else { "" }, capacity: session.capacity,
         config: if session.configuration_json.is_empty() { std.bytes.of_str("{}") } else { session.configuration_json.clone() },
-        environment: r.environment.clone(), assets: r.assets.clone(), desk: r.desk,
+        environment: r.environment.clone(), desk: r.desk,
     }
     let failure = if r.games.len() >= MAX_SESSIONS { "The process runs $MAX_SESSIONS sessions already" } else {
         try {

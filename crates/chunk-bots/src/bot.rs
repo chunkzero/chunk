@@ -13,9 +13,9 @@ use chunk_protocol::{
         AcknowledgeConfiguration, ChunkBatchFinished, ChunkBatchReceived, ConfigurationAcknowledged,
         ConfigurationClientInformation, ConfigurationClientInformationParticleStatus, ConfigurationKeepAlive,
         ConfigurationKeepAliveResponse, ConfigurationPing, ConfigurationPong, ConfirmTeleport, EncryptionRequest,
-        FinishConfiguration, Handshake, KnownPacks, KnownPacksPacksEntry, LoginAcknowledged, LoginDisconnect, LoginStart, LoginSuccess,
-        MovePosition, PlayKeepAlive, PlayKeepAliveResponse, PlayPing, PlayPong, PlayerLoaded, SelectKnownPacks,
-        SetCompression, StartConfiguration, SynchronizePosition, UnsignedCommand, VERSION,
+        FinishConfiguration, Handshake, KnownPacks, KnownPacksPacksEntry, LoginAcknowledged, LoginDisconnect,
+        LoginStart, LoginSuccess, MovePosition, PlayKeepAlive, PlayKeepAliveResponse, PlayPing, PlayPong, PlayerLoaded,
+        SelectKnownPacks, SetCompression, StartConfiguration, SynchronizePosition, UnsignedCommand, VERSION,
     },
 };
 use tokio::{
@@ -256,13 +256,14 @@ impl Bot {
             (Phase::Configuration, SelectKnownPacks::ID) => {
                 // A vanilla client has the game's own data pack, and some servers insist on it.
                 let offered = parse::<SelectKnownPacks>(body)?.packs;
-                let packs = offered.as_slice().iter().filter(|pack| pack.namespace.as_str() == "minecraft").map(|pack| {
-                    KnownPacksPacksEntry {
-                        namespace: pack.namespace.clone(),
-                        id: pack.id.clone(),
-                        version: pack.version.clone(),
-                    }
-                });
+                let packs =
+                    offered.as_slice().iter().filter(|pack| pack.namespace.as_str() == "minecraft").map(|pack| {
+                        KnownPacksPacksEntry {
+                            namespace: pack.namespace.clone(),
+                            id: pack.id.clone(),
+                            version: pack.version.clone(),
+                        }
+                    });
                 self.encoder.packet(&KnownPacks { packs: BoundedArray::new(packs.collect())? })?;
             }
             (Phase::Configuration, FinishConfiguration::ID) => {

@@ -31,9 +31,8 @@ pub(super) async fn run(
     command.wrap(process_wrap::tokio::ProcessGroup::leader());
     #[cfg(windows)]
     command.wrap(process_wrap::tokio::JobObject);
-    let child = command.spawn().map_err(|error| {
-        io::Error::new(error.kind(), format!("could not start {what}: {error}"))
-    })?;
+    let child =
+        command.spawn().map_err(|error| io::Error::new(error.kind(), format!("could not start {what}: {error}")))?;
     let mut process = BuildProcess { child, finished: false };
     let capture = Arc::new(Capture::default());
     let mut readers = tokio::task::JoinSet::new();

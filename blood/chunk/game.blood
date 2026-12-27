@@ -22,6 +22,8 @@ pub enum Event {
     Answer { answer: Answer }
     /// Core didn't move a player, who stays. There is no event for a move that works: they just quit.
     Stays { player: bloodyhell.EntityId, why: str }
+    /// A file that `Session.read` asked for, or why it can't be read.
+    File { path: str, bytes: Result<Vec<u8>, str> }
     /// The session is over, and its players are about to be disconnected. No more will come.
     Ending
 }
@@ -38,8 +40,6 @@ pub struct Session {
     pub config: Vec<u8>
     /// The environment's name, or nothing outside of one.
     pub environment: str
-    /// The directory of the app's assets, or nothing if it has none.
-    pub assets: str
     desk: u64
 }
 
@@ -65,6 +65,15 @@ pub fn Session.move_player(c: Session, player: bloodyhell.EntityId, to: Destinat
 /// Ends the session, which disconnects whoever is left.
 pub fn Session.end(c: Session) { let _ = c.ask(.End) }
 
+/// Reads one of the project's assets, such as `worlds/lobby.nbt`, for `Event.File`. It holds up everyone in the process
+/// for as long as the disk takes.
+pub fn Session.read(c: Session, path: str) { let _ = c.ask(.Read { path: path.clone() }) }
+
+/// Prints a line to the app's log.
+pub fn Session.log(c: Session, line: str) {
+    std.hot.with_box_mut<Desk, ()>(c.desk, { mut d => d.lines.push(line.clone()) })
+}
+
 /// Calls a backend function. The functions of `backend` do this with the right types.
 pub fn Session.call(c: Session, kind: Kind, player: Option<bloodyhell.EntityId>, function: str, arguments: str) -> CallId {
     c.ask(.Call { kind: kind.clone(), player, function: function.clone(), arguments: arguments.clone() })
@@ -76,11 +85,13 @@ struct Desk {
     calls: u64 = 0
     wishes: Vec<(CallId, str, Wish)> = []
     players: Map<str, Vec<bloodyhell.EntityId>> = Map.new()
+    lines: Vec<str> = []
 }
 
 enum Wish {
     Call { kind: Kind, player: Option<bloodyhell.EntityId>, function: str, arguments: str }
     Move { player: bloodyhell.EntityId, to: Destination }
+    Read { path: str }
     End
 }
 

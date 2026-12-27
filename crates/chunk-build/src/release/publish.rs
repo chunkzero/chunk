@@ -58,8 +58,13 @@ pub fn publish_release(inputs: &ReleaseInputs, dist: &Path) -> io::Result<Releas
         return Err(io::Error::other("compiled asset declarations no longer match the project; recompile the backend"));
     }
     assets.validate().map_err(io::Error::other)?;
-    let mut metadata =
-        Metadata { version: 4, java_version: jvm.as_ref().map(|jvm| jvm.java.version), apps: Vec::new(), profiles: BTreeMap::new(), assets };
+    let mut metadata = Metadata {
+        version: 4,
+        java_version: jvm.as_ref().map(|jvm| jvm.java.version),
+        apps: Vec::new(),
+        profiles: BTreeMap::new(),
+        assets,
+    };
     for app in &project.apps {
         let (program, sha256) = if let Some(input) = descriptor_apps.get(app.id.as_str()) {
             validate_implementations(app, &input.sessions)?;

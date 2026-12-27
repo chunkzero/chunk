@@ -70,7 +70,10 @@ pub(crate) fn prepare(
     };
     let image = java_major(&config.java_home)?;
     if let Some(java) = release.java_version.filter(|java| *java > image) {
-        return Err(Failure::java(format!("release {} needs Java {java}, but this image has Java {image}", release.id)));
+        return Err(Failure::java(format!(
+            "release {} needs Java {java}, but this image has Java {image}",
+            release.id
+        )));
     }
     let profile = release.profiles.get(&launch.profile).map(|profile| u64::from(profile.memory_mib));
     let heap = heap_mib(memory::visible_mib(&config.proc), profile)?;

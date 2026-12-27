@@ -27,7 +27,10 @@ const PACKAGES: &[(&str, &str)] = &[
     ("chunk/run.blood", include_str!("../../../blood/chunk/run.blood")),
     ("chunk/wire.blood", include_str!("../../../blood/chunk/wire.blood")),
     ("sync/package.blood", include_str!("../../../blood/sync/package.blood")),
-    ("sync/chunk/minecraft/v1/gateway.pb.blood", include_str!("../../../blood/sync/chunk/minecraft/v1/gateway.pb.blood")),
+    (
+        "sync/chunk/minecraft/v1/gateway.pb.blood",
+        include_str!("../../../blood/sync/chunk/minecraft/v1/gateway.pb.blood"),
+    ),
     ("sync/chunk/sync/v1/core.grpc.blood", include_str!("../../../blood/sync/chunk/sync/v1/core.grpc.blood")),
     ("sync/chunk/sync/v1/core.pb.blood", include_str!("../../../blood/sync/chunk/sync/v1/core.pb.blood")),
     ("sync/chunk/sync/v1/gateway.pb.blood", include_str!("../../../blood/sync/chunk/sync/v1/gateway.pb.blood")),
@@ -51,7 +54,10 @@ pub fn materialize(root: &Path, contract: &Path, bloodyhell: &Path) -> io::Resul
     let mut files = Files::new();
     let packages = bloodyhell.join("pkg");
     if !packages.join("java/wire/generated").is_dir() {
-        return Err(io::Error::other(format!("{} lacks its generated code; run `just gen` there", bloodyhell.display())));
+        return Err(io::Error::other(format!(
+            "{} lacks its generated code; run `just gen` there",
+            bloodyhell.display()
+        )));
     }
     collect(&packages, "bloodyhell", &mut files)?;
     files.extend(PACKAGES.iter().map(|(name, source)| ((*name).to_owned(), source.as_bytes().to_vec())));
@@ -106,7 +112,11 @@ fn remove_others(directory: &Path, prefix: &str, files: &BTreeMap<String, Vec<u8
             if !files.contains_key(&name) {
                 fs::remove_file(entry.path())?;
             }
-        } else if files.range(format!("{name}/")..).next().is_some_and(|(file, _)| file.starts_with(&format!("{name}/"))) {
+        } else if files
+            .range(format!("{name}/")..)
+            .next()
+            .is_some_and(|(file, _)| file.starts_with(&format!("{name}/")))
+        {
             remove_others(&entry.path(), &format!("{name}/"), files)?;
         } else {
             fs::remove_dir_all(entry.path())?;

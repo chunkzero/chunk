@@ -76,7 +76,7 @@ priv fn listen(address: str) -> Option<java.Front> needs { std.sys.Net, std.sys.
     .None
 }
 
-priv fn App.turn<G: Game + bloodyhell.Game + java.Tap>(mut a: App<G>) needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+priv fn App.turn<G: Game + bloodyhell.Game + java.Tap>(mut a: App<G>) needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
     a.java.receive(mut a.server, mut a.rooms)
     a.hear()
     a.rooms.turn(mut a.server, a.heard)
@@ -139,11 +139,20 @@ priv fn moved(result: Result<Vec<u8>, Failure>) -> Option<str> {
 }
 
 /// Sends off what the sessions asked for.
-priv fn App.ask<G: Game + bloodyhell.Game>(mut a: App<G>) {
-    let wishes = std.hot.with_box_mut<Desk, Vec<(CallId, str, Wish)>>(a.rooms.desk, { mut d => std.mem.take(mut d.wishes) })
+priv fn App.ask<G: Game + bloodyhell.Game>(mut a: App<G>) needs { std.sys.Fs, std.sys.Stdio } {
+    let (wishes, lines) = std.hot.with_box_mut<Desk, (Vec<(CallId, str, Wish)>, Vec<str>)>(a.rooms.desk, { mut d =>
+        (std.mem.take(mut d.wishes), std.mem.take(mut d.lines))
+    })
+    for line in lines { let _ = try std.sys.Stdio.write_out("$line\n") }
     for (id, session, wish) in wishes {
         match wish {
             .End => if a.rooms.phase(session) is .Some(.Ready) { a.rooms.finish(mut a.server, session) },
+            .Read { path } => {
+                let bytes: Result<Vec<u8>, str> = try { .Ok(std.sys.Fs.read("${a.rooms.assets}/$path")?) } catch {
+                    std.sys.IoError { kind, .. } => .Err(kind.message())
+                }
+                a.rooms.tell(mut a.server, session, .File { path: path.clone(), bytes })
+            }
             .Call { kind, player, function, arguments } => {
                 let caller: Option<str> = if player is .Some(p) { a.rooms.identity(p) } else { .Some("") }
                 let function = function.clone()

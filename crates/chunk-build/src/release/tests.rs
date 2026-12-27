@@ -53,14 +53,20 @@ impl Fixture {
             ]
         });
         let jvm_descriptor = root.path().join("artifacts.json");
-        let fixture =
-            Self { root, inputs: ReleaseInputs { project, backend, jvm_descriptor, archive: true }, descriptor };
+        let inputs = ReleaseInputs {
+            project,
+            backend,
+            jvm_descriptor: Some(jvm_descriptor),
+            executables: BTreeMap::new(),
+            archive: true,
+        };
+        let fixture = Self { root, inputs, descriptor };
         fixture.save_descriptor();
         fixture
     }
 
     fn save_descriptor(&self) {
-        fs::write(&self.inputs.jvm_descriptor, serde_json::to_vec(&self.descriptor).unwrap()).unwrap();
+        fs::write(self.inputs.jvm_descriptor.as_ref().unwrap(), serde_json::to_vec(&self.descriptor).unwrap()).unwrap();
     }
 
     fn publish(&self) -> io::Result<Release> {
@@ -181,7 +187,7 @@ fn dev_classpaths_run_from_a_launcher_whose_digest_covers_every_jar() {
     assert!(first.archive.is_none());
     assert!(!root.join(format!("dist/{}.tar.gz", first.id)).exists());
     let lobby = |release: &Release| release.apps.iter().find(|app| app.id == "lobby").unwrap().clone();
-    let launcher = first.directory.join(lobby(&first).jar);
+    let launcher = first.directory.join(lobby(&first).program.file());
     let mut jar = zip::ZipArchive::new(fs::File::open(&launcher).unwrap()).unwrap();
     let mut manifest = String::new();
     jar.by_name("META-INF/MANIFEST.MF").unwrap().read_to_string(&mut manifest).unwrap();
@@ -227,7 +233,7 @@ fn deployment_requirements_change_the_release_without_changing_the_jar() {
     assert_ne!(initial.id, changed.id);
     for (before, after) in initial.apps.iter().zip(&changed.apps) {
         assert_eq!(before.sha256, after.sha256);
-        assert_eq!(before.jar, after.jar);
+        assert_eq!(before.program, after.program);
     }
     let lobby = changed.apps.iter().find(|app| app.id == "lobby").unwrap();
     assert_eq!(lobby.sessions["default"].machine_profile, "large");
@@ -527,4 +533,30 @@ fn apps_require_compiled_policy_and_an_exact_implementation_catalog() {
     fixture.descriptor["apps"][0]["sessions"] = json!(["default", "other"]);
     fixture.save_descriptor();
     assert!(fixture.publish().err().unwrap().to_string().contains("exactly match"));
+}
+
+/// An app that is a program of its own needs no JVM descriptor, and its release says where it runs instead of a Java.
+#[test]
+fn a_native_app_is_published_and_verified_without_java() {
+    let mut fixture = Fixture::new();
+    let root = fixture.root.path().to_owned();
+    for app in ["lobby", "arena"] {
+        let directory = fixture.inputs.project.join("apps").join(app);
+        fs::remove_file(directory.join("build.gradle.kts")).unwrap();
+        fs::write(directory.join("package.blood"), format!("Package {{ name: \"{app}\" }}")).unwrap();
+        fs::write(root.join(app), format!("program of {app}")).unwrap();
+        fixture.inputs.executables.insert(app.into(), root.join(app));
+    }
+    fixture.inputs.jvm_descriptor = None;
+    let release = fixture.publish().unwrap();
+    assert_eq!(crate::verify_release(&release.directory).unwrap().java_version, None);
+    let lobby = release.apps.iter().find(|app| app.id == "lobby").unwrap();
+    assert!(matches!(&lobby.program, chunk_contract::Program::Native { platform, .. } if !platform.is_empty()));
+    let program = release.directory.join(lobby.program.file());
+    assert_eq!(fs::read(&program).unwrap(), b"program of lobby");
+    assert!(release.archive.is_some());
+
+    fs::remove_file(&program).unwrap();
+    fs::write(&program, "something else").unwrap();
+    assert!(crate::verify_release(&release.directory).is_err());
 }

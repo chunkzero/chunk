@@ -1,6 +1,7 @@
 Package {
     name: "lobby",
     deps: [
+        Dep { name: "backend", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] },
         Dep { name: "mc" },
         Dep { name: "bloodyhell" },
         Dep { name: "java", caps: [.Net, .Random] },
