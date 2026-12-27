@@ -44,9 +44,9 @@ moves between environments unchanged. An `[env.<name>.vars]` table overrides `[v
 which replaces the whole table: keys it leaves out keep their top-level values. Variable values are plain configuration
 in the release; secret values never are.
 
-Each app is a directory under `apps/` with an `app.ts` and its own `build.gradle.kts`. The app's `id` is stable and
-independent of its path: `apps/games/arena/app.ts` may declare `id: "arena"` while Gradle knows it as
-`:apps:games:arena`.
+Each app is a directory under `apps/` with an `app.ts` and its own `build.gradle.kts`, or a `package.blood` for a
+[Blood app](../../blood/README.md). The app's `id` is stable and independent of its path: `apps/games/arena/app.ts` may
+declare `id: "arena"` while Gradle knows it as `:apps:games:arena`.
 
 ```ts
 import { defineApp, v } from "#chunk";
@@ -148,16 +148,17 @@ for tests that run modules without a project. Modules are cached by their inputs
 
 `chunk build` runs Gradle's `chunkArtifacts`, which compiles the backend and apps and writes a JVM descriptor
 (`.chunk/build/jvm/artifacts.json`, version 4) naming each app's executable JAR, dependencies, session types and Java
-version. `publish_release(&ReleaseInputs { project, backend, jvm_descriptor, archive }, dist)` then combines the backend
-output and app JARs into `dist/<id>/` and, with `archive`, `dist/<id>.tar.gz`. Publication never runs Java or Gradle. It
-checks that every discovered app has exactly one descriptor entry whose session types match its implementations, that
-each JAR has a valid `Main-Class`, that no two classes on an app's classpath conflict, and that the bytecode fits the
-declared Java version.
+version. `publish_release(&ReleaseInputs { project, backend, jvm_descriptor, executables, archive }, dist)` then
+combines the backend output and app JARs into `dist/<id>/` and, with `archive`, `dist/<id>.tar.gz`. Publication never
+runs Java or Gradle. It checks that every discovered app has exactly one descriptor entry whose session types match its
+implementations, that each JAR has a valid `Main-Class`, that no two classes on an app's classpath conflict, and that
+the bytecode fits the declared Java version.
 
 A release holds:
 
 - `backend.wasm`, `contract.json` and `backend.json`, the backend deployment, whose JSON leaves out its module;
 - `apps/<id>/<sha256>.jar`, a small launcher JAR for each app, whose `Class-Path` names its own JAR and each dependency;
+- `apps/<id>/<sha256>`, the executable of each Blood app, which `release.json` names with the platform it runs on;
 - `libs/<sha256>.jar`, those JARs, each stored once however many apps use it;
 - `release.json` (version 4), the manifest control and management read: app identities, JAR hashes, Java version,
   session types with their profile and capacity, profiles, and `assets`, the worlds and packs its apps declare and each

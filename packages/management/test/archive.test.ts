@@ -54,6 +54,8 @@ test("rejects release.json management cannot read", async () => {
   await expect(verify(rawArchive([["release.json", '{"id":"r1","apps":[]}']]))).rejects.toThrow("is not version 4");
   await expect(broken({ manifest: (manifest) => ({ ...manifest, id: "r2" }) })).rejects.toThrow("names release r2");
   await expect(verify(releaseArchive("r1"), {}, "r9")).rejects.toThrow("names release r1");
+  const blood = { id: "lobby", executable: "apps/lobby/1", platform: "linux/x86_64", sessions: {} };
+  await expect(broken({ manifest: (manifest) => ({ ...manifest, apps: [blood] }) })).rejects.toThrow("a Blood app");
   const profile = (value: unknown) =>
     broken({ manifest: (manifest) => ({ ...manifest, profiles: { default: value } }) });
   await expect(profile({ memory_mib: 1024.5, max_sessions: 16 })).rejects.toThrow("invalid profile default");

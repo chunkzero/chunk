@@ -14,7 +14,7 @@ use crate::{
 pub const TOOLCHAIN: &str = "0.0.25";
 /// Where bloodyhell comes from, and the commit Chunk is tested with.
 pub const BLOODYHELL: (&str, &str) =
-    ("https://github.com/chunkzero/bloodyhell.git", "8d65cc91690fa212f138a08131993e92f8bba327");
+    ("https://github.com/chunkzero/bloodyhell.git", "853dca90a4ab98bf7f977b2b4468db26d763c9d3");
 
 const PACKAGES: &[(&str, &str)] = &[
     ("chunk/package.blood", include_str!("../../../blood/chunk/package.blood")),

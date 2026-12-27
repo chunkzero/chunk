@@ -68,7 +68,7 @@ finished move is remembered for five minutes, and a later retry can move the pla
 ## Changing it
 
 `chunk dev` watches the sources and rebuilds on change. New players go to the new release. After a backend-only change,
-players already in a session stay there until they leave; after a JVM change they are disconnected after 30 seconds
+players already in a session stay there until they leave; after an app change they are disconnected after 30 seconds
 (`--drain-seconds`). Press `r` to rebuild and restart everything at once.
 
 For editor support without starting anything, run `target/debug/chunk codegen examples/local`, which materializes the

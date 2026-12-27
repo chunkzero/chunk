@@ -52,7 +52,7 @@ pub(crate) struct Options {
     /// Rebuild only on an explicit restart instead of watching project sources.
     #[arg(long)]
     no_watch: bool,
-    /// After a JVM change, disconnect players still on the old release after this many seconds.
+    /// After an app change, disconnect players still on the old release after this many seconds.
     #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u64).range(0..=120))]
     drain_seconds: u64,
     /// Accept logins without Mojang authentication, using offline-mode UUIDs. For local testing only.

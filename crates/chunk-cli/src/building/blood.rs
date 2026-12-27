@@ -34,9 +34,10 @@ pub(super) async fn run(
         .await
         .map_err(io::Error::other)??;
     if !root.join("package.lock").exists() {
-        let lock = command(root, &compiler(), ["pkg", "lock"]);
+        let lock = command(root, compiler(), ["pkg", "lock"]);
         super::process::run("blood pkg lock", lock, stop, progress).await?;
     }
+    super::process::run("blood pkg fetch", command(root, compiler(), ["pkg", "fetch"]), stop, progress).await?;
     let output = root.join(".chunk/build/blood");
     std::fs::create_dir_all(&output)?;
     let mut executables = BTreeMap::new();
@@ -45,7 +46,7 @@ pub(super) async fn run(
         let (entry, executable) = (blood::entry(app), output.join(&app.id));
         let kind = if mode == BuildMode::Release { "--release" } else { "--dev" };
         let arguments = ["build".as_ref(), entry.as_ref(), kind.as_ref(), "-o".as_ref(), executable.as_os_str()];
-        super::process::run(&format!("blood build {entry}"), command(root, &compiler(), arguments), stop, progress)
+        super::process::run(&format!("blood build {entry}"), command(root, compiler(), arguments), stop, progress)
             .await?;
         executables.insert(app.id.clone(), executable);
     }

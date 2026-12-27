@@ -1,9 +1,10 @@
 # chunk
 
 A platform for building and running Minecraft servers as applications. You write gameplay as Java or Kotlin apps on
-[Minestom](https://minestom.net) and backend logic in TypeScript: transactional queries and mutations over a built-in
-database, reactive subscriptions, actions and scheduled jobs. chunk packages both into one release, starts gameplay
-sessions on demand, and moves players between sessions without reconnecting them.
+[Minestom](https://minestom.net), or as [Blood apps](blood/README.md) on bloodyhell, and backend logic in TypeScript:
+transactional queries and mutations over a built-in database, reactive subscriptions, actions and scheduled jobs. chunk
+packages both into one release, starts gameplay sessions on demand, and moves players between sessions without
+reconnecting them.
 
 ## Status
 
@@ -49,10 +50,10 @@ target/debug/chunk create ../my-server --chunk-source .
 
 It creates a Kotlin project (`--language java` for Java) and prints the commands to build and run it. Gameplay code
 starts at [`jvm/minestom`](jvm/minestom/README.md); [`examples/arena`](examples/arena/README.md) shows the Java side of
-the API. The [CLI README](crates/chunk-cli/README.md) covers every command: `dev` runs a project locally and rebuilds it
-on change, `build` packages a release, `players` and `nodes` operate the local environment, and `auth login` and
-`deploy` deploy to a self-hosted install. [`docs/distribution.md`](docs/distribution.md) covers packaging and publishing
-the SDK.
+the API, and [`examples/blood`](examples/blood/README.md) an app in Blood. The [CLI README](crates/chunk-cli/README.md)
+covers every command: `dev` runs a project locally and rebuilds it on change, `build` packages a release, `players` and
+`nodes` operate the local environment, and `auth login` and `deploy` deploy to a self-hosted install.
+[`docs/distribution.md`](docs/distribution.md) covers packaging and publishing the SDK.
 
 ## Self-hosting
 

@@ -150,22 +150,7 @@ impl ProcessHost {
         if self.config.environment != deployment.environment {
             return Err(Error::Invalid("release belongs to another environment"));
         }
-        let directory = self.config.releases.join(&release.release_id);
-        let root = directory.canonicalize()?;
-        let program = directory.join(artifact.program.file()).canonicalize()?;
-        let bytes = std::fs::read(&program)?;
-        if !program.starts_with(&root) || format!("{:x}", Sha256::digest(&bytes)) != artifact.sha256 {
-            return Err(Error::Invalid("app artifact digest mismatch"));
-        }
-        match &artifact.program {
-            Program::Jar { .. } => classpath::verify(&root, &program, &bytes)?,
-            Program::Native { platform, .. } => {
-                if *platform != chunk_contract::platform() {
-                    return Err(Error::Invalid("app was built for another platform"));
-                }
-                make_executable(&program)?;
-            }
-        }
+        let program = verified(&self.config.releases.join(&release.release_id), artifact)?;
         let assets = release.assets.materialize(&self.config.assets, app)?;
         std::fs::create_dir_all(&self.config.directory)?;
         let log_path = self.path(id, "jvm.log")?;
@@ -645,6 +630,26 @@ fn inherit_lock(command: &mut Command, lock: File) -> io::Result<()> {
 #[cfg(not(unix))]
 fn inherit_lock(_command: &mut Command, _lock: File) -> io::Result<()> {
     Err(io::Error::new(io::ErrorKind::Unsupported, "JVM launches require Unix"))
+}
+
+/// The app's program in its release, once it is what the release says and can run here.
+fn verified(release: &std::path::Path, artifact: &chunk_contract::AppArtifact) -> Result<std::path::PathBuf> {
+    let root = release.canonicalize()?;
+    let program = release.join(artifact.program.file()).canonicalize()?;
+    let bytes = std::fs::read(&program)?;
+    if !program.starts_with(&root) || format!("{:x}", Sha256::digest(&bytes)) != artifact.sha256 {
+        return Err(Error::Invalid("app artifact digest mismatch"));
+    }
+    match &artifact.program {
+        Program::Jar { .. } => classpath::verify(&root, &program, &bytes)?,
+        Program::Native { platform, .. } => {
+            if *platform != chunk_contract::platform() {
+                return Err(Error::Invalid("app was built for another platform"));
+            }
+            make_executable(&program)?;
+        }
+    }
+    Ok(program)
 }
 
 /// Releases keep no file modes, so whoever runs a program sets its own.

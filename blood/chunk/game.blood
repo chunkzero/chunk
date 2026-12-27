@@ -20,7 +20,8 @@ pub struct Unfit { pub why: str }
 pub enum Event {
     /// What came of a call. `backend.read` turns it into the function's own types.
     Answer { answer: Answer }
-    /// Core didn't move a player, who stays. There is no event for a move that works: they just quit.
+    /// Core didn't take on a move, so the player stays. There is no event for a move that works: they just quit. One
+    /// that fails later, because the session they were going to doesn't start, has none either.
     Stays { player: bloodyhell.EntityId, why: str }
     /// A file that `Session.read` asked for, or why it can't be read.
     File { path: str, bytes: Result<Vec<u8>, str> }
@@ -57,7 +58,7 @@ pub fn Session.players(c: Session) -> Vec<bloodyhell.EntityId> {
     std.hot.with_box<Desk, Vec<bloodyhell.EntityId>>(c.desk, { d => d.players.lookup(c.id) ?? [] })
 }
 
-/// Moves a player to another session, in this app or another. `Event.Stays` says if core won't.
+/// Moves a player to another session, in this app or another. `Event.Stays` says if core won't take it on.
 pub fn Session.move_player(c: Session, player: bloodyhell.EntityId, to: Destination) -> CallId {
     c.ask(.Move { player, to: to.clone() })
 }
@@ -65,8 +66,8 @@ pub fn Session.move_player(c: Session, player: bloodyhell.EntityId, to: Destinat
 /// Ends the session, which disconnects whoever is left.
 pub fn Session.end(c: Session) { let _ = c.ask(.End) }
 
-/// Reads one of the project's assets, such as `worlds/lobby.nbt`, for `Event.File`. It holds up everyone in the process
-/// for as long as the disk takes.
+/// Reads an asset for `Event.File`: the app's `assets/` has it, or else the project's. A world the app declares is
+/// `worlds/NAME.polar`. It holds up everyone in the process for as long as the disk takes.
 pub fn Session.read(c: Session, path: str) { let _ = c.ask(.Read { path: path.clone() }) }
 
 /// Prints a line to the app's log.

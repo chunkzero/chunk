@@ -66,7 +66,8 @@ CLI and the checkout must have the same version.
 doesn't have it yet (about 220 MB, once; `chunk dev` does the same). It then runs the project's Gradle wrapper with
 `chunkArtifacts`, passing its own executable as `-Pchunk.executable`, so Gradle's backend compilation and client
 generation use the same CLI. It then publishes the release directory and its archive into `PROJECT/dist`, or into
-`--output DIR`, and prints the archive's path. A failed or cancelled Gradle build publishes nothing.
+`--output DIR`, and prints the archive's path. It builds the project's [Blood apps](../../blood/README.md#building) with
+`blood build`, and doesn't run Gradle for a project that has only those. A failed or cancelled build publishes nothing.
 [`chunk-build`](../chunk-build/README.md) describes what a release holds.
 
 ### `dev`
@@ -97,8 +98,8 @@ than `.dev.vars`, and rebuilds 300 ms after the last change (`--no-watch` rebuil
 starts beside the running one and new players go to it:
 
 - If only backend code changed, existing sessions stay on the previous release until their players leave.
-- If an app's JAR changed, earlier releases drain: they stop once empty for 10 seconds, or after `--drain-seconds`
-  (default 30, at most 120), disconnecting the players still on them.
+- If an app's JAR or executable changed, earlier releases drain: they stop once empty for 10 seconds, or after
+  `--drain-seconds` (default 30, at most 120), disconnecting the players still on them.
 - A failed build leaves the previous release serving.
 
 A forced restart (`r`) rebuilds and replaces every running release at once, ending their sessions.

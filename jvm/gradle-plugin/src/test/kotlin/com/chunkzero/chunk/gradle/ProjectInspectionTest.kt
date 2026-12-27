@@ -15,7 +15,7 @@ class ProjectInspectionTest {
         directory.resolve("apps/games/duels").toFile().mkdirs()
         val apps =
             readApps(
-                """{"version":1,"apps":[{"id":"arena","directory":"apps/games/duels","gradle_project":":apps:games:duels"}]}""",
+                """{"version":1,"apps":[{"id":"arena","directory":"apps/games/duels","gradle_project":":apps:games:duels"},{"id":"mine","directory":"apps/mine"}]}""",
                 directory.toFile(),
             )
         assertEquals(AppMetadata("arena", "apps/games/duels", ":apps:games:duels"), apps.single())

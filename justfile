@@ -27,6 +27,10 @@ lint:
     buf lint proto
     pnpm lint
 
+# Regenerate `blood/sync` from `proto/`. `bproto` is built from Blood's own repository.
+blood-proto:
+    bproto generate --grpc --out blood/sync --proto-path proto chunk/sync/v1/core.proto chunk/sync/v1/gateway.proto chunk/sync/v1/jvm.proto chunk/minecraft/v1/gateway.proto
+
 # Reject Rust dependencies whose licenses are not allowed in deny.toml.
 licenses:
     cargo deny check licenses

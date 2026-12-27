@@ -89,6 +89,7 @@ function readManifest(bytes: Uint8Array): ReleaseManifest | string {
     const appId = app.id;
     if (appIds.has(appId)) return `lists app ${appId} twice`;
     appIds.add(appId);
+    if (app.executable !== undefined) return `has app ${appId}, a Blood app, which only chunk dev runs so far`;
     if (!isRecord(app.sessions)) return `has no sessions for ${appId}`;
     const sessions: [string, ReleaseManifest["apps"][number]["sessions"][string]][] = [];
     for (const [name, session] of Object.entries(app.sessions)) {

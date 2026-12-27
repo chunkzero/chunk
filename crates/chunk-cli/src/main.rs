@@ -32,7 +32,7 @@ enum Command {
     /// Run the local dev server.
     #[command(visible_alias = "local")]
     Dev(local::Options),
-    /// Build the backend and JVM apps into one portable release archive.
+    /// Build the backend and apps into one portable release archive.
     Build(building::Options),
     /// Delete build output and local dev state, keeping local backend data unless --data is set.
     Clean(cleaning::Options),

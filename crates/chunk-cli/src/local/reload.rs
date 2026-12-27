@@ -43,7 +43,7 @@ impl Drain {
         Self { since: Instant::now(), deadline }
     }
 
-    /// Stops the release `within` from now unless it stops sooner anyway; used when a JVM change supersedes pinned
+    /// Stops the release `within` from now unless it stops sooner anyway; used when an app change supersedes pinned
     /// sessions.
     pub fn drain_within(&mut self, within: Duration) {
         let deadline = self.since.elapsed() + within;

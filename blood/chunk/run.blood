@@ -1,8 +1,8 @@
 /// The process around the sessions: a bloodyhell server for Java players, and the link to core.
 namespace chunk
 
-/// Everything that outlives a turn, and a live reload. All of it is plain data; the link's threads are behind a handle.
-pub struct App<G: Discard> {
+/// Everything that outlives a turn. All of it is plain data; the link's threads are behind a handle.
+struct App<G: Discard> {
     server: bloodyhell.Server
     java: java.Front
     rooms: Rooms<G>
@@ -29,18 +29,6 @@ pub fn run<G: Game + bloodyhell.Game + java.Tap + std.Storable>() -> u8 needs { 
         if app.exit is .Some(code) { return code }
         app.turn()
     }
-}
-
-/// Runs one turn at a time for the loader `chunk dev` uses, which swaps the code in between.
-/// `op` 0 starts the app and returns it, 1 runs a turn, and 3 returns 0 if the app isn't the shape this code knows.
-/// A turn returns 0 once the process should end.
-pub fn live<G: Game + bloodyhell.Game + java.Tap + std.Storable>(app: u64, op: u64) -> u64 needs { std.sys.Host, std.sys.Threads } {
-    if op == 0 { return if start<G>() is .Some(a) { std.hot.box_new(a) } else { 0 } }
-    let .Claimed(a) = std.hot.try_box_claim<App<G>>(app) else { return 0 }
-    if op == 1 { a.turn() }
-    let over = a.exit.is_some()
-    std.hot.box_put(app, a)
-    if over { 0 } else { app }
 }
 
 priv fn start<G: Game + bloodyhell.Game + java.Tap + std.Storable>() -> Option<App<G>> needs { std.sys.Host, std.sys.Threads } {
@@ -148,8 +136,15 @@ priv fn App.ask<G: Game + bloodyhell.Game>(mut a: App<G>) needs { std.sys.Fs, st
         match wish {
             .End => if a.rooms.phase(session) is .Some(.Ready) { a.rooms.finish(mut a.server, session) },
             .Read { path } => {
-                let bytes: Result<Vec<u8>, str> = try { .Ok(std.sys.Fs.read("${a.rooms.assets}/$path")?) } catch {
-                    std.sys.IoError { kind, .. } => .Err(kind.message())
+                let bytes: Result<Vec<u8>, str> = .Err("There is no such asset")
+                for part in ["app/", "shared/", ""] {
+                    try {
+                        bytes = .Ok(std.sys.Fs.read("${a.rooms.assets}/$part$path")?)
+                        break
+                    } catch {
+                        std.sys.IoError { kind: .NotFound, .. } => (),
+                        std.sys.IoError { kind, .. } => bytes = .Err(kind.message()),
+                    }
                 }
                 a.rooms.tell(mut a.server, session, .File { path: path.clone(), bytes })
             }

@@ -77,10 +77,12 @@ pub fn snake(name: &str) -> String {
 
 /// `highScore` and `high-score` are both `HighScore`.
 pub fn type_name(name: &str) -> String {
-    let name: String = words(name)
-        .iter()
-        .map(|word| format!("{}{}", word[..1].to_ascii_uppercase(), word[1..].to_ascii_lowercase()))
-        .collect();
+    let mut words = words(name);
+    for word in &mut words {
+        word.make_ascii_lowercase();
+        word[..1].make_ascii_uppercase();
+    }
+    let name = words.concat();
     if name.starts_with(|first: char| first.is_ascii_alphabetic()) && name != "Self" {
         name
     } else {
