@@ -160,18 +160,22 @@ async fn serve(
         tokio::spawn(logs::follow_jvms(state.join("control").join("nodes"), reporter.clone(), stop.clone()));
     }
     available_addresses(options.bind, options.control_bind)?;
-    reporter.running("Build", "Gradle chunkArtifacts");
+    reporter.running("Build", "Compiling the backend and apps");
     let started = Instant::now();
     let built = building::execute(&project, building::BuildMode::Dev, stop.clone(), reporter.build_progress()).await?;
     reporter.done("Build", format!("{} · release {}", report::seconds(started.elapsed()), short(&built.release.id)));
-    let required = built.java.version;
-    reporter.running("Java", format!("Checking Java {required}+"));
+    let required = built.java.as_ref().map(|java| java.version);
+    if let Some(required) = required {
+        reporter.running("Java", format!("Checking Java {required}+"));
+    }
     let assets = built.asset_store.clone();
     let packs = packs::Packs::start(assets.clone(), options.pack_bind, options.pack_url.as_ref()).await?;
     let pack_url_prefix = Some(packs.url_prefix().to_owned());
     let staged = stage(&project, built, options.java.as_deref(), pack_url_prefix.as_deref(), &stop).await?;
     packs.serve(&staged.control.assets);
-    reporter.done("Java", format!("{required}+ · {}", staged.java.display()));
+    if let Some(required) = required {
+        reporter.done("Java", format!("{required}+ · {}", staged.java.display()));
+    }
     let settings = Settings {
         state,
         assets,
@@ -211,11 +215,17 @@ async fn stage(
     pack_url_prefix: Option<&str>,
     stop: &CancellationToken,
 ) -> io::Result<Staged> {
-    let java = java.map_or_else(|| Ok(built.java.executable), std::path::absolute)?;
-    tokio::select! {
-        () = stop.cancelled() => building::cancelled(stop)?,
-        result = java_version(&java, built.java.version) => result?,
-    }
+    let java = if let Some(required) = built.java {
+        let java = java.map_or_else(|| Ok(required.executable), std::path::absolute)?;
+        tokio::select! {
+            () = stop.cancelled() => building::cancelled(stop)?,
+            result = java_version(&java, required.version) => result?,
+        }
+        java
+    } else {
+        // Nothing in this release runs on it. A later one takes the same, once the project gets a JVM app.
+        java.unwrap_or(Path::new("java")).to_owned()
+    };
     let secrets = dev_vars::read(&project.root)?;
     let mut bundle = chunk_build::read_backend(&built.release.directory)?;
     let missing: Vec<_> = bundle.contracts.env.secrets.iter().filter(|name| secrets.get(name).is_none()).collect();

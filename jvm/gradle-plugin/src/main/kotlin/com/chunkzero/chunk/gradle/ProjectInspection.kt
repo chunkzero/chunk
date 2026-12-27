@@ -54,8 +54,8 @@ internal fun readApps(
     val root = JsonParser.parseString(metadata).asJsonObject
     require(root["version"]?.asInt == 1) { "Unsupported chunk inspect metadata version" }
     val apps =
-        requireNotNull(root["apps"]?.asJsonArray) { "chunk inspect returned no apps inventory" }.map { value ->
-            val app = value.asJsonObject
+        // An app without a Gradle project is a Blood app, which the chunk CLI builds.
+        requireNotNull(root["apps"]?.asJsonArray) { "chunk inspect returned no apps inventory" }.map { it.asJsonObject }.filter { it.has("gradle_project") }.map { app ->
             val id = requireNotNull(app["id"]?.asString) { "App ID missing from chunk inspect" }
             require(id.matches(Regex("[A-Za-z_][A-Za-z0-9_]{0,127}"))) { "Invalid app ID: $id" }
             val path = requireNotNull(app["directory"]?.asString) { "App directory missing: $id" }

@@ -13,7 +13,7 @@ use chunk_protocol::{
         AcknowledgeConfiguration, ChunkBatchFinished, ChunkBatchReceived, ConfigurationAcknowledged,
         ConfigurationClientInformation, ConfigurationClientInformationParticleStatus, ConfigurationKeepAlive,
         ConfigurationKeepAliveResponse, ConfigurationPing, ConfigurationPong, ConfirmTeleport, EncryptionRequest,
-        FinishConfiguration, Handshake, KnownPacks, LoginAcknowledged, LoginDisconnect, LoginStart, LoginSuccess,
+        FinishConfiguration, Handshake, KnownPacks, KnownPacksPacksEntry, LoginAcknowledged, LoginDisconnect, LoginStart, LoginSuccess,
         MovePosition, PlayKeepAlive, PlayKeepAliveResponse, PlayPing, PlayPong, PlayerLoaded, SelectKnownPacks,
         SetCompression, StartConfiguration, SynchronizePosition, UnsignedCommand, VERSION,
     },
@@ -254,7 +254,16 @@ impl Bot {
                 self.encoder.packet(&ConfigurationPong { id: parse::<ConfigurationPing>(body)?.id })?;
             }
             (Phase::Configuration, SelectKnownPacks::ID) => {
-                self.encoder.packet(&KnownPacks { packs: BoundedArray::new(Vec::new())? })?;
+                // A vanilla client has the game's own data pack, and some servers insist on it.
+                let offered = parse::<SelectKnownPacks>(body)?.packs;
+                let packs = offered.as_slice().iter().filter(|pack| pack.namespace.as_str() == "minecraft").map(|pack| {
+                    KnownPacksPacksEntry {
+                        namespace: pack.namespace.clone(),
+                        id: pack.id.clone(),
+                        version: pack.version.clone(),
+                    }
+                });
+                self.encoder.packet(&KnownPacks { packs: BoundedArray::new(packs.collect())? })?;
             }
             (Phase::Configuration, FinishConfiguration::ID) => {
                 self.encoder.packet(&AcknowledgeConfiguration)?;

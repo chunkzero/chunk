@@ -1,0 +1,23 @@
+{
+  "wallets": {
+    "fields": {
+      "coins": {
+        "schema": {
+          "type": "integer"
+        },
+        "optional": false
+      },
+      "player": {
+        "schema": {
+          "type": "player"
+        },
+        "optional": false
+      }
+    },
+    "indexes": {
+      "by_player": [
+        "player"
+      ]
+    }
+  }
+}

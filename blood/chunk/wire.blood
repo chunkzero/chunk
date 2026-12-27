@@ -1,0 +1,38 @@
+/// One call on one connection.
+namespace chunk
+
+const MIN_PAUSE_MS: u64 = 250
+
+const MAX_PAUSE_MS: u64 = 5000
+
+const LIMITS: proto.Options = proto.Options { max_message_bytes: MESSAGE_BYTES, max_unknown_bytes: 65_536 }
+
+/// Core tells its process an address on this machine or its private network, so the link isn't encrypted.
+fn dial(endpoint: str) -> chunk.sync.v1.CoreClient needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, http.HostLookup } fails { grpc.Status } {
+    let url = http.parse_url(endpoint) catch { _ => fail grpc.Status.invalid_argument("$endpoint is no address") }
+    let config = grpc.ChannelConfig.cleartext_url(url)?.with_private_ips().without_default_timeout().with_connect_timeout_ms(5000)
+        .with_envelope_limits(grpc.EnvelopeLimits { max_recv_message_bytes: MESSAGE_BYTES, max_send_message_bytes: MESSAGE_BYTES })
+        .with_queue_limits(64, 2 * MESSAGE_BYTES)
+    chunk.sync.v1.CoreClient.new(grpc.Channel.open(move config)?)
+}
+
+fn options(token: str) -> grpc.CallOptions fails { grpc.Status } {
+    let m = grpc.Metadata.new()
+    m.append("authorization", "Bearer $token")?
+    grpc.CallOptions.default().with_metadata(move m)
+}
+
+/// Core's answer, or its refusal. It fails if core may not have got the call.
+fn call(mut core: chunk.sync.v1.CoreClient, token: str, request: chunk.sync.v1.CallRequest, timeout_ms: u64) -> Result<Vec<u8>, chunk.sync.v1.Error>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { grpc.Status }
+{
+    let r = core.call_with(request, options(token)?.with_timeout_ms(timeout_ms))?
+    match move r.outcome {
+        .Some(.Result(bytes)) => .Ok(bytes),
+        .Some(.Error(e)) => .Err(e),
+        .None => .Ok([]),
+    }
+}
+
+/// Whether the same call may succeed later.
+fn retryable(code: chunk.sync.v1.Error_Code) -> bool { code is .Unavailable | .Overloaded }

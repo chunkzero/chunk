@@ -4,6 +4,8 @@ use chunk_contract::{Deployment, Schema};
 
 use crate::{BackendMetadata, quote};
 
+#[cfg(feature = "compiler")]
+pub(crate) mod blood;
 mod java;
 mod kotlin;
 mod output;

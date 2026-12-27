@@ -1,0 +1,30 @@
+/// A flat room. The least an app has to be.
+namespace mine
+
+pub struct Game { session: chunk.Session, spawn: bloodyhell.WorldId }
+
+impl java.Tap for Game {}
+
+impl chunk.Game for Game {
+    fn open(mut s: bloodyhell.Server, session: chunk.Session) -> Game fails { chunk.Unfit } {
+        Game { session: session.clone(), spawn: s.add_world(bloodyhell.World {}) }
+    }
+}
+
+impl bloodyhell.Game for Game {
+    fn on(mut g: Game, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+        match e {
+            .Join { player } => {
+                s.set_mode(player, .Creative)
+                s.spawn(player, g.spawn, mc.Pos.new(0.5, -60.0, 0.5))
+            }
+            .NeedChunk { world, at } => {
+                let c = bloodyhell.Chunk.blank()
+                for x in 0..16i32 { for z in 0..16i32 { c.set(x, 3, z, mc.block.GRASS_BLOCK) } }
+                s.set_chunk(world, at, c)
+            }
+            _ => (),
+        }
+        .Allow
+    }
+}

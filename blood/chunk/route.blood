@@ -1,0 +1,82 @@
+/// Gives what happens on the server to the session it concerns.
+namespace chunk
+
+impl<G: Game + bloodyhell.Game + java.Tap> bloodyhell.Game for Rooms<G> {
+    fn on(mut r: Rooms<G>, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply { r.pass(mut s, e) }
+
+    fn commands(r: Rooms<G>) -> bloodyhell.Shape {
+        if r.games.is_empty() { .Group([]) } else { bloodyhell.Game.commands<G>(r.games[0]) }
+    }
+}
+
+impl<G: Game + bloodyhell.Game + java.Tap> java.Tap for Rooms<G> {
+    fn incoming(mut r: Rooms<G>, mut s: bloodyhell.Server, from: java.Player, mut p: java.wire.client.Any) -> bloodyhell.Reply {
+        // The first one answers the teleport into the session's world.
+        if p is .AcceptTeleportation(_) { r.arrive(from.id()) }
+        let .Some((id, i)) = r.slot_of(from.id()) else { return .Allow }
+        let reply = java.Tap.incoming<G>(mut r.games[i], mut s, from, mut p)
+        r.own(s, id)
+        reply
+    }
+
+    fn outgoing(mut r: Rooms<G>, s: bloodyhell.Server, to: java.Player, mut p: java.wire.server.Any) -> bloodyhell.Reply {
+        let .Some((_, i)) = r.slot_of(to.id()) else { return .Allow }
+        java.Tap.outgoing<G>(mut r.games[i], s, to, mut p)
+    }
+
+    fn answered(mut r: Rooms<G>, mut s: bloodyhell.Server, login: bloodyhell.EntityId, question: i32, data: Option<Vec<u8>>) {
+        let .Some((ours, _)) = r.asked.lookup(login) else { return }
+        if question != ours { return }
+        let _ = r.asked.remove(login)
+        if !r.admit(mut s, login, data ?? []) { r.reject(mut s, login) }
+    }
+
+    fn watches(r: Rooms<G>, to: java.Player) -> bool {
+        let .Some((_, i)) = r.slot_of(to.id()) else { return false }
+        java.Tap.watches<G>(r.games[i], to)
+    }
+}
+
+priv fn Rooms.pass<G: Game + bloodyhell.Game>(mut r: Rooms<G>, mut s: bloodyhell.Server, e: bloodyhell.Event) -> bloodyhell.Reply {
+    if e is .Login { login } {
+        r.question(mut s, login)
+        return .Allow
+    }
+    if e is .Tick {
+        for id in r.slots.keys() { let _ = r.play(mut s, id, e) }
+        return .Allow
+    }
+    let .Some(id) = r.concerned(s, e) else { return if e is .Join { .. } { .Deny } else { .Allow } }
+    let reply = r.play(mut s, id, e)
+    if e is .Quit { player } { r.part(player) }
+    reply
+}
+
+priv fn Rooms.play<G: Game + bloodyhell.Game>(mut r: Rooms<G>, mut s: bloodyhell.Server, id: str, e: bloodyhell.Event) -> bloodyhell.Reply {
+    let .Some(i) = r.slots.lookup(id) else { return .Allow }
+    let reply = bloodyhell.Game.on<G>(mut r.games[i], mut s, e)
+    r.own(s, id)
+    reply
+}
+
+priv fn Rooms.concerned<G>(r: Rooms<G>, s: bloodyhell.Server, e: bloodyhell.Event) -> Option<str> {
+    match e {
+        .Tick | .Login { .. } => .None,
+        .Join { player } | .Quit { player } | .Chat { player, .. } | .Command { player, .. } | .Suggest { player, .. } | .Form { player, .. }
+        | .Move { player, .. } | .Touch { player, .. } | .GiveUp { player, .. } | .Break { player, .. } | .Place { player, .. } | .Use { player, .. }
+        | .Message { player, .. } | .Pick { player, .. } | .Attack { player, .. } | .Swing { player } | .Hold { player, .. } | .Interact { player, .. }
+        | .UseItem { player, .. } | .Release { player, .. } | .Consume { player, .. } | .Respawn { player } | .Dismount { player, .. } | .Steer { player, .. }
+        | .Wake { player } | .Keys { player, .. } | .Fly { player, .. } | .Glide { player, .. } | .Spectate { player, .. } | .Settings { player }
+        | .Pickup { player, .. } | .Click { player, .. } | .Clicked { player, .. } | .Craft { player, .. } | .Drop { player, .. } | .Close { player, .. }
+        | .Input { player, .. } | .Sign { player, .. } | .Write { player, .. } | .NeedMap { player, .. } | .WantStats { player } | .Pack { player, .. }
+        | .Cookie { player, .. } => r.room_of(player),
+        .Neighbor { world, .. } | .NeedChunk { world, .. } | .Unload { world, .. } => r.worlds.lookup(world),
+        .Hurt { entity, .. } | .Die { entity, .. } | .EffectOver { entity, .. } | .Hit { shot: entity, .. } => r.worlds.lookup(s.entities.get_view(entity)?.world),
+    }
+}
+
+priv fn Rooms.slot_of<G>(r: Rooms<G>, player: bloodyhell.EntityId) -> Option<(str, u64)> {
+    let id = r.room_of(player)?
+    let i = r.slots.lookup(id)?
+    .Some((id, i))
+}

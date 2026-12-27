@@ -1,0 +1,8 @@
+Package {
+    name: "chunk_APP",
+    entry: "chunk_APP.main",
+    deps: [
+        Dep { name: "APP", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] },
+        Dep { name: "chunk", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] },
+    ],
+}

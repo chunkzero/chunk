@@ -36,13 +36,45 @@ fn is_true(value: &bool) -> bool {
     *value
 }
 
+/// What runs an app's sessions, and the release file it is in.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[serde(untagged)]
+pub enum Program {
+    Jar {
+        jar: String,
+        java_version: u32,
+    },
+    /// An executable for one `platform`, such as `linux-x86_64`.
+    Native {
+        executable: String,
+        platform: String,
+    },
+}
+
+impl Program {
+    /// The release file it is in.
+    #[must_use]
+    pub fn file(&self) -> &str {
+        match self {
+            Self::Jar { jar, .. } => jar,
+            Self::Native { executable, .. } => executable,
+        }
+    }
+}
+
+/// The platform this process runs on, as [`Program::Native`] names it.
+#[must_use]
+pub fn platform() -> String {
+    format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AppArtifact {
     pub id: String,
-    pub jar: String,
+    #[serde(flatten)]
+    pub program: Program,
+    /// The digest of the program's file.
     pub sha256: String,
-    pub java_version: u32,
     pub sessions: BTreeMap<String, SessionDeclaration>,
 }
 

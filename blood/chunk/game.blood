@@ -1,0 +1,94 @@
+/// Runs a bloodyhell game's sessions for core.
+///
+/// A game is what it is without Chunk: plain state with `bloodyhell.Game`. One value of it is one session. `chunk.Game`
+/// adds how a session starts and what it hears from core. The process has one `bloodyhell.Server`, whose events go to
+/// the session they concern: a player's to the session they were sent to, a world's to the session that added it, and
+/// `Tick` to each.
+namespace chunk
+
+pub trait Game {
+    /// Starts a session. The worlds it adds are its own and go when it ends. This holds up everyone else in the
+    /// process, so it has to be quick.
+    fn open(mut s: bloodyhell.Server, session: Session) -> Self fails { Unfit };
+
+    fn heard(mut g: Self, mut s: bloodyhell.Server, e: Event) {}
+}
+
+/// Why a session can't start. Operators see it, players don't.
+pub struct Unfit { pub why: str }
+
+pub enum Event {
+    /// What came of a call. `backend.read` turns it into the function's own types.
+    Answer { answer: Answer }
+    /// Core didn't move a player, who stays. There is no event for a move that works: they just quit.
+    Stays { player: bloodyhell.EntityId, why: str }
+    /// The session is over, and its players are about to be disconnected. No more will come.
+    Ending
+}
+
+/// What a game keeps to talk to core. It is plain data: calls wait in here until the turn is over, and whatever
+/// comes of them is an `Event`.
+pub struct Session {
+    pub id: str
+    /// Which of the app's `implementations` this is. `backend` has an enum of them for each app.
+    pub kind: str
+    /// How many players core sends at most.
+    pub capacity: u32
+    /// The configuration it was created with, as JSON.
+    pub config: Vec<u8>
+    /// The environment's name, or nothing outside of one.
+    pub environment: str
+    /// The directory of the app's assets, or nothing if it has none.
+    pub assets: str
+    desk: u64
+}
+
+/// Where a player can go. `backend.places` has those the project's apps declare.
+@derive(Eq)
+pub struct Destination {
+    pub key: str
+    /// The app and one of its session types, as in `arena/default`.
+    pub session: str
+    pub profile: str
+}
+
+/// Everyone in this session.
+pub fn Session.players(c: Session) -> Vec<bloodyhell.EntityId> {
+    std.hot.with_box<Desk, Vec<bloodyhell.EntityId>>(c.desk, { d => d.players.lookup(c.id) ?? [] })
+}
+
+/// Moves a player to another session, in this app or another. `Event.Stays` says if core won't.
+pub fn Session.move_player(c: Session, player: bloodyhell.EntityId, to: Destination) -> CallId {
+    c.ask(.Move { player, to: to.clone() })
+}
+
+/// Ends the session, which disconnects whoever is left.
+pub fn Session.end(c: Session) { let _ = c.ask(.End) }
+
+/// Calls a backend function. The functions of `backend` do this with the right types.
+pub fn Session.call(c: Session, kind: Kind, player: Option<bloodyhell.EntityId>, function: str, arguments: str) -> CallId {
+    c.ask(.Call { kind: kind.clone(), player, function: function.clone(), arguments: arguments.clone() })
+}
+
+/// What sessions asked for this turn, and who is in them. It lives outside the game's state so that a `Session` can
+/// be kept anywhere in it.
+struct Desk {
+    calls: u64 = 0
+    wishes: Vec<(CallId, str, Wish)> = []
+    players: Map<str, Vec<bloodyhell.EntityId>> = Map.new()
+}
+
+enum Wish {
+    Call { kind: Kind, player: Option<bloodyhell.EntityId>, function: str, arguments: str }
+    Move { player: bloodyhell.EntityId, to: Destination }
+    End
+}
+
+priv fn Session.ask(c: Session, wish: Wish) -> CallId {
+    std.hot.with_box_mut<Desk, CallId>(c.desk, { mut d =>
+        d.calls += 1
+        let id = CallId { raw: d.calls }
+        d.wishes.push((id, c.id.clone(), wish.clone()))
+        id
+    })
+}

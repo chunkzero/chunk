@@ -1,0 +1,43 @@
+/// What core tells an app's process when it starts it.
+namespace chunk
+
+pub struct Launch {
+    pub endpoint: str
+    pub token: str
+    pub deployment: str
+    pub app: str
+    pub process: str
+    pub generation: u64
+    pub profile: str
+    pub digest: str
+    /// The address players connect to, without its port.
+    pub address: str
+    /// The environment's name, or nothing outside of one.
+    pub environment: str
+    /// Where the app's worlds and files are.
+    pub assets: str
+}
+
+pub struct Missing { pub name: str }
+
+pub fn Launch.read() -> Launch needs { std.sys.Env } fails { Missing } {
+    Launch {
+        endpoint: required("CHUNK_CORE_ENDPOINT")?,
+        token: required("CHUNK_PROCESS_TOKEN")?,
+        deployment: required("CHUNK_DEPLOYMENT")?,
+        app: required("CHUNK_APP_ID")?,
+        process: required("CHUNK_PROCESS_ID")?,
+        generation: std.num.parse_u64(required("CHUNK_PROCESS_GENERATION")?) catch { _ => fail Missing { name: "CHUNK_PROCESS_GENERATION" } },
+        profile: required("CHUNK_MACHINE_PROFILE")?,
+        digest: required("CHUNK_ARTIFACT_DIGEST")?,
+        address: std.sys.Env.var("CHUNK_PLAYER_ADDRESS") ?? "127.0.0.1",
+        environment: std.sys.Env.var("CHUNK_ENVIRONMENT_NAME") ?? "",
+        assets: std.sys.Env.var("CHUNK_ASSETS") ?? "",
+    }
+}
+
+priv fn required(name: str) -> str needs { std.sys.Env } fails { Missing } {
+    let .Some(value) = std.sys.Env.var(name) else { fail Missing { name: name.clone() } }
+    if value.is_empty() { fail Missing { name: name.clone() } }
+    value
+}

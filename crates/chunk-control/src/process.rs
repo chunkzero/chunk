@@ -1,6 +1,7 @@
 use crate::{
     Error, Host, HostLaunch, JvmIdentity, ProcessHostConfig, Progress, Registration, Release, Result, RuntimeConnection,
 };
+use chunk_contract::Program;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -151,12 +152,20 @@ impl ProcessHost {
         }
         let directory = self.config.releases.join(&release.release_id);
         let root = directory.canonicalize()?;
-        let jar = directory.join(&artifact.jar).canonicalize()?;
-        let bytes = std::fs::read(&jar)?;
-        if !jar.starts_with(&root) || format!("{:x}", Sha256::digest(&bytes)) != artifact.sha256 {
+        let program = directory.join(artifact.program.file()).canonicalize()?;
+        let bytes = std::fs::read(&program)?;
+        if !program.starts_with(&root) || format!("{:x}", Sha256::digest(&bytes)) != artifact.sha256 {
             return Err(Error::Invalid("app artifact digest mismatch"));
         }
-        classpath::verify(&root, &jar, &bytes)?;
+        match &artifact.program {
+            Program::Jar { .. } => classpath::verify(&root, &program, &bytes)?,
+            Program::Native { platform, .. } => {
+                if *platform != chunk_contract::platform() {
+                    return Err(Error::Invalid("app was built for another platform"));
+                }
+                make_executable(&program)?;
+            }
+        }
         let assets = release.assets.materialize(&self.config.assets, app)?;
         std::fs::create_dir_all(&self.config.directory)?;
         let log_path = self.path(id, "jvm.log")?;
@@ -188,14 +197,16 @@ impl ProcessHost {
             let log = chunk_service::private_file(&log_path)?;
             let mut command = Command::new("/bin/sh");
             chunk_service::withhold_platform_env(command.as_std_mut());
+            command.args(["-c", GATE, "sh"]);
+            if let Program::Jar { .. } = artifact.program {
+                command
+                    .arg(&self.config.java)
+                    .arg(format!("-Xmx{}m", size.memory_mib))
+                    // Polar worlds load zstd through JNI.
+                    .args(["--enable-native-access=ALL-UNNAMED", "-jar"]);
+            }
             command
-                .args(["-c", GATE, "sh"])
-                .arg(&self.config.java)
-                .arg(format!("-Xmx{}m", size.memory_mib))
-                // Polar worlds load zstd through JNI.
-                .arg("--enable-native-access=ALL-UNNAMED")
-                .arg("-jar")
-                .arg(&jar)
+                .arg(&program)
                 .env("CHUNK_PROCESS_TOKEN", &process.token)
                 .env("CHUNK_ENVIRONMENT", &deployment.environment)
                 .env("CHUNK_DEPLOYMENT", &deployment.deployment)
@@ -634,6 +645,18 @@ fn inherit_lock(command: &mut Command, lock: File) -> io::Result<()> {
 #[cfg(not(unix))]
 fn inherit_lock(_command: &mut Command, _lock: File) -> io::Result<()> {
     Err(io::Error::new(io::ErrorKind::Unsupported, "JVM launches require Unix"))
+}
+
+/// Releases keep no file modes, so whoever runs a program sets its own.
+#[cfg(unix)]
+fn make_executable(program: &std::path::Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o555))
+}
+
+#[cfg(not(unix))]
+fn make_executable(_program: &std::path::Path) -> io::Result<()> {
+    Ok(())
 }
 
 /// The write end of a spawned JVM's [`GATE`].

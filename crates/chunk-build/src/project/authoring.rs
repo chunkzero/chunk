@@ -96,7 +96,13 @@ fn collect(
         let assets = Root { directory: &directory.join("assets"), prefix: &prefix, require_sources };
         let declaration = parse(&app_path, true, &assets)?;
         let id = declaration.id.ok_or_else(|| invalid(&app_path, "app.ts requires an explicit literal id"))?;
-        require_file(&directory.join("build.gradle.kts"))?;
+        let blood = fs::symlink_metadata(directory.join("package.blood")).is_ok();
+        let gradle = directory.join("build.gradle.kts");
+        if !blood {
+            require_file(&gradle)?;
+        } else if fs::symlink_metadata(&gradle).is_ok() {
+            return Err(invalid(directory, "an app has either a build.gradle.kts or a package.blood, not both"));
+        }
         inventory.modules.push(Module {
             path: app_path,
             namespace: format!("apps/{id}/app"),
@@ -109,7 +115,7 @@ fn collect(
         inventory.apps.push(AppMetadata {
             id,
             directory: format!("apps/{relative}"),
-            gradle_project: format!(":apps:{}", relative.replace('/', ":")),
+            gradle_project: (!blood).then(|| format!(":apps:{}", relative.replace('/', ":"))),
             domain: relative.into(),
             runtime: declaration.runtime,
             sessions: declaration.sessions,

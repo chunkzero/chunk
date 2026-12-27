@@ -1,6 +1,8 @@
 //! Backend compilation, generated clients and immutable application releases.
 
 pub mod assets;
+#[cfg(feature = "compiler")]
+pub mod blood;
 mod codegen;
 pub use codegen::{GenerationTarget, generate};
 #[cfg(feature = "compiler")]

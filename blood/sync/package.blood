@@ -1,0 +1,9 @@
+/// `chunk.sync`: the messages and calls of core's sync protocol, generated from `proto/` by `just blood-proto`.
+Package {
+    name: "chunk.sync",
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler],
+    deps: [
+        Dep { name: "grpc", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+        Dep { name: "proto", source: .Blood, caps: [] },
+    ],
+}

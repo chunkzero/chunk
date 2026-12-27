@@ -5,6 +5,8 @@ pub(crate) enum Phase {
     /// The first build downloads the compiler for backend code.
     Toolchain,
     Compile,
+    /// Blood apps, whose first build also fetches bloodyhell.
+    Blood,
     Release,
 }
 
@@ -13,6 +15,7 @@ impl Phase {
         match self {
             Self::Toolchain => "Toolchain",
             Self::Compile => "Compile",
+            Self::Blood => "Blood",
             Self::Release => "Release",
         }
     }
@@ -20,7 +23,8 @@ impl Phase {
     pub fn detail(self) -> &'static str {
         match self {
             Self::Toolchain => "Downloading scriptc, which compiles backend code to WebAssembly (about 220 MB, once)",
-            Self::Compile => "Gradle chunkArtifacts",
+            Self::Compile => "Backend and JVM apps",
+            Self::Blood => "Blood apps, and bloodyhell for them the first time",
             Self::Release => "Packaging release",
         }
     }

@@ -47,7 +47,9 @@ pub struct AppMetadata {
     pub id: String,
     /// Project-relative path with forward slashes.
     pub directory: String,
-    pub gradle_project: String,
+    /// The Gradle project that builds it. Without one it is a Blood package.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gradle_project: Option<String>,
     pub domain: String,
     pub runtime: RuntimeRequirements,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -57,6 +59,14 @@ pub struct AppMetadata {
     /// The app's own packs; its scopes' packs apply too.
     #[serde(skip)]
     pub packs: BTreeMap<String, Pack>,
+}
+
+impl AppMetadata {
+    /// The IDs of its session types.
+    #[must_use]
+    pub fn implementations(&self) -> Vec<String> {
+        if self.sessions.is_empty() { vec!["default".into()] } else { self.sessions.keys().cloned().collect() }
+    }
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]

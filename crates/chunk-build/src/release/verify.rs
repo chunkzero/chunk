@@ -4,7 +4,7 @@ use std::{
     path::Path,
 };
 
-use chunk_contract::{AppArtifact, AssetContract, Contracts, Deployment};
+use chunk_contract::{AppArtifact, AssetContract, Contracts, Deployment, Program};
 use serde::Deserialize;
 
 use super::{
@@ -19,7 +19,8 @@ use crate::{
 #[derive(Debug)]
 pub struct VerifiedRelease {
     pub id: String,
-    pub java_version: u32,
+    /// The Java its JVM apps need, if it has any.
+    pub java_version: Option<u32>,
     pub apps: Vec<AppArtifact>,
     /// The machine profiles its sessions and destinations run on; empty when it was built without `[local]`.
     pub profiles: BTreeMap<String, MachineProfile>,
@@ -51,7 +52,7 @@ pub(super) fn check(files: &Files) -> io::Result<VerifiedRelease> {
     let file = |name: &str| files.get(name).ok_or_else(|| io::Error::other(format!("release is missing {name}")));
     let manifest = file("release.json")?;
     let Signed { id, metadata } = serde_json::from_slice(manifest).map_err(io::Error::other)?;
-    if metadata.version != 4 || !(25..=100).contains(&metadata.java_version) {
+    if metadata.version != 4 || metadata.java_version.is_some_and(|java| !(25..=100).contains(&java)) {
         return Err(io::Error::other("release requires descriptor version 4 and Java 25–100"));
     }
     if serde_json::to_vec(&Manifest { id: &id, metadata: &metadata }).map_err(io::Error::other)? != *manifest {
@@ -78,7 +79,11 @@ pub(super) fn check(files: &Files) -> io::Result<VerifiedRelease> {
 
     let apps = check_catalog(&metadata, &backend)?;
     for app in apps.values() {
-        check_jar(app, metadata.java_version, files, &backend.contracts)?;
+        match (&app.program, metadata.java_version) {
+            (Program::Jar { jar, .. }, Some(java)) => check_jar(app, jar, java, files, &backend.contracts)?,
+            (Program::Jar { .. }, None) => return Err(io::Error::other("release names no Java version for its JARs")),
+            (Program::Native { executable, .. }, _) => check_native(app, executable, files, &backend.contracts)?,
+        }
     }
     Ok(VerifiedRelease {
         id,
@@ -110,7 +115,9 @@ fn check_catalog(metadata: &Metadata, backend: &Deployment) -> io::Result<BTreeM
     let mut folded = BTreeSet::new();
     for app in &metadata.apps {
         app.validate().map_err(io::Error::other)?;
-        if !(25..=metadata.java_version).contains(&app.java_version) {
+        if let Program::Jar { java_version, .. } = &app.program
+            && !(25..=metadata.java_version.unwrap_or(0)).contains(java_version)
+        {
             return Err(io::Error::other(format!("app {} requires an incompatible Java version", app.id)));
         }
         if !folded.insert(app.id.to_ascii_lowercase()) {
@@ -158,17 +165,30 @@ fn check_catalog(metadata: &Metadata, backend: &Deployment) -> io::Result<BTreeM
     Ok(apps)
 }
 
+/// Checks an app's executable, which nothing here can look into: its session types are those `app.ts` declares.
+fn check_native(app: &AppArtifact, path: &str, files: &Files, contracts: &Contracts) -> io::Result<()> {
+    let intact = path == format!("apps/{}/{}", app.id, app.sha256)
+        && files.get(path).is_some_and(|bytes| content_digest(bytes) == app.sha256);
+    if !intact {
+        return Err(io::Error::other(format!("app {} executable is missing or differs from the release", app.id)));
+    }
+    if contracts.session_methods.iter().flat_map(|methods| &methods.methods).any(|method| method.app == app.id) {
+        return Err(io::Error::other(format!("app {} is a Blood app, which can't have session methods yet", app.id)));
+    }
+    Ok(())
+}
+
 /// Checks the JARs one app runs: its release JAR, or the launcher's dependency closure, with a compatible and
 /// conflict-free classpath, its `Main-Class` and the session schemas and providers it packages.
-fn check_jar(app: &AppArtifact, java: u32, files: &Files, contracts: &Contracts) -> io::Result<()> {
+fn check_jar(app: &AppArtifact, path: &str, java: u32, files: &Files, contracts: &Contracts) -> io::Result<()> {
     let missing = || io::Error::other(format!("app {} JAR is missing or differs from the release", app.id));
-    if app.jar != format!("apps/{}/{}.jar", app.id, app.sha256) {
+    if path != format!("apps/{}/{}.jar", app.id, app.sha256) {
         return Err(missing());
     }
-    let jar = files.get(&app.jar).filter(|bytes| content_digest(bytes) == app.sha256).ok_or_else(missing)?;
+    let jar = files.get(path).filter(|bytes| content_digest(bytes) == app.sha256).ok_or_else(missing)?;
     let launcher = launcher::classpath(jar)?;
     let jars = match &launcher {
-        None => vec![(app.jar.as_str(), jar.as_slice())],
+        None => vec![(path, jar.as_slice())],
         Some(entries) => entries
             .iter()
             .map(|entry| {
