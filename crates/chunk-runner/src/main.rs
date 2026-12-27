@@ -2,6 +2,13 @@ use std::{io, net::SocketAddr};
 
 use chunk_service::{optional, required};
 
+/// Compiling a backend allocates and frees hundreds of megabytes, most of which glibc keeps. jemalloc's background
+/// threads return it. Only x86-64 has one page size: on Arm, jemalloc aborts when the kernel's pages are larger than the
+/// build machine's.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[global_allocator]
+static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 /// Reads `CHUNK_RUNNER_KEY` (the key core credentials are signed with), `CHUNK_RUNNER_BIND`, and the optional limits
 /// `CHUNK_RUNNER_INSTANCES`, `CHUNK_RUNNER_INSTANCES_PER_ENVIRONMENT`, `CHUNK_RUNNER_RUNNING`,
 /// `CHUNK_RUNNER_STREAMS_PER_ENVIRONMENT`,
