@@ -1,7 +1,7 @@
 use super::*;
 use chunk_protocol::{
     decode_packet,
-    versions::v26_2::{ConfigurationKeepAliveResponse, LoginAcknowledged},
+    versions::v26_4::{ConfigurationKeepAliveResponse, LoginAcknowledged},
 };
 
 #[test]
@@ -26,8 +26,8 @@ fn compressed_frames_enforce_threshold_and_exact_size() {
 #[tokio::test]
 async fn encryption_switch_decrypts_buffered_bytes_and_keeps_cipher_state_between_reads() {
     let (mut client, server) = tokio::io::duplex(4096);
-    let secret = [0x12; 16];
-    let mut cipher = cfb8(&secret, true).unwrap();
+    let key = StreamKey { key: Zeroizing::new([0x12; 16]), iv: [0x12; 16] };
+    let mut cipher = cfb8(&key, true).unwrap();
     let acknowledgment = encode_packet(&LoginAcknowledged).unwrap();
     let mut encrypted = acknowledgment.clone();
     apply(&mut cipher, &mut encrypted).unwrap();
@@ -37,7 +37,7 @@ async fn encryption_switch_decrypts_buffered_bytes_and_keeps_cipher_state_betwee
     let mut server = Transport::new(server);
     server.read_frame(4096).await.unwrap();
     assert!(server.has_buffered_data());
-    server.enable_encryption(&secret).unwrap();
+    server.enable_encryption(&key, &key).unwrap();
     decode_packet::<LoginAcknowledged>(&server.read_frame(4096).await.unwrap()).unwrap();
     let mut encrypted = encode_packet(&ConfigurationKeepAliveResponse { keep_alive_id: 42 }).unwrap();
     apply(&mut cipher, &mut encrypted).unwrap();
@@ -74,8 +74,9 @@ async fn sent_output_is_released_and_stays_decodable_while_a_peer_keeps_reading_
     const PACKETS: u32 = 256;
     let (peer, server) = tokio::io::duplex(4096);
     let (mut peer, mut server) = (Transport::new(peer), Transport::new(server));
+    let key = StreamKey { key: Zeroizing::new([7; 16]), iv: [7; 16] };
     for transport in [&mut peer, &mut server] {
-        transport.enable_encryption(&[7; 16]).unwrap();
+        transport.enable_encryption(&key, &key).unwrap();
         transport.enable_compression(256);
     }
     let peer = tokio::spawn(async move {

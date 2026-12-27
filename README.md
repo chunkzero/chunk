@@ -8,7 +8,7 @@ sessions on demand, and moves players between sessions without reconnecting them
 ## Status
 
 chunk is pre-release, and its APIs, storage and configuration still change without compatibility guarantees. It supports
-Minecraft Java Edition 26.2. There is no published SDK release yet, so the way in is a checkout of this repository.
+Minecraft Java Edition 26.4.1. There is no published SDK release yet, so the way in is a checkout of this repository.
 Local development works end to end, and [self-hosting](deploy/compose/README.md) runs on one Docker or Podman host,
 which the CLI deploys to.
 
@@ -38,7 +38,7 @@ just local
 ```
 
 This builds the [local example](examples/local/README.md) and runs it. Join `localhost:25565` with a signed-in Minecraft
-Java Edition 26.2 client; Ctrl-C stops everything.
+Java Edition 26.4.1 client; Ctrl-C stops everything.
 
 To start your own project from this checkout:
 

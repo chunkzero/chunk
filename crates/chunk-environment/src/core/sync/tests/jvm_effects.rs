@@ -340,7 +340,7 @@ async fn a_delivery_is_prepared_on_the_topic_and_released_once_its_jvm_closes_it
     let (jvm, assignment) = place(&fixture, &launches).await;
     let preparation = assignment.preparation.unwrap();
     assert_eq!((preparation.capability, preparation.endpoint.as_str()), (CAPABILITY.to_vec(), "127.0.0.1:1"));
-    assert_eq!(assignment.configuration.unwrap().protocol, 776);
+    assert_eq!(assignment.configuration.unwrap().protocol, 779);
 
     fixture.control.activate(assignment.claim.unwrap()).await.unwrap();
     jvm.player("login", JvmDeliveryPhase::Arrived).await;

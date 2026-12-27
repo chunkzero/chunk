@@ -4,11 +4,12 @@ use std::{future::Future, io};
 
 use chunk_protocol::{
     McString, VarInt,
-    versions::v26_2::{ConfigurationClientInformation, ConfigurationClientInformationParticleStatus},
+    versions::v26_4::{ConfigurationClientInformation, ConfigurationClientInformationParticleStatus},
 };
 use tokio::net::TcpStream;
+use zeroize::Zeroizing;
 
-use super::super::transport::{self, Transport};
+use super::super::transport::{self, StreamKey, Transport};
 
 /// A benchmark peer using the production frame, compression and encryption implementation.
 pub struct Peer(Transport<TcpStream>);
@@ -19,7 +20,8 @@ impl Peer {
     pub fn new(stream: TcpStream, encrypted: bool, compression: Option<usize>) -> io::Result<Self> {
         let mut transport = Transport::new(stream);
         if encrypted {
-            transport.enable_encryption(&[42; 16])?;
+            let key = StreamKey { key: Zeroizing::new([42; 16]), iv: [42; 16] };
+            transport.enable_encryption(&key, &key)?;
         }
         if let Some(threshold) = compression {
             transport.enable_compression(threshold);

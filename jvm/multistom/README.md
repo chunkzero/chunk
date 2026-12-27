@@ -7,7 +7,7 @@ coroutine adapters, described [below](#kotlin).
 
 Minestom comes from [chunkzero/multistom](https://github.com/chunkzero/multistom), pinned to a nightly of
 `com.chunkzero.multistom:multistom` from `https://maven.chunkzero.com/nightlies`. It and the gateway target Minecraft
-Java Edition 26.2.
+Java Edition 26.4.1.
 
 ## Sessions
 

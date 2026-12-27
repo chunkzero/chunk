@@ -1,6 +1,6 @@
 use chunk_protocol::{
     BoundedArray, Encode, McString,
-    versions::v26_2::{
+    versions::v26_4::{
         AcknowledgeConfiguration, ConfigurationClientInformationParticleStatus, FinishConfiguration, KnownPacks,
         SelectKnownPacks,
     },
@@ -31,7 +31,8 @@ async fn cutover_discards_late_source_packets_and_eof_and_retains_settings_acros
         let mut client = Transport::new(client);
         let mut public = Transport::new(server);
         for transport in [&mut client, &mut public] {
-            transport.enable_encryption(&[42; 16]).unwrap();
+            let key = crate::server::transport::StreamKey { key: zeroize::Zeroizing::new([42; 16]), iv: [42; 16] };
+            transport.enable_encryption(&key, &key).unwrap();
             transport.enable_compression(16);
         }
         let mut jvm = Transport::new(jvm);
@@ -119,7 +120,7 @@ async fn active_destination_failure_sends_a_play_disconnect() {
     });
     drop(jvm);
     let packet = client.read_frame(4096).await.unwrap();
-    assert_eq!(packet[0], 0x20);
+    assert_eq!(packet[0], 0x21);
     assert_eq!(server.await.unwrap().unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
 }
 

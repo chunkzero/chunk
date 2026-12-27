@@ -120,7 +120,7 @@ final class PolarLoader implements ChunkLoader {
     }
 
     private int biome(String name) {
-        var id = process.registries().biome().getId(RegistryKey.unsafeOf(name));
+        var id = process.registries().biome().getId(RegistryKey.of(name));
         if (id != -1) return id;
         LOG.log(System.Logger.Level.ERROR, "Unknown biome {0}, loaded as plains", name);
         return plains;

@@ -1,4 +1,4 @@
-//! Generates public protocol modules from pinned local `PrismarineJS` datasets.
+//! Generates public protocol modules from pinned local `minecraft-data` datasets.
 
 mod commands;
 mod packets;
@@ -72,15 +72,16 @@ fn expand(invocation: &Invocation) -> Result<Tokens> {
     let version: Value =
         serde_json::from_slice(inputs.get("version.json").ok_or("version.json must be pinned in source.json")?)?;
     let version_name = string(&version["minecraftVersion"])?;
-    if version_name != "26.2" || string(&version["releaseType"])? != "release" {
-        return Err("this generator's selected packets are validated for release 26.2".into());
+    if version_name != "26.4.1" || string(&version["releaseType"])? != "release" {
+        return Err("this generator's selected packets are validated for release 26.4.1".into());
     }
     let protocol_id = i32::try_from(version["version"].as_i64().ok_or("missing protocol version")?)?;
     let packets = packets::generate(&protocol)?;
     let commands = commands::generate(&protocol)?;
     let module = &invocation.module;
     let documentation = format!(
-        "Java Edition {version_name}; selected handshake, status, login, configuration and play packets. Generated from `PrismarineJS/minecraft-data` @ {} (MIT). Attribution accompanies the dataset.",
+        "Java Edition {version_name}; selected handshake, status, login, configuration and play packets. Generated from {} @ {} (MIT). Attribution accompanies the dataset.",
+        string(&source["repository"])?,
         string(&source["revision"])?
     );
     let dependencies = dependencies

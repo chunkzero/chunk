@@ -2,8 +2,9 @@ use std::{future::Future, io};
 
 use chunk_protocol::{
     Decode, Packet, VarInt, decode_packet,
-    versions::v26_2::{
-        ConfigurationAcknowledged, ConfigurationClientInformation, PlayClientInformation, StartConfiguration,
+    versions::v26_4::{
+        ConfigurationAcknowledged, ConfigurationClientInformation, PLAY_DISCONNECT_ID, PlayClientInformation,
+        StartConfiguration,
     },
 };
 use tokio::{
@@ -111,7 +112,7 @@ where
 }
 
 async fn unavailable<S: AsyncRead + AsyncWrite + Unpin>(public: &mut Transport<S>, error: io::Error) -> io::Error {
-    let _ = configuration::disconnect(public, 0x20, "Gameplay server unavailable").await;
+    let _ = configuration::disconnect(public, PLAY_DISCONNECT_ID, "Gameplay server unavailable").await;
     error
 }
 

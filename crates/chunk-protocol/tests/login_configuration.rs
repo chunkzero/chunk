@@ -1,8 +1,8 @@
-#![cfg(feature = "mc-26-2")]
+#![cfg(feature = "mc-26-4")]
 
 use chunk_protocol::{
     BoundedArray, ByteArray, Decode, Direction, Encode, Error, McString, Packet, State, Uuid, VarInt, decode_packet,
-    encode_packet, versions::v26_2::*,
+    encode_packet, versions::v26_4::*,
 };
 
 fn check_wire<P: Packet + Encode + Decode + std::fmt::Debug + PartialEq>(packet: &P, body: &[u8]) {
@@ -27,20 +27,21 @@ fn login_start_and_encryption_match_wire() {
     );
     check_wire(
         &EncryptionRequest {
+            salt: 0x0102_0304_0506_0708,
             server_id: McString::new("").unwrap(),
             public_key: ByteArray::new(vec![0x30, 0x01]).unwrap(),
-            verify_token: ByteArray::new(vec![1, 2, 3, 4]).unwrap(),
             should_authenticate: true,
         },
-        &[1, 0, 2, 0x30, 1, 4, 1, 2, 3, 4, 1],
+        &[1, 1, 2, 3, 4, 5, 6, 7, 8, 0, 2, 0x30, 1, 1],
     );
+    let mut response = vec![1, 2, 0xaa, 0xbb];
+    response.extend([0xcc; 32]);
     check_wire(
-        &EncryptionResponse {
-            shared_secret: ByteArray::new(vec![0xaa, 0xbb]).unwrap(),
-            verify_token: ByteArray::new(vec![0xcc]).unwrap(),
-        },
-        &[1, 2, 0xaa, 0xbb, 1, 0xcc],
+        &EncryptionResponse { public_key: ByteArray::new(vec![0xaa, 0xbb]).unwrap(), signature: [0xcc; 32] },
+        &response,
     );
+    check_wire(&ApplyOptions { options: 1 }, &[6, 1]);
+    check_wire(&OptionsApplied, &[5]);
     check_wire(&SetCompression { threshold: VarInt(256) }, &[3, 0x80, 2]);
     check_wire(&LoginAcknowledged, &[3]);
 }
@@ -64,11 +65,13 @@ fn login_success_preserves_signed_and_unsigned_profile_properties() {
             },
         ])
         .unwrap(),
+        options: 2,
     };
     let mut body = vec![2];
     body.extend_from_slice(&[0x12; 16]);
     body.extend_from_slice(b"\x04Alex\x02\x08textures\x03abc\x01\x03sig\x05other\x00\x00");
     body.extend_from_slice(&[0x34; 16]);
+    body.push(2);
     check_wire(&packet, &body);
 }
 
@@ -101,11 +104,11 @@ fn configuration_settings_keepalives_and_negotiation_match_wire() {
             packs: BoundedArray::new(vec![SelectKnownPacksPacksEntry {
                 namespace: McString::new("minecraft").unwrap(),
                 id: McString::new("core").unwrap(),
-                version: McString::new("26.2").unwrap(),
+                version: McString::new("26.4.1").unwrap(),
             }])
             .unwrap(),
         },
-        b"\x0e\x01\x09minecraft\x04core\x0426.2",
+        b"\x0f\x01\x09minecraft\x04core\x0626.4.1",
     );
     check_wire(&KnownPacks { packs: BoundedArray::new(vec![]).unwrap() }, &[7, 0]);
 }
@@ -113,8 +116,8 @@ fn configuration_settings_keepalives_and_negotiation_match_wire() {
 #[test]
 fn malformed_login_and_configuration_fields_are_rejected() {
     assert_eq!(decode_packet::<EncryptionResponse>(&[1, 0xff, 0xff, 0xff, 0xff, 0x0f]), Err(Error::CollectionTooLong));
-    // 1 MiB + 1, rejected before reading or allocating the buffer.
-    assert_eq!(decode_packet::<EncryptionResponse>(&[1, 0x81, 0x80, 0x40]), Err(Error::CollectionTooLong));
+    // 513 bytes, rejected before reading or allocating the buffer.
+    assert_eq!(decode_packet::<EncryptionResponse>(&[1, 0x81, 0x04]), Err(Error::CollectionTooLong));
     assert_eq!(decode_packet::<LoginPluginResponse>(&[2, 0, 2]), Err(Error::InvalidBoolean));
     let invalid_enum = b"\x00\x05en_US\x08\x00\x01\x7f\x01\x00\x01\x03";
     assert_eq!(decode_packet::<ConfigurationClientInformation>(invalid_enum), Err(Error::InvalidEnumValue));
@@ -142,7 +145,7 @@ fn optional_plugin_payload_distinguishes_absent_from_empty() {
 fn generated_play_packets_match_wire() {
     fn requires_eq<T: Eq>() {}
 
-    check_wire(&TitleTimes { fade_in: 10, stay: 200, fade_out: 20 }, &[0x73, 0, 0, 0, 10, 0, 0, 0, 200, 0, 0, 0, 20]);
+    check_wire(&TitleTimes { fade_in: 10, stay: 200, fade_out: 20 }, &[0x76, 0, 0, 0, 10, 0, 0, 0, 200, 0, 0, 0, 20]);
     check_wire(
         &PlayClientInformation {
             locale: McString::new("en_US").unwrap(),

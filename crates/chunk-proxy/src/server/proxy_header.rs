@@ -88,7 +88,7 @@ mod tests {
         assert_eq!(player_address(&mut stream, stranger, &trusted).await.unwrap(), stranger);
         assert_eq!(stream, &connection[..], "an untrusted peer's bytes are left for the handshake");
 
-        let mut stream = &b"\x10\x00\x88\x06\x09localhost\x63\xdd\x02"[..];
+        let mut stream = &b"\x10\x00\x8b\x06\x09localhost\x63\xdd\x02"[..];
         assert!(player_address(&mut stream, "10.0.0.5:40000".parse().unwrap(), &trusted).await.is_err());
     }
 }

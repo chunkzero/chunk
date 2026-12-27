@@ -21,7 +21,7 @@ use chunk_proto::{
 };
 use chunk_protocol::{
     McString, Packet, RemainingBytes, Uuid, VarInt, decode_packet,
-    versions::v26_2::{
+    versions::v26_4::{
         AcknowledgeConfiguration, ConfigurationClientInformation, ConfigurationClientInformationParticleStatus,
         ConfigurationKeepAlive, ConfigurationKeepAliveResponse, FinishConfiguration, Handshake, LoginAcknowledged,
         LoginPluginRequest, LoginPluginResponse, LoginStart, LoginSuccess,
@@ -216,7 +216,7 @@ impl Service {
                     generation = Some(position);
                 });
                 self.seen.lock().unwrap().logins.push(login.player.unwrap().player_id);
-                let adapter = minecraft::Assignment { protocol: 776, packs: Vec::new() }.encode_to_vec();
+                let adapter = minecraft::Assignment { protocol: 779, packs: Vec::new() }.encode_to_vec();
                 let assignment = ClaimAssignment {
                     generation,
                     session: "session".into(),
@@ -311,7 +311,7 @@ impl Client {
     pub async fn start(address: SocketAddr, host: &str, username: &str) -> Transport<TcpStream> {
         let mut transport = Transport::new(TcpStream::connect(address).await.unwrap());
         let handshake = Handshake {
-            protocol_version: VarInt(776),
+            protocol_version: VarInt(779),
             server_address: McString::new(host).unwrap(),
             server_port: address.port(),
             next_state: VarInt(2),

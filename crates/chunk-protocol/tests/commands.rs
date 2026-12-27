@@ -1,13 +1,13 @@
-#![cfg(feature = "mc-26-2")]
+#![cfg(feature = "mc-26-4")]
 use bytes::BytesMut;
 use chunk_protocol::{
     Decode, Encode, McString, Packet, VarInt,
     commands::{
         ArgumentParser, CommandNode, CommandSuggestions, CommandTree, NodeKind, PlainText, PropertyKind, SignedCommand,
-        SystemMessage,
+        Suggestions, SystemMessage,
     },
     decode_frame, decode_packet, encode_packet,
-    versions::v26_2::{CommandSuggestionsRequest, UnsignedCommand, commands::PARSERS},
+    versions::v26_4::{CommandSuggestionsRequest, UnsignedCommand, commands::PARSERS},
 };
 
 fn roundtrip<T: Packet + Encode + Decode + PartialEq + std::fmt::Debug>(value: &T) {
@@ -23,18 +23,23 @@ fn every_pinned_parser_property_shape_roundtrips_with_cycles_and_restricted_node
         let mut bytes = Vec::new();
         match kind {
             PropertyKind::None => {}
-            PropertyKind::Numeric32 => {
+            PropertyKind::Range32 => {
                 bytes.push(3);
                 bytes.extend([0; 8]);
             }
-            PropertyKind::Numeric64 => {
+            PropertyKind::Range64 => {
                 bytes.push(3);
                 bytes.extend([0; 16]);
             }
-            PropertyKind::StringMode => bytes.extend([0x81, 0]), // Preserve validated noncanonical VarInt property bytes.
             PropertyKind::Entity => bytes.push(3),
-            PropertyKind::ScoreHolder => bytes.push(1),
-            PropertyKind::Time => bytes.extend([0; 4]),
+            PropertyKind::Boolean => bytes.push(1),
+            PropertyKind::Context => bytes.extend([0x81, 0]), // Preserve validated noncanonical VarInt property bytes.
+            PropertyKind::Pattern => {
+                McString::<16>::new("[a-z]+").unwrap().encode(&mut bytes).unwrap();
+                // {"text": "Letters", "extra": ["!"], "bold": 1b}
+                bytes.extend(b"\x01\x0a\x08\x00\x04text\x00\x07Letters\x09\x00\x05extra\x08\x00\x00\x00\x01\x00\x01!");
+                bytes.extend(b"\x01\x00\x04bold\x01\x00");
+            }
             PropertyKind::Registry => McString::<256>::new("minecraft:block").unwrap().encode(&mut bytes).unwrap(),
         }
         let index = tree.nodes.len();
@@ -43,7 +48,11 @@ fn every_pinned_parser_property_shape_roundtrips_with_cycles_and_restricted_node
         let mut node = CommandNode::new(NodeKind::Argument {
             name: McString::new(format!("arg{id}")).unwrap(),
             parser,
-            suggestions: Some(McString::new("minecraft:ask_server").unwrap()),
+            suggestions: Some(if *id % 2 == 0 {
+                Suggestions::AskServer
+            } else {
+                Suggestions::Literal(vec![McString::new("one").unwrap(), McString::new("two").unwrap()])
+            }),
         });
         node.restricted = true;
         node.redirect = Some(0);
@@ -62,11 +71,15 @@ fn every_pinned_parser_property_shape_roundtrips_with_cycles_and_restricted_node
             assert!(ArgumentParser::new(*id, vec![]).is_err());
         }
     }
-    assert!(ArgumentParser::new(57, vec![]).is_err());
-    assert!(ArgumentParser::new(3, vec![4]).is_err());
-    assert!(ArgumentParser::new(5, vec![3]).is_err());
-    assert!(ArgumentParser::new(6, vec![4]).is_err());
-    assert!(ArgumentParser::new(31, vec![2]).is_err());
+    let id = |name: &str| PARSERS.iter().find(|(_, candidate, _)| *candidate == name).unwrap().0;
+    assert!(ArgumentParser::new(63, vec![]).is_err());
+    assert!(ArgumentParser::new(id("minecraft:integer"), vec![4]).is_err());
+    assert!(ArgumentParser::new(id("minecraft:word"), vec![0]).is_err());
+    assert!(ArgumentParser::new(id("minecraft:entity"), vec![4]).is_err());
+    assert!(ArgumentParser::new(id("minecraft:score_holder"), vec![2]).is_err());
+    // A list of a billion end tags, which take no bytes.
+    let endless = b"\x01a\x01\x09\x00\x3b\x9a\xca\x00".to_vec();
+    assert!(ArgumentParser::new(id("minecraft:pattern"), endless).is_err());
     assert!(CommandTree::decode(&mut &[1, 0x40, 0, 0][..]).is_err());
     assert!(CommandTree::decode(&mut &[1, 0, 1, 1, 0][..]).is_err());
 }

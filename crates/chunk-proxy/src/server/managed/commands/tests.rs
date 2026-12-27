@@ -3,7 +3,7 @@ use chunk_protocol::{
     Decode, Encode, McString, Packet, VarInt,
     commands::{CommandNode, NodeKind, SignedCommand, SystemMessage},
     decode_packet,
-    versions::v26_2::{ConfigurationClientInformation, ConfigurationClientInformationParticleStatus, UnsignedCommand},
+    versions::v26_4::{ConfigurationClientInformation, ConfigurationClientInformationParticleStatus, UnsignedCommand},
 };
 use fixture::Fixture;
 use std::{sync::atomic::Ordering, time::Duration};
@@ -46,7 +46,7 @@ async fn failed_move_stops_preparation_and_reports_the_reason_despite_a_lost_rep
         fixture.service.publish();
         let current = crate::server::Retarget(Arc::new(std::sync::RwLock::new(source.platform.clone())));
         let running =
-            tokio::spawn(async move { super::super::next_move(&source, &identity, 776, &current).await.map(|_| ()) });
+            tokio::spawn(async move { super::super::next_move(&source, &identity, 779, &current).await.map(|_| ()) });
         if transient {
             tokio::time::timeout(Duration::from_secs(3), async {
                 while movement.lock().unwrap().attempts < 2 {
@@ -329,7 +329,7 @@ async fn a_call_on_a_superseded_stream_runs_again_on_its_replacement_under_the_s
 
 #[tokio::test]
 async fn query_suggestions_use_owned_range_and_current_permission() {
-    use chunk_protocol::{commands::CommandSuggestions, versions::v26_2::CommandSuggestionsRequest};
+    use chunk_protocol::{commands::CommandSuggestions, versions::v26_4::CommandSuggestionsRequest};
     let (mut fixture, mut client, mut public) = arrived().await;
     let request = encode_packet(&CommandSuggestionsRequest {
         transaction_id: VarInt(19),
@@ -459,12 +459,13 @@ async fn a_login_routed_again_keeps_its_operation_until_the_connection_deadline_
     let current = crate::server::Retarget(Arc::new(std::sync::RwLock::new(fixture.commands.tasks.platform.clone())));
     let (_client, public) = tokio::io::duplex(16384);
     let authenticated = crate::server::authentication::Authenticated {
-        protocol_version: 776,
-        profile: chunk_protocol::versions::v26_2::LoginSuccess {
+        protocol_version: 779,
+        profile: chunk_protocol::versions::v26_4::LoginSuccess {
             session_id: chunk_protocol::Uuid([2; 16]),
             uuid: chunk_protocol::Uuid([1; 16]),
             username: McString::new("Alex").unwrap(),
             properties: chunk_protocol::BoundedArray::new(vec![]).unwrap(),
+            options: 0,
         },
         transport: Transport::new(public),
     };

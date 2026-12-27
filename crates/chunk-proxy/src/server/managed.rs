@@ -20,7 +20,10 @@ use chunk_proto::{
         WithdrawArguments, WithdrawResult, claim_result::Outcome,
     },
 };
-use chunk_protocol::{McString, VarInt, versions::v26_2::PlayTransfer};
+use chunk_protocol::{
+    BoundedArray, McString, VarInt,
+    versions::v26_4::{PLAY_DISCONNECT_ID, PlayTransfer},
+};
 use prost::Message;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -289,7 +292,8 @@ pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             Some(&mut commands),
         )
         .await?;
-        or_disconnect(&mut authenticated.transport, 0x20, "Server temporarily unavailable", arrival).await?;
+        or_disconnect(&mut authenticated.transport, PLAY_DISCONNECT_ID, "Server temporarily unavailable", arrival)
+            .await?;
         lifecycle.arrived(&guard.claim)?;
         commands.arrived();
         rerouted = false;
@@ -376,7 +380,7 @@ enum Next {
 async fn live_move<S, I>(
     public: &mut Transport<S>,
     internal: &mut Transport<I>,
-    settings: &mut chunk_protocol::versions::v26_2::ConfigurationClientInformation,
+    settings: &mut chunk_protocol::versions::v26_4::ConfigurationClientInformation,
     mut commands: Option<&mut commands::Commands>,
     (source, identity, protocol): (&ClaimGuard, &ClaimIdentity, i32),
     (current, platform, handoff): (&Retarget, &Platform, &Handoff),
@@ -396,7 +400,7 @@ where
         let mut next = match relay::until(public, internal, settings, ready, true, commands.as_deref_mut()).await?? {
             Next::Move(next) => *next,
             Next::Displaced => {
-                let _ = configuration::disconnect(public, 0x20, DISPLACED).await;
+                let _ = configuration::disconnect(public, PLAY_DISCONNECT_ID, DISPLACED).await;
                 return Err(io::Error::other("a newer login of the player took them over"));
             }
             Next::HandOff => return Ok(None),
@@ -421,7 +425,9 @@ async fn hand_off<S: AsyncRead + AsyncWrite + Unpin>(
     port: u16,
 ) -> io::Result<()> {
     if let Err(error) = withdraw(guard, true).await {
-        let _ = configuration::disconnect(public, 0x20, "This server is restarting. Reconnect in a moment.").await;
+        let _ =
+            configuration::disconnect(public, PLAY_DISCONNECT_ID, "This server is restarting. Reconnect in a moment.")
+                .await;
         return Err(error);
     }
     guard.armed = false;
@@ -429,6 +435,7 @@ async fn hand_off<S: AsyncRead + AsyncWrite + Unpin>(
     let transfer = PlayTransfer {
         host: McString::new(crate::normalize(host)).map_err(invalid_data)?,
         port: VarInt(i32::from(port)),
+        properties: BoundedArray::new(Vec::new()).map_err(invalid_data)?,
     };
     within(WRITE_TIMEOUT, public.write_packet(&transfer)).await?;
     within(WRITE_TIMEOUT, public.shutdown()).await
@@ -543,7 +550,7 @@ async fn open<S>(
     assignment: &Assignment,
     guard: &ClaimGuard,
     authenticated: &Authenticated<S>,
-    settings: &chunk_protocol::versions::v26_2::ConfigurationClientInformation,
+    settings: &chunk_protocol::versions::v26_4::ConfigurationClientInformation,
 ) -> io::Result<Option<Transport<tokio::net::TcpStream>>> {
     if assignment.protocol != authenticated.protocol_version {
         return Err(invalid_data("destination protocol differs from client"));

@@ -9,7 +9,7 @@ use chunk_proto::{
 };
 use chunk_protocol::{
     McString, RemainingBytes, VarInt, decode_packet,
-    versions::v26_2::{
+    versions::v26_4::{
         ConfigurationClientInformation, Handshake, LoginAcknowledged, LoginPluginRequest, LoginPluginResponse,
         LoginStart, LoginSuccess,
     },

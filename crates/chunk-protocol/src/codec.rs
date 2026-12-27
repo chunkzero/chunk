@@ -93,6 +93,22 @@ impl Decode for Uuid {
     }
 }
 
+/// A byte buffer whose length the protocol fixes, without a length prefix.
+impl<const N: usize> Encode for [u8; N] {
+    fn encode(&self, output: &mut Vec<u8>) -> Result<()> {
+        output.extend_from_slice(self);
+        Ok(())
+    }
+}
+
+impl<const N: usize> Decode for [u8; N] {
+    fn decode(input: &mut &[u8]) -> Result<Self> {
+        let (bytes, rest) = input.split_first_chunk().ok_or(Error::Incomplete)?;
+        *input = rest;
+        Ok(*bytes)
+    }
+}
+
 impl Encode for bool {
     fn encode(&self, output: &mut Vec<u8>) -> Result<()> {
         u8::from(*self).encode(output)

@@ -88,6 +88,10 @@ fn wire_type(
             "MovementFlags" => quote! { u8 },
             "PositionUpdateRelatives" => quote! { u32 },
             "UUID" => quote! { Uuid },
+            "ByteArray" => {
+                let limit = limit(spec, path)?;
+                quote! { ByteArray<#limit> }
+            }
             "string" => {
                 let limit = limit(spec, path)?;
                 quote! { McString<#limit> }
@@ -106,6 +110,10 @@ fn wire_type(
         "buffer" if args.as_object().is_some_and(|args| args.len() == 1) && args["countType"] == "varint" => {
             let limit = limit(spec, path)?;
             Ok(quote! { ByteArray<#limit> })
+        }
+        "buffer" if args.as_object().is_some_and(|args| args.len() == 1) && args["count"].is_u64() => {
+            let count = Literal::usize_unsuffixed(usize::try_from(args["count"].as_u64().ok_or("invalid count")?)?);
+            Ok(quote! { [u8; #count] })
         }
         "option" => {
             let value = wire_type(spec, path, args, name, definitions)?;

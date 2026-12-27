@@ -17,8 +17,8 @@ chunk dev
   and adds import mappings to `package.json` (plus a `tsconfig.json` if there is none). Commit those two files.
 - `build` compiles the backend and the apps and writes a release to `dist/`: a directory and a `.tar.gz` named by the
   release's content-derived ID.
-- `dev` builds and runs everything locally. Join `localhost:25565` with Minecraft Java Edition 26.2 and the lobby starts
-  for you. Add `--offline-logins` to test without Mojang authentication. Press `q` or Ctrl-C to stop.
+- `dev` builds and runs everything locally. Join `localhost:25565` with Minecraft Java Edition 26.4.1 and the lobby
+  starts for you. Add `--offline-logins` to test without Mojang authentication. Press `q` or Ctrl-C to stop.
 
 While `dev` runs, it rebuilds when you save. New players get the new version. Players already in a session stay on the
 old one until they leave, or are disconnected after 30 seconds if the gameplay code changed (`--drain-seconds`). Press

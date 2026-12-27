@@ -8,8 +8,8 @@ license.workspace = true
 publish = false
 
 [features]
-default = ["mc-26-2"]
-mc-26-2 = []
+default = ["mc-26-4"]
+mc-26-4 = []
 
 [dependencies]
 bytes = "1"

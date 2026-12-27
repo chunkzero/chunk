@@ -1,0 +1,18 @@
+{
+  "repository": "https://github.com/VolmitSoftware/minecraft-data",
+  "revision": "1f1267c8e6c52ba05d2d124fe6fdce187ff6a8a4",
+  "files": {
+    "protocol.json": {
+      "path": "data/pc/26.4.1/protocol.json",
+      "sha256": "30dab2388cbdcf16457b2e9c60ed134b652eb906eafd8fec9c0274a5c67c9977"
+    },
+    "version.json": {
+      "path": "data/pc/26.4.1/version.json",
+      "sha256": "97fb009f4618166e1096b246ae40495ad77fa574e68862eeb299206e44e21d34"
+    },
+    "UPSTREAM-README.md": {
+      "path": "README.md",
+      "sha256": "52554d20febaa9a02ece375f72103d65cde743491c691e43f491889ba97a9235"
+    }
+  }
+}

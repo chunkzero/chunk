@@ -2,10 +2,10 @@ use std::{future::Future, io, time::Duration};
 
 use chunk_protocol::{
     Decode, Encode, Packet, VarInt, decode_packet,
-    versions::v26_2::{
-        AcknowledgeConfiguration, ConfigurationClientInformation, ConfigurationClientInformationParticleStatus,
-        ConfigurationKeepAlive, ConfigurationKeepAliveResponse, ConfigurationPluginResponse, PlayClientInformation,
-        PlayClientInformationParticleStatus,
+    versions::v26_4::{
+        AcknowledgeConfiguration, CONFIGURATION_DISCONNECT_ID, ConfigurationClientInformation,
+        ConfigurationClientInformationParticleStatus, ConfigurationKeepAlive, ConfigurationKeepAliveResponse,
+        ConfigurationPluginResponse, PlayClientInformation, PlayClientInformationParticleStatus,
     },
 };
 use tokio::{
@@ -118,7 +118,7 @@ where
         tokio::select! {
             biased;
             () = sleep_until(expires) => {
-                let _ = disconnect(&mut authenticated.transport, 0x02, "Server temporarily unavailable").await;
+                let _ = disconnect(&mut authenticated.transport, CONFIGURATION_DISCONNECT_ID, "Server temporarily unavailable").await;
                 return Err(timed_out("configuration wait expired"));
             },
             () = sleep_until(information_deadline), if information.is_none() => {
@@ -128,7 +128,7 @@ where
                 Ok(value) => ready = Some(value),
                 Err(error) => {
                     let reason = if error.kind() == io::ErrorKind::PermissionDenied { error.to_string() } else { "Server temporarily unavailable".into() };
-                    let _ = disconnect(&mut authenticated.transport, 0x02, &reason).await;
+                    let _ = disconnect(&mut authenticated.transport, CONFIGURATION_DISCONNECT_ID, &reason).await;
                     return Err(error);
                 }
             },
@@ -191,7 +191,7 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
     D: AsyncRead + AsyncWrite + Unpin,
 {
-    use chunk_protocol::versions::v26_2::FinishConfiguration;
+    use chunk_protocol::versions::v26_4::FinishConfiguration;
     let mut finishing = false;
     loop {
         tokio::select! {

@@ -2,7 +2,7 @@ use super::*;
 use crate::server::transport::{WRITE_TIMEOUT, within};
 use chunk_protocol::{
     BoundedArray, Uuid,
-    versions::v26_2::{ConfigurationClientInformationParticleStatus, FinishConfiguration, LoginSuccessPropertiesEntry},
+    versions::v26_4::{ConfigurationClientInformationParticleStatus, FinishConfiguration, LoginSuccessPropertiesEntry},
 };
 
 #[tokio::test]
@@ -23,7 +23,7 @@ async fn native_login_survives_a_reset_presents_capability_and_preserves_profile
         let (socket, _) = listener.accept().await.unwrap();
         let mut backend = Transport::new(socket);
         let handshake = decode_packet::<Handshake>(&backend.read_frame(4096).await.unwrap()).unwrap();
-        assert_eq!(handshake.protocol_version, VarInt(776));
+        assert_eq!(handshake.protocol_version, VarInt(779));
         assert_eq!(handshake.next_state, VarInt(2));
         let start = decode_packet::<LoginStart>(&backend.read_frame(4096).await.unwrap()).unwrap();
         assert_eq!(start.player_uuid, profile.uuid);
@@ -62,7 +62,7 @@ async fn native_login_survives_a_reset_presents_capability_and_preserves_profile
 
 fn authenticated() -> Authenticated<tokio::io::Empty> {
     Authenticated {
-        protocol_version: 776,
+        protocol_version: 779,
         transport: Transport::new(tokio::io::empty()),
         profile: LoginSuccess {
             session_id: Uuid([2; 16]),
@@ -74,6 +74,7 @@ fn authenticated() -> Authenticated<tokio::io::Empty> {
                 signature: Some(McString::new("signature").unwrap()),
             }])
             .unwrap(),
+            options: 0,
         },
     }
 }

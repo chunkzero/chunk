@@ -118,7 +118,7 @@ pub(super) fn registration() -> JvmRegistration {
         artifact_digest: "digest".into(),
         deployment: "test".into(),
         player_endpoint: "127.0.0.1:1".into(),
-        protocol: 776,
+        protocol: 779,
     }
 }
 

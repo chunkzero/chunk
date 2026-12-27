@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use chunk_contract::{Command, CommandParser, ParsedCommand, visible_commands};
 use chunk_protocol::{
     McString,
-    commands::{ArgumentParser, CommandNode, CommandTree, MAX_NODES, NodeKind, StringMode},
+    commands::{ArgumentParser, CommandNode, CommandTree, MAX_NODES, NodeKind, StringMode, Suggestions},
 };
 
 mod suggestions;
@@ -107,12 +107,7 @@ impl CommandTreeCatalog {
                         CommandParser::Greedy => ArgumentParser::string(StringMode::Greedy),
                     }
                     .map_err(|_| "invalid command parser")?;
-                    let suggestions = argument
-                        .suggestions
-                        .as_ref()
-                        .map(|_| McString::new("minecraft:ask_server"))
-                        .transpose()
-                        .map_err(|_| "invalid suggestions identifier")?;
+                    let suggestions = argument.suggestions.as_ref().map(|_| Suggestions::AskServer);
                     parent = child(
                         &mut tree,
                         parent,

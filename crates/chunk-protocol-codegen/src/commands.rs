@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use super::{Result, ident, packets::packet_id, string};
 
 // Direct codecs below implement these pinned ProtoDef switches, not arbitrary future shapes.
-const SHAPE: &str = "2bd0e2e07af3e83139dfcc5deda2e92d0ce74f061bde1648f62ec2479b727a64";
+const SHAPE: &str = "4bc59e53a81dc966372600b4e7e4b2fd858a9a60cf87a6098dbd8b00886d6e88";
 
 pub(super) fn generate(protocol: &Value) -> Result<TokenStream> {
     let mut shapes = Map::from_iter([("command_node".into(), protocol["types"]["command_node"].clone())]);
@@ -41,23 +41,24 @@ pub(super) fn generate(protocol: &Value) -> Result<TokenStream> {
         let id: i32 = id.parse()?;
         let name = string(name)?;
         let kind = match name {
-            "brigadier:float" | "brigadier:integer" => quote! { Numeric32 },
-            "brigadier:double" | "brigadier:long" => quote! { Numeric64 },
-            "brigadier:string" => quote! { StringMode },
+            "minecraft:float" | "minecraft:integer" | "minecraft:time" => quote! { Range32 },
+            "minecraft:double" | "minecraft:long" => quote! { Range64 },
             "minecraft:entity" => quote! { Entity },
-            "minecraft:score_holder" => quote! { ScoreHolder },
-            "minecraft:time" => quote! { Time },
-            "minecraft:resource_or_tag"
-            | "minecraft:resource_or_tag_key"
-            | "minecraft:resource"
-            | "minecraft:resource_key"
-            | "minecraft:resource_selector" => quote! { Registry },
+            "minecraft:score_holder" | "minecraft:vec2" | "minecraft:vec3" => quote! { Boolean },
+            "minecraft:context_float_provider"
+            | "minecraft:context_int_provider"
+            | "minecraft:loot_table"
+            | "minecraft:loot_predicate"
+            | "minecraft:loot_modifier"
+            | "minecraft:slot_source" => quote! { Context },
+            "minecraft:resource" | "minecraft:resource_or_tag" | "minecraft:resource_selector" => quote! { Registry },
+            "minecraft:pattern" => quote! { Pattern },
             _ => quote! { None },
         };
         parsers.push(quote! { (#id, #name, ::chunk_protocol::commands::PropertyKind::#kind) });
     }
     Ok(quote! {
-        /// IDs and parser layouts for the bounded 26.2 command codecs.
+        /// IDs and parser layouts for the bounded 26.4 command codecs.
         pub mod commands {
             #constants
             #[doc(hidden)]

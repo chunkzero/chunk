@@ -49,15 +49,11 @@ packets![
         "toClient",
         "encryption_begin",
         "EncryptionRequest",
-        [bounded("serverId", 20), bounded("publicKey", 1_048_576), bounded("verifyToken", 1_048_576),]
+        [bounded("serverId", 20), bounded("publicKey", 512)]
     ),
-    (
-        "login",
-        "toServer",
-        "encryption_begin",
-        "EncryptionResponse",
-        [bounded("sharedSecret", 1_048_576), bounded("verifyToken", 1_048_576)]
-    ),
+    ("login", "toServer", "encryption_begin", "EncryptionResponse", [bounded("publicKey", 512)]),
+    ("login", "toClient", "apply_options", "ApplyOptions", []),
+    ("login", "toServer", "options_applied", "OptionsApplied", []),
     (
         "login",
         "toClient",
@@ -132,7 +128,18 @@ packets![
     ("play", "toServer", "position", "MovePosition", []),
     ("play", "toServer", "player_loaded", "PlayerLoaded", []),
     ("play", "toClient", "start_configuration", "StartConfiguration", []),
-    ("play", "toClient", "transfer", "PlayTransfer", [bounded("host", 32767)]),
+    (
+        "play",
+        "toClient",
+        "transfer",
+        "PlayTransfer",
+        [
+            bounded("host", 32767),
+            bounded("properties", 64),
+            bounded("properties.key", 32767),
+            bounded("properties.value", 32767),
+        ]
+    ),
     ("play", "toServer", "configuration_acknowledged", "ConfigurationAcknowledged", []),
     ("play", "toClient", "chunk_batch_finished", "ChunkBatchFinished", []),
     ("play", "toServer", "chunk_batch_received", "ChunkBatchReceived", []),

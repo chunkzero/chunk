@@ -83,7 +83,9 @@ internal fun Socket.confirmTeleports(): CompletableFuture<Unit> {
             while (true) {
                 val packet = packet(ConnectionState.PLAY)
                 if (packet is PlayerPositionAndLookPacket) {
-                    send(0, ClientTeleportConfirmPacket.SERIALIZER, ClientTeleportConfirmPacket(packet.teleportId()))
+                    val position = packet.position().asPos().withView(packet.yaw(), packet.pitch())
+                    val confirmation = ClientTeleportConfirmPacket(packet.teleportId(), position)
+                    send(0, ClientTeleportConfirmPacket.SERIALIZER, confirmation)
                 }
             }
         } catch (error: Exception) {
