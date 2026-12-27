@@ -148,6 +148,9 @@ from it, for example in a build cache others can read.
 
 Everything Blood compiles besides your apps is in `.chunk/blood/`, which each build brings up to date.
 
+A process that holds more memory than its profile's `memory_mib` is stopped, in `chunk dev` too, which says so. On macOS
+`chunk dev` can't tell. As a rough guide, the example's lobby holds 50 MiB when empty and 400 MiB with 100 players.
+
 On a change, `chunk dev` starts the new release beside the old one, as it does for JVM apps: new players go to it, and
 the old process ends once it is empty or after `--drain-seconds`.
 
@@ -173,8 +176,6 @@ using them, and prefer functions that answer an `Option` or declare `fails`.
 - **Changing code in a running session.** `chunk dev` replaces the process instead.
 - **Constants for `chunk.toml`'s `[vars]`**, which JVM apps get. Backend code reads them as always, and can return one
   from a query.
-- **A memory limit in `chunk dev`.** There a profile's `memory_mib` counts when sessions are placed, but nothing holds a
-  process to it. A deployed app's machine has that much memory and no more.
 - **Different commands in one process.** Players of every session see the commands of the first one that started, which
   is the same list unless `Game.commands` depends on the session. The tab list shows everyone in the process.
 - **Bedrock players.** The gateway speaks Java Edition only.

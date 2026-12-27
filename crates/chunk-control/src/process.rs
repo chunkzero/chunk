@@ -230,9 +230,11 @@ impl ProcessHost {
             let _ = child.start_kill();
             return Err(error);
         }
+        // A JVM's heap has its limit from `-Xmx`.
+        let limit = matches!(artifact.program, Program::Native { .. }).then_some(size.memory_mib);
         let owned = process.clone();
         tokio::spawn(async move {
-            match own_child(child, &owned).await {
+            match own_child(child, &owned, limit).await {
                 Ok(()) => {
                     if let Err(error) = std::fs::write(exit, b"stopped") {
                         tracing::error!(%error, "cannot persist JVM exit");
@@ -576,10 +578,17 @@ impl Host for ProcessHost {
         result
     }
 }
-async fn own_child(mut child: Child, process: &Process) -> io::Result<()> {
+/// Waits for the process to exit, stopping it when asked, and at once if it holds more than `memory_mib`.
+async fn own_child(mut child: Child, process: &Process, memory_mib: Option<u32>) -> io::Result<()> {
+    let pid = child.id();
     tokio::select! {
         exit = child.wait() => { exit?; return Ok(()); }
         () = process.stop.cancelled() => {}
+        used = outgrown(pid, memory_mib) => {
+            let JvmIdentity { app, profile, .. } = &process.identity;
+            tracing::error!(app, "stopped an app that used {used} MiB, over the memory_mib of its profile {profile:?}");
+            child.kill().await?;
+        }
     }
     if let Ok(result) = tokio::time::timeout(EXIT_GRACE, child.wait()).await {
         result?;
@@ -588,6 +597,22 @@ async fn own_child(mut child: Child, process: &Process) -> io::Result<()> {
         child.wait().await?;
     }
     Ok(())
+}
+
+/// Resolves with the MiB that process `pid` holds once they exceed `limit`, as a machine of that size would end it.
+/// Only Linux tells.
+async fn outgrown(pid: Option<u32>, limit: Option<u32>) -> u64 {
+    let (Some(pid), Some(limit)) = (pid, limit) else { return std::future::pending().await };
+    loop {
+        sleep(Duration::from_secs(1)).await;
+        let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+        let resident =
+            status.lines().find_map(|line| line.strip_prefix("VmRSS:")?.split_whitespace().next()?.parse().ok());
+        match resident.map(|kib: u64| kib / 1024) {
+            Some(used) if used > limit.into() => return used,
+            _ => {}
+        }
+    }
 }
 
 /// What a launch marker records: the JVM's process identity, the SHA-256 digest of its credential, and the control

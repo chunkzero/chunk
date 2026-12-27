@@ -166,6 +166,36 @@ async fn a_native_app_runs_without_java_on_the_platform_it_was_built_for() {
     assert!(error.to_string().contains("another platform"), "{error}");
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_native_app_that_outgrows_its_profile_is_stopped() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut artifact = crate::tests::test_app();
+    let program = b"#!/bin/sh\nheld=$(head -c 150000000 /dev/zero | tr '\\0' x)\nread -r _\nsleep 60\n";
+    artifact.program = chunk_contract::Program::Native {
+        executable: "apps/bridge/program".into(),
+        platform: chunk_contract::platform(),
+    };
+    artifact.sha256 = format!("{:x}", Sha256::digest(program));
+    let path = unpacked(&directory).join(artifact.program.file());
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, program).unwrap();
+    let mut release = release(artifact);
+    for (profile, memory_mib) in [("small", 128), ("large", 1024)] {
+        release.profiles.insert(profile.into(), crate::MachineProfile { memory_mib, max_sessions: 1 });
+    }
+    let host = host(directory.path(), "no-java".into());
+    host.configure("http://127.0.0.1:1".into()).unwrap();
+    let [small, large] = ["small", "large"].map(|profile| {
+        let id = uuid::Uuid::new_v4().to_string();
+        host.launch(&id, &release, "bridge", profile).unwrap().unwrap();
+        id
+    });
+    assert!(host.exits(&small, Duration::from_secs(20)).await);
+    assert!(!host.stopped(&large));
+    assert!(host.release(&large).await.unwrap());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn authentication_does_not_wait_for_a_launch_reading_its_artifact() {
     let directory = tempfile::tempdir().unwrap();
