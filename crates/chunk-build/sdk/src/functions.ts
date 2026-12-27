@@ -40,6 +40,7 @@ export interface RawMutationContext {
   readonly env: Readonly<Vars>;
   readonly db: RawWriter;
 }
+/** `Date.now()` in a watched query is the time it last ran: it reruns when data it read changes, not as time passes. */
 export interface QueryContext<T extends Tables> {
   readonly caller: JsonValue;
   readonly env: Readonly<Vars>;

@@ -139,7 +139,7 @@ fn a_query_reads_its_snapshot_and_records_its_read_set() {
     assert!(
         matches!(&reads.ranges[..], [range] if range.table == "counters" && range.start.is_none() && range.end.is_none())
     );
-    assert!(!reads.caller && !reads.time);
+    assert!(!reads.caller);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -16,8 +16,8 @@ use crate::{
     tenants::Tenant,
 };
 use chunk_proto::runner::v1::{
-    AttachResponse, Call, ClockRead, Event, Failure, Invoke, Outcome, Output, Reason, Reply, Started,
-    attach_response::Message, event::Kind, outcome::Result as Ended,
+    AttachResponse, Call, Event, Failure, Invoke, Outcome, Output, Reason, Reply, Started, attach_response::Message,
+    event::Kind, outcome::Result as Ended,
 };
 use chunk_wasm::{CallError, Clock, HostError, LogStream};
 use tokio::sync::mpsc;
@@ -57,7 +57,6 @@ pub(crate) async fn run(invoke: Invoke, context: Context) -> Option<Outcome> {
             started: false,
             timestamp,
             random: invoke.seed,
-            clock_read: false,
             logs: chunk_contract::Logs::default(),
         };
         module.call(forward, &invoke.function, &invoke.arguments, deadline).await
@@ -107,7 +106,6 @@ pub(crate) struct Forward {
     /// The invocation's time, in nanoseconds.
     timestamp: u64,
     random: u64,
-    clock_read: bool,
     /// Mirrors the core's log budget, so only output the core keeps is sent.
     logs: chunk_contract::Logs,
 }
@@ -163,10 +161,6 @@ impl chunk_wasm::Host for Forward {
     fn time(&mut self, clock: Clock) -> u64 {
         if clock == Clock::Monotonic || !self.started {
             return 0;
-        }
-        if !self.clock_read {
-            self.clock_read = true;
-            self.send(Kind::ClockRead(ClockRead {}));
         }
         self.timestamp
     }
