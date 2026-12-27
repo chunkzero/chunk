@@ -16,6 +16,8 @@ struct Call {
     kind: Kind
     method: str
     arguments: Vec<u8>
+    /// When to give up. Waiting for a caller counts.
+    until: u64
 }
 
 /// What came of a call.
@@ -94,7 +96,7 @@ priv fn serve(board: std.sync.Shared<std.sync.Mutex<Board>>, calls: std.sync.Rec
 priv fn Line.make(mut l: Line, board: std.sync.Shared<std.sync.Mutex<Board>>, c: Call) -> Result<Vec<u8>, Failure>
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, http.HostLookup }
 {
-    let until = std.perf.now_ns() + if c.kind is .Action { ACTION_NS } else { CALL_NS }
+    let until = c.until
     let deployment = if c.kind is .Move { "" } else { std.sync.Shared.with_mutex(board) { mut b => b.launch.deployment.clone() } }
     let request = chunk.sync.v1.CallRequest { method: c.method.clone(), arguments: c.arguments.clone(), deployment }
     if !(c.kind is .Move) { request.caller = .Some(chunk.sync.v1.Caller { session: c.session.clone(), player: c.caller.clone() }) }
@@ -118,8 +120,12 @@ priv fn Line.persist(mut l: Line, board: std.sync.Shared<std.sync.Mutex<Board>>,
     let tries: u64 = 0
     loop {
         let left = until.saturating_sub(std.perf.now_ns()) / 1_000_000
+        if left == 0 && !sent { return .Err(.Unavailable { message: "This app made more calls than it could send" }) }
         let e = match l.ask(board, request, std.num.max(left, 1)) {
-            .Ok(bytes) => return .Ok(bytes),
+            // A move that took effect already leaves nobody here for its repeat to move.
+            .Ok(bytes) => return if sent && request.method == "chunk:move" && refusal(bytes) is .Stale | .Offline {
+                .Err(.Unknown { message: "The player may be on their way" })
+            } else { .Ok(bytes) },
             .Err(e) => e,
         }
         sent = sent || e.code is .Unavailable
@@ -138,6 +144,10 @@ priv fn Line.persist(mut l: Line, board: std.sync.Shared<std.sync.Mutex<Board>>,
             _ => return .Err(.Refused { message }),
         }
     }
+}
+
+fn refusal(bytes: Vec<u8>) -> chunk.sync.v1.MoveRefusal {
+    ((try chunk.sync.v1.JvmMoveResult.decode(bytes, LIMITS)).ok() ?? chunk.sync.v1.JvmMoveResult {}).refusal
 }
 
 /// Without random numbers nobody can be admitted safely, so the process ends.

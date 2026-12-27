@@ -90,7 +90,8 @@ fn heard(mut g: Game, mut s: bloodyhell.Server, e: chunk.Event) {
 - `answer.call` is the `chunk.CallId` the function returned, to tell two calls apart.
 - A `chunk.Failure` says whether the call can have had an effect: `Unknown` may have, `Refused` and `Unavailable`
   haven't. Queries are repeated for 5 seconds while core can't be reached, and so are mutations, which core runs once
-  however often they arrive. A process makes up to 8 calls at once.
+  however often they arrive. A process makes 8 calls at once and keeps up to 1024 more waiting, which counts towards
+  those 5 seconds.
 - Core refuses calls for a player who has left. On `Quit`, call as the session and pass the player's ID as an argument.
 - `backend.apps.mine.implementation(session)` is an enum of the app's `implementations` with their typed configuration,
   and `backend.apps.mine.destinations.STONE` a destination for `move_player`.

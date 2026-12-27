@@ -68,7 +68,7 @@ priv fn App.turn<G: Game + bloodyhell.Game + java.Tap>(mut a: App<G>) needs { st
     a.java.receive(mut a.server, mut a.rooms)
     a.hear()
     a.rooms.turn(mut a.server, a.heard)
-    a.rooms.seat()
+    a.rooms.seat(a.server)
     a.server.tick(mut a.rooms)
     a.ask()
     a.tell()
@@ -111,18 +111,16 @@ priv fn App.hear<G: Game + bloodyhell.Game>(mut a: App<G>) needs { std.sys.Stdio
 
 priv fn moved(result: Result<Vec<u8>, Failure>) -> Option<str> {
     match result {
+        .Err(.Unknown { .. }) => .None,
         .Err(f) => .Some(f.message()),
-        .Ok(bytes) => {
-            let r = (try chunk.sync.v1.JvmMoveResult.decode(bytes, LIMITS)).ok() ?? chunk.sync.v1.JvmMoveResult {}
-            match r.refusal {
-                .Unspecified => .None,
-                .Offline => .Some("The player has left"),
-                .Stale => .Some("The player is still arriving or already moving"),
-                .Full => .Some("The destination is full"),
-                .UnknownDestination => .Some("There is no such destination"),
-                .Unknown(_) => .Some("Core refused"),
-            }
-        }
+        .Ok(bytes) => match refusal(bytes) {
+            .Unspecified => .None,
+            .Offline => .Some("The player has left"),
+            .Stale => .Some("The player is still arriving or already moving"),
+            .Full => .Some("The destination is full"),
+            .UnknownDestination => .Some("There is no such destination"),
+            .Unknown(_) => .Some("Core refused"),
+        },
     }
 }
 
@@ -158,7 +156,7 @@ priv fn App.ask<G: Game + bloodyhell.Game>(mut a: App<G>) needs { std.sys.Fs, st
                     a.rooms.tell(mut a.server, session, .Answer { answer: Answer { call: id, player, function, result, session: session.clone(), moved: false } })
                     continue
                 }
-                a.send(Call { id, session, player, caller, kind: kind.clone(), method: function, arguments: std.bytes.of_str(arguments) })
+                a.send(Call { id, session, player, caller, kind: kind.clone(), method: function, arguments: std.bytes.of_str(arguments), until: std.perf.now_ns() + if kind is .Action { ACTION_NS } else { CALL_NS } })
             }
             .Move { player, to } => {
                 let .Some(op) = a.rooms.seats.lookup(player) else { continue }
@@ -166,14 +164,21 @@ priv fn App.ask<G: Game + bloodyhell.Game>(mut a: App<G>) needs { std.sys.Fs, st
                 let generation = g.generation.clone()
                 let demand = chunk.sync.v1.SessionDemand { key: to.key.clone(), session_type: to.session.clone(), machine_profile: to.profile.clone() }
                 let arguments = chunk.sync.v1.JvmMove { delivery: op, generation: .Some(generation), destination: .Some(demand) }.encode()
-                a.send(Call { id, session: session.clone(), player: .Some(player), caller: "", kind: .Move, method: "chunk:move", arguments })
+                a.send(Call { id, session: session.clone(), player: .Some(player), caller: "", kind: .Move, method: "chunk:move", arguments, until: std.perf.now_ns() + CALL_NS })
             }
         }
     }
 }
 
 priv fn App.send<G>(a: App<G>, move c: Call) {
-    std.hot.with_box<Link, ()>(a.link, { l => let _ = l.calls.send(c.clone()) })
+    std.hot.with_box<Link, ()>(a.link, { l =>
+        if l.calls.try_send(c.clone()) is .Err(_) {
+            let result: Result<Vec<u8>, Failure> = .Err(.Unavailable { message: "This app has $MAX_CALLS calls waiting already" })
+            std.sync.Shared.with_mutex(l.board) { mut b =>
+                b.answers.push(Answer { call: c.id, player: c.player, function: c.method.clone(), result: result.clone(), session: c.session.clone(), moved: c.kind is .Move })
+            }
+        }
+    })
 }
 
 /// Lets the reporter know if something changed.

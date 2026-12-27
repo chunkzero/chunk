@@ -47,6 +47,7 @@ priv fn Rooms.pass<G: Game + bloodyhell.Game>(mut r: Rooms<G>, mut s: bloodyhell
         return .Allow
     }
     let .Some(id) = r.concerned(s, e) else { return if e is .Join { .. } { .Deny } else { .Allow } }
+    if e is .Join { .. } { r.seat(s) }
     let reply = r.play(mut s, id, e)
     if e is .Quit { player } { r.part(player) }
     reply

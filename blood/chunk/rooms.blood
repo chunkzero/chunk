@@ -6,6 +6,9 @@ const MAX_SESSIONS: u64 = 256
 
 const MAX_GUESTS: u64 = 4096
 
+/// How many players to remember the generation of.
+const MAX_FENCE: u64 = 65536
+
 /// How long a player's place waits for its session to start, and then for the player.
 const WAIT_NS: u64 = 30_000_000_000
 
@@ -119,8 +122,11 @@ fn Rooms.turn<G: Game + bloodyhell.Game>(mut r: Rooms<G>, mut s: bloodyhell.Serv
         let (phase, since, told, player, session) = (g.phase, g.since, g.told, g.player, g.session.clone())
         let wanted = if r.deliveries.get_view(op) is .Some(d) { !d.withdraw && !r.stopping } else { false }
         let waited = now.saturating_sub(since)
+        let gone = if player is .Some(p) { !s.players.contains(p) && !s.logins.contains(p) } else { false }
         match phase {
             .Closed => if !r.deliveries.contains(op) && told != 0 && told <= heard { let _ = r.guests.remove(op) },
+            // Who leaves before they were in the game does so without a `Quit`.
+            _ if gone => if player is .Some(p) { r.part(p) },
             _ if !wanted => r.dismiss(mut s, op),
             .Unspecified => match r.phase(session) {
                 .Some(.Ready) => r.expect(op),
@@ -128,7 +134,7 @@ fn Rooms.turn<G: Game + bloodyhell.Game>(mut r: Rooms<G>, mut s: bloodyhell.Serv
                 _ => r.dismiss(mut s, op),
             },
             .Prepared => if waited > CONNECT_NS { r.dismiss(mut s, op) },
-            _ => if player is .Some(p) && !s.players.contains(p) && !s.logins.contains(p) { r.part(p) },
+            _ => (),
         }
     }
     for (login, (_, at)) in r.asked.entries() {
@@ -269,6 +275,10 @@ fn Rooms.admit<G>(mut r: Rooms<G>, mut s: bloodyhell.Server, login: bloodyhell.E
         }
     }
     if !same { return false }
+    if r.fence.len() >= MAX_FENCE {
+        let here = [x.id.clone() for x in r.guests.values_view()]
+        for id in r.fence.keys() { if !here.contains(id) { let _ = r.fence.remove(id) } }
+    }
     r.fence.insert(g.id.clone(), generation)
     r.seats.insert(login, setup.operation_id.clone())
     let _ = r.guests.modify(setup.operation_id) { g =>
@@ -326,10 +336,10 @@ fn Rooms.report<G>(mut r: Rooms<G>, number: u64) -> chunk.sync.v1.JvmReport {
 }
 
 /// Tells each `Session` who is in it.
-fn Rooms.seat<G>(r: Rooms<G>) {
+fn Rooms.seat<G>(r: Rooms<G>, s: bloodyhell.Server) {
     let players: Map<str, Vec<bloodyhell.EntityId>> = Map.new()
     for id in r.slots.keys() { players.insert(id.clone(), []) }
-    for g in r.guests.values_view() { if g.player is .Some(p) && g.phase is .Attached | .Arrived { let _ = players.modify(g.session) { all => all.push(p) } } }
+    for g in r.guests.values_view() { if g.player is .Some(p) && s.players.contains(p) && g.phase is .Attached | .Arrived { let _ = players.modify(g.session) { all => all.push(p) } } }
     std.hot.with_box_mut<Desk, ()>(r.desk, { mut d => d.players = players.clone() })
 }
 

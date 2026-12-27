@@ -21,7 +21,8 @@ pub enum Event {
     /// What came of a call. `backend.read` turns it into the function's own types.
     Answer { answer: Answer }
     /// Core didn't take on a move, so the player stays. There is no event for a move that works: they just quit. One
-    /// that fails later, because the session they were going to doesn't start, has none either.
+    /// that fails later, because the session they were going to doesn't start, has none either, nor has one whose
+    /// answer from core got lost.
     Stays { player: bloodyhell.EntityId, why: str }
     /// A file that `Session.read` asked for, or why it can't be read.
     File { path: str, bytes: Result<Vec<u8>, str> }
