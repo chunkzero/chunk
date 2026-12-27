@@ -62,6 +62,8 @@ pub(super) struct Actions {
     /// Identities `prepare` issued that nothing started yet, by sequence, with when each expires.
     prepared: BTreeMap<u64, Instant>,
     records: BTreeMap<ActionId, Record>,
+    /// How many records have a worker. Finished ones stay for up to [`RETENTION`], too many to count for each start.
+    live: usize,
     /// Retained finished records, oldest first, with when each expires.
     finished: VecDeque<(Instant, ActionId)>,
     /// Bytes prepared identities and records retain. Finished records are evicted, oldest first, to keep it within
@@ -97,6 +99,7 @@ impl Actions {
             next: 1,
             prepared: BTreeMap::new(),
             records: BTreeMap::new(),
+            live: 0,
             finished: VecDeque::new(),
             retained: 0,
             retention: budgets.retained,
@@ -120,7 +123,7 @@ impl Actions {
     }
 
     pub fn capacity(&self) -> bool {
-        self.records.values().filter(|record| record.worker.is_some()).count() < self.limit
+        self.live < self.limit
     }
 
     /// Queues a start the budget can't admit yet. It's refused once queued starts wait too long or fill the queue.
@@ -470,6 +473,7 @@ impl Actor {
                 });
             })
             .inspect_err(|_| self.actions.retained -= bytes)?;
+        self.actions.live += 1;
         self.actions.records.insert(
             id.clone(),
             Record {
@@ -525,6 +529,7 @@ impl Actor {
         record.status.send_replace(ActionStatus::Finished(result));
         let Some(worker) = record.worker.take() else { return };
         let _ = worker.join();
+        self.actions.live -= 1;
         if let Some(binding) = record.command.take() {
             record.bytes -= binding.bytes();
             self.actions.retained -= binding.bytes();
