@@ -37,8 +37,7 @@ fn is_true(value: &bool) -> bool {
 }
 
 /// What runs an app's sessions, and the release file it is in.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(untagged)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Program {
     Jar {
         jar: String,
@@ -69,13 +68,54 @@ pub fn platform() -> String {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "Manifest", into = "Manifest")]
 pub struct AppArtifact {
     pub id: String,
-    #[serde(flatten)]
     pub program: Program,
     /// The digest of the program's file.
     pub sha256: String,
     pub sessions: BTreeMap<String, SessionDeclaration>,
+}
+
+/// An app in `release.json`. A release's ID covers these bytes, so the order of the fields is part of the format.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    jar: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    executable: Option<String>,
+    sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    java_version: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    platform: Option<String>,
+    sessions: BTreeMap<String, SessionDeclaration>,
+}
+
+impl From<AppArtifact> for Manifest {
+    fn from(AppArtifact { id, program, sha256, sessions }: AppArtifact) -> Self {
+        let (jar, java_version, executable, platform) = match program {
+            Program::Jar { jar, java_version } => (Some(jar), Some(java_version), None, None),
+            Program::Native { executable, platform } => (None, None, Some(executable), Some(platform)),
+        };
+        Self { id, jar, executable, sha256, java_version, platform, sessions }
+    }
+}
+
+impl TryFrom<Manifest> for AppArtifact {
+    type Error = &'static str;
+
+    fn try_from(manifest: Manifest) -> Result<Self, Self::Error> {
+        let Manifest { id, jar, executable, sha256, java_version, platform, sessions } = manifest;
+        let program = match (jar, java_version, executable, platform) {
+            (Some(jar), Some(java_version), None, None) => Program::Jar { jar, java_version },
+            (None, None, Some(executable), Some(platform)) => Program::Native { executable, platform },
+            _ => return Err("an app has either a jar and its java_version or an executable and its platform"),
+        };
+        Ok(Self { id, program, sha256, sessions })
+    }
 }
 
 impl AppArtifact {
@@ -116,4 +156,27 @@ pub fn class_name(value: &str) -> bool {
                 && part.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_' || c == '$')
                 && part.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '$')
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifests_keep_the_bytes_release_ids_cover() {
+        let sessions = r#""sessions":{"default":{"machine_profile":"small","capacity":16}}"#;
+        for app in [
+            format!(r#"{{"id":"lobby","jar":"apps/lobby/ab.jar","sha256":"ab","java_version":25,{sessions}}}"#),
+            format!(
+                r#"{{"id":"mine","executable":"apps/mine/ab","sha256":"ab","platform":"linux-x86_64",{sessions}}}"#
+            ),
+        ] {
+            let parsed: AppArtifact = serde_json::from_str(&app).unwrap();
+            assert_eq!(serde_json::to_string(&parsed).unwrap(), app);
+            let unknown = app.replacen('{', r#"{"other":1,"#, 1);
+            assert!(serde_json::from_str::<AppArtifact>(&unknown).is_err());
+        }
+        let both = format!(r#"{{"id":"a","jar":"a","executable":"a","sha256":"ab","java_version":25,{sessions}}}"#);
+        assert!(serde_json::from_str::<AppArtifact>(&both).is_err());
+    }
 }
