@@ -38,6 +38,9 @@ pub struct Rooms<G: Discard> {
     /// The latest generation each player came with, so that an older one can't come back.
     fence: Map<str, (u64, u64)> = Map.new()
     asked: Map<bloodyhell.EntityId, (i32, u64)> = Map.new()
+    /// Who and what ended since the link was told.
+    left: Vec<bloodyhell.EntityId> = []
+    ended: Vec<str> = []
     /// Core wants the process to end.
     stopping: bool = false
 }
@@ -191,6 +194,7 @@ priv fn Rooms.clear_away<G>(mut r: Rooms<G>, mut s: bloodyhell.Server, id: str) 
         for other in r.slots.keys() { let _ = r.slots.modify(other) { n => if n > i { n -= 1 } } }
     }
     r.remove_worlds(mut s, id)
+    r.ended.push(id.clone())
     let _ = r.rooms.modify(id) { room => room.phase = .Ended }
 }
 
@@ -300,6 +304,7 @@ fn Rooms.arrive<G>(mut r: Rooms<G>, player: bloodyhell.EntityId) {
 
 fn Rooms.part<G>(mut r: Rooms<G>, player: bloodyhell.EntityId) {
     let .Some(op) = r.seats.remove(player) else { return }
+    r.left.push(player)
     let _ = r.guests.modify(op) { g =>
         g.secret = []
         g.enter(.Closed)

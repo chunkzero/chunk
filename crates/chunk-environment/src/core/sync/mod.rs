@@ -72,6 +72,7 @@ pub(crate) fn services(
             app: app::App::new(backend),
             streams: streams::StreamKey::new(),
             fences: streams::Fences::default(),
+            watches: Arc::default(),
             runs: Arc::default(),
             archives: platform::ArchiveReads::new(archives, assets.clone()),
             aot: aot.clone(),
@@ -96,6 +97,8 @@ pub(crate) struct SyncService {
     app: app::App,
     streams: streams::StreamKey,
     fences: streams::Fences,
+    /// The queries each JVM follows.
+    watches: Arc<topics::watches::Streams>,
     runs: Arc<minecraft::Runs>,
     /// The release archives and asset blobs remote runners download.
     archives: platform::ArchiveReads,

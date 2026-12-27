@@ -81,6 +81,16 @@ pub fn Session.call(c: Session, kind: Kind, player: Option<bloodyhell.EntityId>,
     c.ask(.Call { kind: kind.clone(), player, function: function.clone(), arguments: arguments.clone() })
 }
 
+/// Watches a query: its result comes as an `Event.Answer`, and so does each different one after it, all with the same
+/// `CallId`. It ends with `unwatch`, when `player` leaves or with the session. The functions of `backend` do this with
+/// the right types.
+pub fn Session.watch(c: Session, player: Option<bloodyhell.EntityId>, function: str, arguments: str) -> CallId {
+    c.ask(.Watch { player, function: function.clone(), arguments: arguments.clone() })
+}
+
+/// Ends a watch. No answer comes of it any more.
+pub fn Session.unwatch(c: Session, watch: CallId) { let _ = c.ask(.Unwatch { watch }) }
+
 /// What sessions asked for this turn, and who is in them. It lives outside the game's state so that a `Session` can
 /// be kept anywhere in it.
 struct Desk {
@@ -94,6 +104,8 @@ enum Wish {
     Call { kind: Kind, player: Option<bloodyhell.EntityId>, function: str, arguments: str }
     Move { player: bloodyhell.EntityId, to: Destination }
     Read { path: str }
+    Watch { player: Option<bloodyhell.EntityId>, function: str, arguments: str }
+    Unwatch { watch: CallId }
     End
 }
 

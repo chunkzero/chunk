@@ -13,6 +13,7 @@ mod runner;
 mod runtime;
 mod sends;
 mod shutdown;
+mod watches;
 
 use super::*;
 use chunk_contract::{Contracts, Deployment, Function, FunctionKind, Schema, Visibility};

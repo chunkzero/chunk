@@ -129,6 +129,10 @@ priv fn App.ask<G: Game + bloodyhell.Game>(mut a: App<G>) needs { std.sys.Fs, st
     let (wishes, lines) = std.hot.with_box_mut<Desk, (Vec<(CallId, str, Wish)>, Vec<str>)>(a.rooms.desk, { mut d =>
         (std.mem.take(mut d.wishes), std.mem.take(mut d.lines))
     })
+    if !a.rooms.left.is_empty() || !a.rooms.ended.is_empty() {
+        let (left, ended) = (std.mem.take(mut a.rooms.left), std.mem.take(mut a.rooms.ended))
+        std.hot.with_box<Link, ()>(a.link, { l => std.sync.Shared.with_mutex(l.board) { mut b => b.forget(left, ended) } })
+    }
     for line in lines { let _ = try std.sys.Stdio.write_out("$line\n") }
     for (id, session, wish) in wishes {
         match wish {
@@ -152,12 +156,21 @@ priv fn App.ask<G: Game + bloodyhell.Game>(mut a: App<G>) needs { std.sys.Fs, st
                 let session = session.clone()
                 // Without its player, core would take the call for one the session makes for itself.
                 let .Some(caller) = caller else {
-                    let result: Result<Vec<u8>, Failure> = .Err(.Refused { message: "The player isn't here" })
-                    a.rooms.tell(mut a.server, session, .Answer { answer: Answer { call: id, player, function, result, session: session.clone(), moved: false } })
+                    a.absent(id, session, player, function)
                     continue
                 }
                 a.send(Call { id, session, player, caller, kind: kind.clone(), method: function, arguments: std.bytes.of_str(arguments), until: std.perf.now_ns() + if kind is .Action { ACTION_NS } else { CALL_NS } })
             }
+            .Watch { player, function, arguments } => {
+                let caller: Option<str> = if player is .Some(p) { a.rooms.identity(p) } else { .Some("") }
+                let .Some(caller) = caller else {
+                    a.absent(id, session, player, function)
+                    continue
+                }
+                let w = Watch { session: session.clone(), player, caller, function: function.clone(), arguments: std.bytes.of_str(arguments) }
+                std.hot.with_box<Link, ()>(a.link, { l => std.sync.Shared.with_mutex(l.board) { mut b => { let _ = b.watches.all.insert(id.raw, w.clone()) } } })
+            }
+            .Unwatch { watch } => std.hot.with_box<Link, ()>(a.link, { l => std.sync.Shared.with_mutex(l.board) { mut b => b.unwatch(watch.raw) } }),
             .Move { player, to } => {
                 let .Some(op) = a.rooms.seats.lookup(player) else { continue }
                 let .Some(g) = a.rooms.guests.get_view(op) else { continue }
@@ -168,6 +181,12 @@ priv fn App.ask<G: Game + bloodyhell.Game>(mut a: App<G>) needs { std.sys.Fs, st
             }
         }
     }
+}
+
+/// Answers a call for a player who has left.
+priv fn App.absent<G: Game + bloodyhell.Game>(mut a: App<G>, id: CallId, session: str, player: Option<bloodyhell.EntityId>, function: str) {
+    let result: Result<Vec<u8>, Failure> = .Err(.Refused { message: "The player isn't here" })
+    a.rooms.tell(mut a.server, session, .Answer { answer: Answer { call: id, player, function: function.clone(), result, session: session.clone(), moved: false } })
 }
 
 priv fn App.send<G>(a: App<G>, move c: Call) {

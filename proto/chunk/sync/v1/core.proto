@@ -3,9 +3,9 @@
 //
 // Names. Methods and topics are strings. A method is an app function path from the deployment's contract, a platform
 // method named `chunk:<name>`, or an adapter's method named `<adapter>:<name>`; function paths never contain `:`.
-// Topics are `queries`, which follows app queries; `gateway/<id>` and `deployment` in gateway.proto; `jvm/<host>` in
-// jvm.proto; `seating/<op>` in seats.proto; `nodes` and `players` in operator.proto; and an adapter's, named
-// `<adapter>/<name>`. The Minecraft adapter's methods and topics are in chunk.minecraft.v1.
+// Topics are `queries`, which follows app queries; `gateway/<id>` and `deployment` in gateway.proto; `jvm/<host>` and
+// `watches/<host>` in jvm.proto; `seating/<op>` in seats.proto; `nodes` and `players` in operator.proto; and an
+// adapter's, named `<adapter>/<name>`. The Minecraft adapter's methods and topics are in chunk.minecraft.v1.
 //
 // Encoding. `arguments`, `result` and entry values are UTF-8 JSON for app functions and query topics, and protobuf
 // messages declared by each `chunk:*` or adapter method and each platform or adapter topic otherwise.
