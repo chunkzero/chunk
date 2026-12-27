@@ -12,6 +12,13 @@ mod nodes;
 mod platform;
 mod players;
 
+/// Compiling a backend allocates and frees hundreds of megabytes, most of which glibc keeps. jemalloc's background
+/// threads return it. Only x86-64 has one page size: on Arm, jemalloc aborts when the kernel's pages are larger than the
+/// build machine's.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[global_allocator]
+static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 // Release builds set the full version, e.g. `0.1.0-nightly.20261004120000.g0123456789ab`; created projects pin the JVM
 // libraries published with it.
 const RELEASE_VERSION: &str = match option_env!("CHUNK_RELEASE_VERSION") {

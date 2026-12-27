@@ -21,6 +21,9 @@ tokio-util = { version = "0.7", features = ["rt"] }
 tonic = "0.14.6"
 tracing = "0.1"
 
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
+tikv-jemallocator = { version = "0.6", features = ["background_threads"] }
+
 [dev-dependencies]
 wat = "1"
 
