@@ -60,6 +60,7 @@ The `chunk.Session` a game keeps is its way to core:
 | `session.move_player(id, to)` | They quit, or `Event.Stays` says why core refused                        |
 | `session.end()`               | `Event.Ending`, then the players are disconnected                        |
 | `session.read(path)`          | `Event.File`: an asset of the app or the project, or `worlds/NAME.polar` |
+| `session.now_ms()`            | The wall clock, at once                                                  |
 | `session.log(line)`           | None; the line is in the app's log, which `chunk dev` shows              |
 | A function of `backend`       | `Event.Answer`; see below                                                |
 | `session.unwatch(id)`         | None; ends a [watch](#watching-queries)                                  |

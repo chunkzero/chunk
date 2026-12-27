@@ -83,11 +83,13 @@ priv fn listen(address: str) -> Option<java.Front> needs { std.sys.Net, std.sys.
 }
 
 priv fn App.turn<G: Game + bloodyhell.Game + java.Tap, M: Methods<G>>(mut a: App<G>) needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    let now = now_ms()
+    std.hot.with_box_mut<Desk, ()>(a.rooms.desk, { mut d => d.now = now.to_i64() })
     a.java.receive(mut a.server, mut a.rooms)
     a.hear()
     a.rooms.turn(mut a.server, a.heard)
     a.rooms.seat(a.server)
-    let results = Rooms.call_methods<G, M>(mut a.rooms, mut a.server, now_ms())
+    let results = Rooms.call_methods<G, M>(mut a.rooms, mut a.server, now)
     if !results.is_empty() {
         std.hot.with_box<Link, ()>(a.link, { l =>
             std.sync.Shared.with_mutex(l.board) { mut b => for r in results { b.results.push(r.clone()) } }
