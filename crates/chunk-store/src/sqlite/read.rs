@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use rusqlite::{Connection, OpenFlags, params_from_iter, types::Value as SqlValue};
+use rusqlite::{Connection, OpenFlags, config::DbConfig, params_from_iter, types::Value as SqlValue};
 use serde_json::Value;
 
 use crate::{
@@ -57,6 +57,9 @@ impl Pool {
             let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
             let connection = Connection::open_with_flags(&self.path, flags)?;
             connection.busy_timeout(Duration::from_secs(5))?;
+            // Otherwise the planner peeks at bound values, such as limits, and binding new ones compiles a cached
+            // statement again. Without `ANALYZE` statistics their values can't improve the plan.
+            connection.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
             connection.set_prepared_statement_cache_capacity(64);
             let kib = self.cache_kib.load(Ordering::Relaxed);
             if kib > 0 {
