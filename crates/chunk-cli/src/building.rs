@@ -72,12 +72,7 @@ pub(crate) async fn run(options: Options) -> io::Result<()> {
     chunk_service::run(|stop| async move {
         let project = prepare(&options)?;
         cliclack::log::info("Building application release…")?;
-        let progress = Progress::new(|event| {
-            if let Event::Started(Phase::Toolchain) = event {
-                let _ = cliclack::log::step(format!("{}…", Phase::Toolchain.detail()));
-            }
-        });
-        let built = execute(&project, BuildMode::Release, stop, progress).await?;
+        let built = execute(&project, BuildMode::Release, stop, Progress::downloads()).await?;
         warn_irreversible(&project.root.join(".chunk/build/backend/contract.json"))?;
         let release = built.release.archive.as_ref().unwrap_or(&built.release.directory);
         cliclack::log::success(format!(
@@ -120,9 +115,10 @@ pub(crate) async fn execute(
     let mut executables = BTreeMap::new();
     if !blood.is_empty() {
         cancelled(&stop)?;
+        let bloodyhell = blood::bloodyhell(&stop, &progress).await?;
         let started = Instant::now();
         progress.emit(Event::Started(Phase::Blood));
-        executables = blood::run(&project.root, &backend, &blood, mode, &stop, &progress).await?;
+        executables = blood::run(&project.root, &backend, bloodyhell, &blood, mode, &stop, &progress).await?;
         progress.emit(Event::Finished(Phase::Blood, started.elapsed()));
     }
     cancelled(&stop)?;

@@ -6,15 +6,15 @@ apps are native executables. [`blood/`](../../blood/README.md) describes the API
 
 ## Run it
 
-You need the `blood` launcher and, the first time, access to the bloodyhell repository; see
-[Building](../../blood/README.md#building). From the repository root, after `mise install`:
+You need the `blood` launcher; [Building](../../blood/README.md#building) lists what else the first build takes, and why
+the Minecraft EULA applies to it. From the repository root, after `mise install`:
 
 ```sh
 just toolchain
-target/debug/chunk dev examples/blood
+target/debug/chunk dev examples/blood --bind 127.0.0.1:25570
 ```
 
-Join `localhost:25565` with a signed-in Minecraft Java Edition 26.4.1 client; add `--offline-logins` to test without
+Join `localhost:25570` with a signed-in Minecraft Java Edition 26.4.1 client; add `--offline-logins` to test without
 Mojang authentication.
 
 - `/mine stone` and `/mine deep` move you to a mine. Each is a session of the `mine` app, with another block and pay.

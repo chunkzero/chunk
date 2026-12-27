@@ -103,16 +103,28 @@ fn heard(mut g: Game, mut s: bloodyhell.Server, e: chunk.Event) {
 - the `blood` launcher in `PATH` or `~/.blood/bin`. The project's `workspace.blood` names the release, 0.0.25, which the
   launcher picks by itself. The CLI writes that file and `package.lock` when they are missing; keep both in version
   control.
-- the first time, `git` with access to the bloodyhell repository, [`just`](https://just.systems) and Java. bloodyhell's
-  code is partly generated from Minecraft's own data, which nobody may redistribute, so the CLI clones the commit it was
-  tested with into the user's cache and generates it there. `CHUNK_BLOODYHELL=<checkout>` uses a checkout of yours
-  instead, after `just gen` in it.
+- the first time, `git`, [`just`](https://just.systems) and Java. bloodyhell's code is partly generated from Minecraft's
+  own data, which nobody may redistribute, so the CLI clones the commit it was tested with into the user's cache and
+  generates it there. `CHUNK_BLOODYHELL=<checkout>` uses a checkout of yours instead, after `just gen` in it.
+
+**That first build downloads and runs Mojang's Minecraft server, so the
+[Minecraft EULA](https://www.minecraft.net/en-us/eula) applies to you.** Don't publish the server or what is generated
+from it, for example in a build cache others can read.
 
 Everything Blood compiles besides your apps is in `.chunk/blood/`, which each build brings up to date. An executable
 runs only on the system and architecture it was built on, so a release with Blood apps does too.
 
 On a change, `chunk dev` starts the new release beside the old one, as it does for JVM apps: new players go to it, and
 the old process ends once it is empty or after `--drain-seconds`.
+
+## When a session crashes
+
+Blood can't catch a trap, such as an index out of bounds, an integer overflow or a failed `assert`. **One in any session
+ends the whole process, and with it every session it runs**; their players are disconnected.
+
+To lose less at once, run fewer sessions per process: `max_sessions = 1` in the machine profile gives each its own, at
+the cost of a process per session. In the code, check numbers and indexes that come from players or the backend before
+using them, and prefer functions that answer an `Option` or declare `fails`.
 
 ## What doesn't work yet
 

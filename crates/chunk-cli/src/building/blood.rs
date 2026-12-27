@@ -4,6 +4,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     process::Stdio,
+    time::Instant,
 };
 
 use chunk_build::{blood, project::AppMetadata};
@@ -11,7 +12,7 @@ use process_wrap::tokio::CommandWrap;
 use tokio_util::sync::CancellationToken;
 
 use super::BuildMode;
-use super::progress::Progress;
+use super::progress::{Event, Phase, Progress};
 
 /// Names a bloodyhell checkout to build with instead of the pinned one, for working on both.
 const CHECKOUT: &str = "CHUNK_BLOODYHELL";
@@ -20,15 +21,12 @@ const CHECKOUT: &str = "CHUNK_BLOODYHELL";
 pub(super) async fn run(
     root: &Path,
     backend: &Path,
+    bloodyhell: PathBuf,
     apps: &[&AppMetadata],
     mode: BuildMode,
     stop: &CancellationToken,
     progress: &Progress,
 ) -> io::Result<BTreeMap<String, PathBuf>> {
-    let bloodyhell = match std::env::var_os(CHECKOUT) {
-        Some(checkout) => PathBuf::from(checkout),
-        None => fetch(stop, progress).await?,
-    };
     let (project, contract) = (root.to_owned(), backend.join("contract.json"));
     tokio::task::spawn_blocking(move || blood::materialize(&project, &contract, &bloodyhell))
         .await
@@ -61,19 +59,30 @@ fn compiler() -> PathBuf {
     installed.filter(|blood| !in_path && blood.is_file()).unwrap_or_else(|| "blood".into())
 }
 
-/// The pinned bloodyhell in the user's cache. Its generated code comes from Minecraft's own data, so it can't be
-/// downloaded with the rest and is made here, once.
-async fn fetch(stop: &CancellationToken, progress: &Progress) -> io::Result<PathBuf> {
-    let (repository, commit) = blood::BLOODYHELL;
+/// The bloodyhell to build with.
+pub(super) async fn bloodyhell(stop: &CancellationToken, progress: &Progress) -> io::Result<PathBuf> {
+    if let Some(checkout) = std::env::var_os(CHECKOUT) {
+        return Ok(checkout.into());
+    }
     let cache = dirs::cache_dir()
         .ok_or_else(|| io::Error::other("no cache directory for bloodyhell"))?
         .join("chunk/bloodyhell");
-    let checkout = cache.join(commit);
-    if checkout.is_dir() {
-        return Ok(checkout);
+    let checkout = cache.join(blood::BLOODYHELL.1);
+    if !checkout.is_dir() {
+        let started = Instant::now();
+        progress.emit(Event::Started(Phase::Bloodyhell));
+        fetch(&cache, &checkout, stop, progress).await?;
+        progress.emit(Event::Finished(Phase::Bloodyhell, started.elapsed()));
     }
-    std::fs::create_dir_all(&cache)?;
-    let staging = tempfile::Builder::new().prefix(".fetch-").tempdir_in(&cache)?;
+    Ok(checkout)
+}
+
+/// Makes the pinned bloodyhell in the user's cache. Its generated code comes from Minecraft's own data, so it can't be
+/// downloaded with the rest and is made here, once.
+async fn fetch(cache: &Path, checkout: &Path, stop: &CancellationToken, progress: &Progress) -> io::Result<()> {
+    let (repository, commit) = blood::BLOODYHELL;
+    std::fs::create_dir_all(cache)?;
+    let staging = tempfile::Builder::new().prefix(".fetch-").tempdir_in(cache)?;
     let git = OsStr::new("git");
     for arguments in [
         &["init", "--quiet"][..],
@@ -85,12 +94,12 @@ async fn fetch(stop: &CancellationToken, progress: &Progress) -> io::Result<Path
     let generate = command(staging.path(), OsStr::new("just"), ["gen"]);
     super::process::run("bloodyhell's `just gen`, which needs just and Java,", generate, stop, progress).await?;
     // Another process may have made it meanwhile; either is complete.
-    if let Err(error) = std::fs::rename(staging.path(), &checkout)
+    if let Err(error) = std::fs::rename(staging.path(), checkout)
         && !checkout.is_dir()
     {
         return Err(error);
     }
-    Ok(checkout)
+    Ok(())
 }
 
 fn command(
