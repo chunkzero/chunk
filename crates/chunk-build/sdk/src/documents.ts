@@ -1,7 +1,7 @@
 import type { RawReader, RawWriter } from "./functions.ts";
 import type { SchemaDefinition, TableDefinition } from "./schema.ts";
 import { freeze, v } from "./validators.ts";
-import type { Id, InferObject, JsonValue, Shape } from "./validators.ts";
+import type { Id, InferObject, JsonValue, Shape, Validator } from "./validators.ts";
 
 export type Tables = Record<string, TableDefinition>;
 export type Document<T extends Tables, N extends keyof T & string> = InferObject<T[N]["fields"]> & {
@@ -43,28 +43,47 @@ export interface Writer<T extends Tables> extends Reader<T> {
   delete<N extends keyof T & string>(id: Id<N>): void;
 }
 
+/**
+ * Prepares `schema`'s validators, which the returned function uses to open its documents for one call. Building them
+ * costs far more than using them, so do it once, while the module initializes.
+ */
 export function documents<T extends Tables>(
   schema: SchemaDefinition<T>,
+): (raw: RawReader, writable: boolean) => Reader<T> | Writer<T> {
+  const tables: Record<string, Table> = Object.fromEntries(
+    Object.entries(schema.tables).map(([name, { fields, indexes }]) => [
+      name,
+      { fields, indexes, id: v.id(name), value: v.object(fields) },
+    ]),
+  );
+  return (raw, writable) => open<T>(tables, raw, writable);
+}
+
+interface Table extends Pick<TableDefinition, "fields" | "indexes"> {
+  readonly id: Validator<string>;
+  readonly value: Validator<object>;
+}
+
+function open<T extends Tables>(
+  tables: Record<string, Table>,
   raw: RawReader,
   writable: boolean,
 ): Reader<T> | Writer<T> {
   function table(name: string) {
-    if (!Object.hasOwn(schema.tables, name)) throw new Error(`Unknown table: ${name}`);
-    return schema.tables[name];
+    if (!Object.hasOwn(tables, name)) throw new Error(`Unknown table: ${name}`);
+    return tables[name];
   }
   function key(id: string) {
     const name = id.slice(0, id.indexOf(":"));
-    table(name);
-    v.id(name).parse(id);
+    table(name).id.parse(id);
     return name;
   }
-  function document<N extends keyof T & string>(name: N, id: string, value: JsonValue): Document<T, N> | null {
-    return value === null
-      ? null
-      : (Object.defineProperties(
-          { ...v.object(table(name).fields).parse(value) },
-          { _id: { value: v.id(name).parse(id), enumerable: true } },
-        ) as Document<T, N>);
+  /** Core has already checked `value` against the deployment's schema. */
+  function document<N extends keyof T & string>(id: string, value: JsonValue) {
+    return Object.defineProperties({ ...(value as object) }, { _id: { value: id, enumerable: true } }) as Document<
+      T,
+      N
+    >;
   }
   const reader: Reader<T> = {
     get<N extends keyof T & string>(tableOrId: N | Id<N>, explicitId?: Id<N>) {
@@ -72,9 +91,10 @@ export function documents<T extends Tables>(
       const name = key(id) as N;
       if (explicitId !== undefined && name !== tableOrId)
         throw new Error(`Document ID does not belong to table: ${tableOrId}`);
-      return document(name, id, raw.get(name, id));
+      const value = raw.get(name, id);
+      return value === null ? null : document<N>(id, value);
     },
-    query(name) {
+    query<N extends keyof T & string>(name: N) {
       const declaration = table(name);
       return {
         withIndex(index, configure) {
@@ -122,7 +142,7 @@ export function documents<T extends Tables>(
                 ...(hasEnd ? { end } : {}),
                 limit,
               })
-              .map(([id, value]) => document(name, id, value)!);
+              .map(([id, value]) => document<N>(declaration.id.parse(id), value));
           }
           return freeze({
             collect,
@@ -142,7 +162,7 @@ export function documents<T extends Tables>(
   return freeze({
     ...reader,
     insert(name: string, input: unknown) {
-      const value = v.object(table(name).fields).parse(input) as JsonValue;
+      const value = table(name).value.parse(input) as JsonValue;
       const token = Array.from({ length: 4 }, () =>
         Math.floor(Math.random() * 0x100000000)
           .toString(16)
@@ -158,14 +178,14 @@ export function documents<T extends Tables>(
         definition = table(name);
       const current = raw.get(name, id);
       if (current === null) throw new Error("Cannot patch a missing document");
-      const value = { ...v.object(definition.fields).parse(current) } as Record<string, unknown>;
+      const value = { ...(current as object) } as Record<string, unknown>;
       for (const [field, next] of Object.entries(patch)) {
         const validator = definition.fields[field];
         if (!validator) throw new Error(`Unknown field: ${field}`);
         if (next === unset && validator.optional) delete value[field];
         else value[field] = validator.parse(next);
       }
-      writer.put(name, id, v.object(definition.fields).parse(value) as JsonValue);
+      writer.put(name, id, definition.value.parse(value) as JsonValue);
     },
     delete(id: string) {
       writer.delete(key(id), id);
