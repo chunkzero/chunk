@@ -1,12 +1,14 @@
-//! The Java command that runs a verified release's app.
+//! The command that runs a verified release's app: Java with its JAR, or a Blood app's executable.
 
 use crate::{Failure, aot, config::Config, memory};
 use chunk_build::VerifiedRelease;
-use chunk_contract::Program;
+use chunk_contract::{AppArtifact, Program};
 use chunk_proto::sync::v1::JvmLaunch;
 use std::{
+    ffi::OsString,
     fs,
     net::IpAddr,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -17,40 +19,18 @@ const RESERVE_MIB: u64 = 200;
 /// The smallest heap the runner starts a JVM with.
 const MIN_HEAP_MIB: u64 = 64;
 
-pub(crate) struct Jvm {
+pub(crate) struct App {
     pub command: Command,
-    /// What the JVM does about its AOT cache.
+    /// What a JVM does about its AOT cache.
     pub aot: aot::Plan,
-    /// Java, and the flags and JAR it runs the app with, which creating an AOT cache repeats.
-    java: PathBuf,
-    flags: Vec<String>,
-    jar: PathBuf,
-    /// The JVM's working directory, removed once dropped.
-    directory: TempDir,
+    /// The Java command that creates the AOT cache once a JVM recording it exits.
+    pub create: Option<Command>,
+    /// The app's working directory, removed once dropped.
+    _directory: TempDir,
 }
 
-impl Jvm {
-    /// The Java command that creates the AOT cache `cache` from the configuration a recording run wrote to
-    /// `configuration`.
-    pub fn create(&self, configuration: &Path, cache: &Path) -> Command {
-        let mut command = Command::new(&self.java);
-        command
-            .args(&self.flags)
-            .args([
-                "-XX:AOTMode=create".into(),
-                aot::flag("-XX:AOTConfiguration=", configuration),
-                aot::flag("-XX:AOTCache=", cache),
-            ])
-            .arg("-jar")
-            .arg(&self.jar)
-            .current_dir(self.directory.path())
-            .stdin(Stdio::null());
-        command
-    }
-}
-
-/// Checks that the image can run `launch`'s app from `release`, installed at `directory`, and builds its command,
-/// which reads the app's assets from `assets` and follows `aot`.
+/// Checks that the machine can run `launch`'s app from `release`, installed at `directory`, and builds its command,
+/// which reads the app's assets from `assets`. A JVM follows `aot`.
 pub(crate) fn prepare(
     config: &Config,
     launch: &JvmLaunch,
@@ -59,37 +39,26 @@ pub(crate) fn prepare(
     assets: &Path,
     player_address: IpAddr,
     aot: aot::Plan,
-) -> Result<Jvm, Failure> {
-    let app = release
-        .apps
-        .iter()
-        .find(|app| app.id == launch.app)
-        .ok_or_else(|| Failure::verify(format!("release {} has no app {:?}", release.id, launch.app)))?;
-    let Program::Jar { jar, .. } = &app.program else {
-        return Err(Failure::java(format!("app {:?} is a Blood app, which JVM machines can't run yet", app.id)));
-    };
-    let image = java_major(&config.java_home)?;
-    if let Some(java) = release.java_version.filter(|java| *java > image) {
-        return Err(Failure::java(format!(
-            "release {} needs Java {java}, but this image has Java {image}",
-            release.id
-        )));
-    }
-    let profile = release.profiles.get(&launch.profile).map(|profile| u64::from(profile.memory_mib));
-    let heap = heap_mib(memory::visible_mib(&config.proc), profile)?;
-    let jar = app_jar(directory, jar)?;
+) -> Result<App, Failure> {
+    let app = app(release, launch)?;
     let working = tempfile::Builder::new()
         .prefix("chunk-jvm-")
         .tempdir_in(&config.work_root)
-        .map_err(|error| Failure::io(format!("cannot create the JVM's working directory: {error}")))?;
-    let java = config.java_home.join("bin/java");
-    let flags = flags(heap, config.cpus, matches!(aot, aot::Plan::Record(_)));
-    let mut command = Command::new(&java);
+        .map_err(|error| Failure::io(format!("cannot create the app's working directory: {error}")))?;
+    let (mut command, mut create) = match &app.program {
+        Program::Jar { jar, .. } => {
+            let profile = release.profiles.get(&launch.profile).map(|profile| u64::from(profile.memory_mib));
+            java(config, release, &app_file(directory, jar)?, profile, &aot)?
+        }
+        Program::Native { executable, platform } => {
+            let file = app_file(directory, executable)?;
+            (native(&app.id, &file, platform)?, None)
+        }
+    };
+    if let Some(create) = &mut create {
+        create.current_dir(working.path()).stdin(Stdio::null());
+    }
     command
-        .args(&flags)
-        .args(aot.flags())
-        .arg("-jar")
-        .arg(&jar)
         .current_dir(working.path())
         .env("CHUNK_PROCESS_TOKEN", &config.credential)
         .env("CHUNK_DEPLOYMENT", &launch.deployment)
@@ -107,8 +76,58 @@ pub(crate) fn prepare(
     } else {
         command.env("CHUNK_ENVIRONMENT_NAME", &launch.environment_name);
     }
+    Ok(App { command, aot, create, _directory: working })
+}
+
+/// The app of `release` that `launch` names.
+pub(crate) fn app<'a>(release: &'a VerifiedRelease, launch: &JvmLaunch) -> Result<&'a AppArtifact, Failure> {
+    release
+        .apps
+        .iter()
+        .find(|app| app.id == launch.app)
+        .ok_or_else(|| Failure::verify(format!("release {} has no app {:?}", release.id, launch.app)))
+}
+
+/// The Java command that runs `jar`, and the one that creates its AOT cache if this run records it.
+fn java(
+    config: &Config,
+    release: &VerifiedRelease,
+    jar: &Path,
+    profile: Option<u64>,
+    aot: &aot::Plan,
+) -> Result<(Command, Option<Command>), Failure> {
+    let image = java_major(&config.java_home)?;
+    if let Some(java) = release.java_version.filter(|java| *java > image) {
+        return Err(Failure::java(format!(
+            "release {} needs Java {java}, but this image has Java {image}",
+            release.id
+        )));
+    }
+    let heap = heap_mib(memory::visible_mib(&config.proc), profile)?;
+    let recording = matches!(aot, aot::Plan::Record(_));
+    let run = |aot: Vec<OsString>| {
+        let mut command = Command::new(config.java_home.join("bin/java"));
+        command.args(flags(heap, config.cpus, recording)).args(aot).arg("-jar").arg(jar);
+        command
+    };
     tracing::info!(heap_mib = heap, cpus = config.cpus, java = image, aot = aot.name(), "starting the JVM");
-    Ok(Jvm { command, aot, java, flags, jar, directory: working })
+    Ok((run(aot.flags()), aot.create_flags().map(run)))
+}
+
+/// The command of a Blood app's `executable`, built for `platform`.
+fn native(app: &str, executable: &Path, platform: &str) -> Result<Command, Failure> {
+    let machine = chunk_contract::platform();
+    if platform != machine {
+        return Err(Failure::java(format!(
+            "app {app:?} was built for {platform}, but this machine is {machine}; build the release with \
+             `--platform {machine}`"
+        )));
+    }
+    // A release keeps no file modes.
+    fs::set_permissions(executable, fs::Permissions::from_mode(0o555))
+        .map_err(|error| Failure::io(format!("cannot make {} executable: {error}", executable.display())))?;
+    tracing::info!("starting the Blood app");
+    Ok(Command::new(executable))
 }
 
 /// The JVM's heap and collector flags for `heap` MiB on `cpus` CPUs. The heap starts at its full size, which spares a
@@ -128,14 +147,14 @@ fn flags(heap: u64, cpus: usize, recording: bool) -> Vec<String> {
     initial.into_iter().chain(rest).collect()
 }
 
-/// The app JAR at `jar` within `directory`. Its contents are the release's: they came in the archive core named, and
+/// The app's file at `file` within `directory`. Its contents are the release's: they came in the archive core named, and
 /// a cached install verifies before it is reused.
-fn app_jar(directory: &Path, jar: &str) -> Result<PathBuf, Failure> {
-    let unreadable = |error: std::io::Error| Failure::verify(format!("cannot read the app JAR {jar}: {error}"));
+fn app_file(directory: &Path, file: &str) -> Result<PathBuf, Failure> {
+    let unreadable = |error: std::io::Error| Failure::verify(format!("cannot read the app file {file}: {error}"));
     let root = directory.canonicalize().map_err(unreadable)?;
-    let path = directory.join(jar).canonicalize().map_err(unreadable)?;
+    let path = directory.join(file).canonicalize().map_err(unreadable)?;
     if !path.starts_with(&root) {
-        return Err(Failure::verify(format!("the app JAR {jar} is outside the release")));
+        return Err(Failure::verify(format!("the app file {file} is outside the release")));
     }
     Ok(path)
 }

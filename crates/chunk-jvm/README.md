@@ -38,6 +38,10 @@ own environment, the JVM gets what the Java runtime reads: `CHUNK_PROCESS_TOKEN`
 under `$CHUNK_CACHE/assets/apps/<revision id>/<app>`) and, when core serves a named environment,
 `CHUNK_ENVIRONMENT_NAME`.
 
+A [Blood app](../../blood/README.md) runs as its own executable instead, with the same working directory and environment
+and no Java. The image has to be of the platform it was built for. Its only memory limit is the machine's, and it has no
+AOT cache: when core asks for a recording, the runner answers that none comes.
+
 ## AOT cache
 
 The runner reports its Java runtime to core in `chunk:launch` (`IMPLEMENTOR`, `JAVA_RUNTIME_VERSION` and `OS_ARCH` from
@@ -60,16 +64,16 @@ on the same image.
 
 ## Exit codes
 
-| Code        | Meaning                                                                                                |
-| ----------- | ------------------------------------------------------------------------------------------------------ |
-| 0           | The JVM exited cleanly, or stopped on a forwarded SIGTERM or SIGINT, or one arrived before it started. |
-| Java's code | The JVM's own exit code, or 128 plus the signal that ended it (137 after the grace's SIGKILL).         |
-| 64          | Bad configuration, or too little memory for a heap.                                                    |
-| 65          | The archive or app failed verification, or core launched something the cross-checks don't allow.       |
-| 69          | Core stayed unreachable or silent for 2 minutes, or failed the request.                                |
-| 74          | A local I/O error, such as an unwritable cache.                                                        |
-| 77          | Core rejected the credential, refused this boot, or has nothing for the host to run. Don't restart.    |
-| 78          | The image's Java is older than the release requires, or can't be run.                                  |
+| Code        | Meaning                                                                                                      |
+| ----------- | ------------------------------------------------------------------------------------------------------------ |
+| 0           | The JVM exited cleanly, or stopped on a forwarded SIGTERM or SIGINT, or one arrived before it started.       |
+| Java's code | The JVM's own exit code, or 128 plus the signal that ended it (137 after the grace's SIGKILL).               |
+| 64          | Bad configuration, or too little memory for a heap.                                                          |
+| 65          | The archive or app failed verification, or core launched something the cross-checks don't allow.             |
+| 69          | Core stayed unreachable or silent for 2 minutes, or failed the request.                                      |
+| 74          | A local I/O error, such as an unwritable cache.                                                              |
+| 77          | Core rejected the credential, refused this boot, or has nothing for the host to run. Don't restart.          |
+| 78          | The image's Java is older than the release requires or can't be run, or a Blood app is for another platform. |
 
 Any exit other than the JVM's prints one JSON line on stderr: `{"level":"error","code":<code>,"message":"..."}`.
 

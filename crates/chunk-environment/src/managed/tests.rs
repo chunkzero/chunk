@@ -327,6 +327,7 @@ fn publish(root: &Path, status: u8) -> std::path::PathBuf {
         backend,
         jvm_descriptor: Some(jvm_descriptor),
         executables: BTreeMap::new(),
+        platform: chunk_contract::platform(),
         archive: true,
     };
     chunk_build::publish_release(&inputs, &root.join("dist")).unwrap().archive.unwrap()

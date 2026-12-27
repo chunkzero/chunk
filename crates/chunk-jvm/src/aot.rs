@@ -2,7 +2,7 @@
 //! create the cache once it exits cleanly, and upload it. Any failure leaves the JVM to run, or the runner to exit, as it
 //! would without a cache.
 
-use crate::{Failure, cache::Cache, fetch, launch::Jvm};
+use crate::{Failure, cache::Cache, fetch};
 use chunk_proto::sync::v1::{JvmAotUse, JvmLaunch, jvm_launch::Aot};
 use rustix::process::Signal;
 use sha2::{Digest, Sha256};
@@ -11,6 +11,7 @@ use std::{
     fs::{self, File},
     io,
     path::{Path, PathBuf},
+    process::Command,
     time::{Duration, Instant},
 };
 use tempfile::TempDir;
@@ -95,6 +96,16 @@ impl Plan {
         }
     }
 
+    /// The flags of the Java run that creates the cache from this recording.
+    pub fn create_flags(&self) -> Option<Vec<OsString>> {
+        let Self::Record(directory) = self else { return None };
+        Some(vec![
+            "-XX:AOTMode=create".into(),
+            flag("-XX:AOTConfiguration=", &configuration(directory.path())),
+            flag("-XX:AOTCache=", &created(directory.path())),
+        ])
+    }
+
     pub fn name(&self) -> &'static str {
         match self {
             Self::None => "none",
@@ -105,7 +116,7 @@ impl Plan {
 }
 
 /// `name` followed by `path`, as one argument.
-pub(crate) fn flag(name: &str, path: &Path) -> OsString {
+fn flag(name: &str, path: &Path) -> OsString {
     let mut flag = OsString::from(name);
     flag.push(path);
     flag
@@ -113,6 +124,10 @@ pub(crate) fn flag(name: &str, path: &Path) -> OsString {
 
 fn configuration(directory: &Path) -> PathBuf {
     directory.join("app.aotconf")
+}
+
+fn created(directory: &Path) -> PathBuf {
+    directory.join("app.aot")
 }
 
 /// The cache `wanted` names, kept for `launch`'s release and app in `cache`: the one there once it matches, or else
@@ -148,12 +163,12 @@ fn matches(path: &Path, wanted: &JvmAotUse) -> io::Result<bool> {
     Ok(format!("{:x}", digest.finalize()) == wanted.sha256)
 }
 
-/// Creates the cache from the recording in `directory` of `jvm`'s run once it exited `cleanly`, and uploads it. Any
+/// Creates the cache with `create`, from the recording in `directory`, once the JVM exited `cleanly`, and uploads it. Any
 /// failure, or a SIGTERM or SIGINT meanwhile, is logged, and core told that no cache came.
 pub(crate) async fn finish(
     core: &fetch::Core,
     boot: &str,
-    jvm: &Jvm,
+    create: Command,
     directory: &Path,
     cleanly: bool,
     signals: &mut mpsc::UnboundedReceiver<Signal>,
@@ -162,8 +177,8 @@ pub(crate) async fn finish(
         if !cleanly {
             return Err("the JVM did not exit cleanly".to_owned());
         }
-        let cache = directory.join("app.aot");
-        create(jvm, directory, &cache).await?;
+        let cache = created(directory);
+        run(create, &cache).await?;
         let uploading = Instant::now();
         let uploaded = tokio::time::timeout(UPLOAD_TIMEOUT, core.upload_aot(boot, &cache)).await;
         match uploaded {
@@ -193,10 +208,10 @@ pub(crate) async fn abandon(core: &fetch::Core, boot: &str) {
     }
 }
 
-/// Runs Java's create step for `jvm` from the configuration recorded in `directory` into `cache`.
-async fn create(jvm: &Jvm, directory: &Path, cache: &Path) -> Result<(), String> {
+/// Runs Java's `create` step, which writes `cache`.
+async fn run(create: Command, cache: &Path) -> Result<(), String> {
     let creating = Instant::now();
-    let mut command = tokio::process::Command::from(jvm.create(&configuration(directory), cache));
+    let mut command = tokio::process::Command::from(create);
     command.kill_on_drop(true);
     let status = match tokio::time::timeout(CREATE_TIMEOUT, command.status()).await {
         Ok(Ok(status)) => status,

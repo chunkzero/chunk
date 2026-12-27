@@ -23,6 +23,8 @@ pub struct ReleaseInputs {
     pub jvm_descriptor: Option<PathBuf>,
     /// The executable of each Blood app, by app ID.
     pub executables: BTreeMap<String, PathBuf>,
+    /// What those run on, as [`chunk_contract::platform`] names it.
+    pub platform: String,
     /// Also publish the portable `.tar.gz`; `chunk dev` runs releases from their directory alone.
     pub archive: bool,
 }
@@ -82,7 +84,7 @@ pub fn publish_release(inputs: &ReleaseInputs, dist: &Path) -> io::Result<Releas
             let sha256 = content_digest(&bytes);
             let executable = format!("apps/{}/{sha256}", app.id);
             insert(&mut files, executable.clone(), bytes)?;
-            (Program::Native { executable, platform: chunk_contract::platform() }, sha256)
+            (Program::Native { executable, platform: inputs.platform.clone() }, sha256)
         };
         let sessions = session_declarations(app, project.local.as_ref(), &mut metadata.profiles)?;
         metadata.apps.push(chunk_contract::AppArtifact { id: app.id.clone(), program, sha256, sessions });
