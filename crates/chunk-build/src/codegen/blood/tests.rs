@@ -41,6 +41,33 @@ fn bindings_follow_the_contract_and_escape_what_blood_reserves() {
 }
 
 #[test]
+fn an_apps_game_has_to_implement_the_session_methods_of_its_implementations() {
+    let method = |session: &str, name: &str, arguments, result| json!({"app": "duels", "session": session, "name": name, "arguments": arguments, "result": result});
+    let contract = contract(|contract| {
+        let text = json!({"type": "object", "fields": {"text": {"schema": {"type": "string"}, "optional": false}}});
+        let none = json!({"type": "object", "fields": {}});
+        contract["session_methods"] = json!({"version": 1, "methods": [
+            method("default", "sayAll", text, json!({"type": "boolean"})),
+            method("ranked", "sayAll", none, json!({"type": "null"})),
+        ]});
+    });
+    let apps = BTreeMap::from([("duels", vec!["default".into(), "ranked".into()]), ("lobby", vec!["default".into()])]);
+    let files = super::sources(&contract, &apps).unwrap();
+    let duels = &files["apps.duels.blood"];
+    for text in [
+        "pub trait DefaultMethods {\n",
+        "fn say_all(mut g: Self, mut s: bloodyhell.Server, player: bloodyhell.EntityId, args: DefaultSayAllArgs) -> bool;",
+        "pub trait RankedMethods {\n",
+        "fn say_all(mut g: Self, mut s: bloodyhell.Server, player: bloodyhell.EntityId);",
+        "pub fn call_method<G: DefaultMethods + RankedMethods>(",
+        "\"ranked/sayAll\" => ",
+    ] {
+        assert!(duels.contains(text), "{text} is missing:\n{duels}");
+    }
+    assert!(files["apps.lobby.blood"].contains("pub fn call_method<G>("));
+}
+
+#[test]
 fn names_that_become_the_same_are_refused() {
     let contract = contract(|contract| {
         contract["functions"]["shared/profile/re-ad"] = json!({

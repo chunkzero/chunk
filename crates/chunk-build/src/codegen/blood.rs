@@ -9,7 +9,7 @@ use std::{
     path::Path,
 };
 
-use chunk_contract::{Function, FunctionKind, SessionConfigurations, Visibility};
+use chunk_contract::{Function, FunctionKind, Schema, SessionConfigurations, SessionMethods, Visibility};
 
 use crate::{BackendMetadata, project::Inventory};
 
@@ -57,6 +57,7 @@ fn sources(contract: &BackendMetadata, apps: &BTreeMap<&str, Vec<String>>) -> io
     }
     for (app, implementations) in apps {
         package.implementations(app, implementations, contract.contracts.session_configurations.as_ref())?;
+        package.methods(app, contract.contracts.session_methods.as_ref())?;
     }
     let root = package.source("")?;
     let _ = write!(root, "{}", include_str!("blood/read.blood").replace("$answers", &answers).replace("$arms", &arms));
@@ -89,14 +90,14 @@ impl Package {
         self.claim(namespace, &name)?;
         let mut types = Types::default();
         let (parameter, arguments) = match &function.arguments {
-            chunk_contract::Schema::Null => (String::new(), "\"null\""),
-            chunk_contract::Schema::Object { fields } if fields.is_empty() => (String::new(), "\"{}\""),
+            Schema::Null => (String::new(), "\"null\""),
+            Schema::Object { fields } if fields.is_empty() => (String::new(), "\"{}\""),
             schema => (
                 format!(", args: {}", types.of(schema, &format!("{}Args", type_name(export)))?),
                 "std.json.encode(args)",
             ),
         };
-        let result = if function.result == chunk_contract::Schema::Null {
+        let result = if function.result == Schema::Null {
             "()".into()
         } else {
             types.of(&function.result, &format!("{}Result", type_name(export)))?
@@ -165,6 +166,60 @@ impl Package {
         Ok(())
     }
 
+    /// Declares a trait with the session methods of each of an app's implementations, and what runs them on its `Game`.
+    fn methods(&mut self, app: &str, methods: Option<&SessionMethods>) -> io::Result<()> {
+        let namespace = format!("apps/{app}");
+        self.claim(&namespace, "call_method")?;
+        let mut types = Types::default();
+        let mut traits = BTreeMap::<String, String>::new();
+        let mut arms = String::new();
+        for method in methods.into_iter().flat_map(|all| &all.methods).filter(|method| method.app == app) {
+            let owner = format!("{}Methods", type_name(&method.session));
+            let name = names::escape(&snake(&method.name));
+            let prefix = format!("{}{}", type_name(&method.session), type_name(&method.name));
+            let (parameter, argument) = match &method.arguments {
+                Schema::Object { fields } if fields.is_empty() => (String::new(), String::new()),
+                schema => {
+                    let ty = types.of(schema, &format!("{prefix}Args"))?;
+                    (format!(", args: {ty}"), format!(", backend.arguments<{ty}>(m)?"))
+                }
+            };
+            let call = format!("{owner}.{name}<G>(mut g, mut s, m.player{argument})");
+            let (result, answer) = if method.result == Schema::Null {
+                (
+                    String::new(),
+                    format!("{{\n            {call}\n            .Ok(std.bytes.of_str(\"null\"))\n        }}"),
+                )
+            } else {
+                let ty = types.of(&method.result, &format!("{prefix}Result"))?;
+                (format!(" -> {ty}"), format!(".Ok(std.bytes.of_str(std.json.encode({call})))"))
+            };
+            let _ = writeln!(
+                traits.entry(owner).or_default(),
+                "    /// {}. `player` is whom the backend called it for.\n    fn {name}(mut g: Self, mut s: bloodyhell.Server, player: bloodyhell.EntityId{parameter}){result};",
+                literal(&method.name)?,
+            );
+            let _ = writeln!(arms, "        {} => {answer},", literal(&format!("{}/{}", method.session, method.name))?);
+        }
+        let bounds: Vec<_> = traits.keys().map(String::as_str).collect();
+        let bounds = if bounds.is_empty() { String::new() } else { format!(": {}", bounds.join(" + ")) };
+        let source = include_str!("blood/methods.blood").replace("$bounds", &bounds).replace("$arms", &arms);
+        for name in traits.keys() {
+            types.reserve(name)?;
+            self.claim(&namespace, name)?;
+        }
+        self.types(&namespace, types)?;
+        let target = self.source(&namespace)?;
+        for (name, functions) in traits {
+            let _ = writeln!(
+                target,
+                "\n/// What the backend can have a session do. The app's `Game` implements it.\npub trait {name} {{\n{functions}}}"
+            );
+        }
+        target.push_str(&source);
+        Ok(())
+    }
+
     fn types(&mut self, namespace: &str, types: Types) -> io::Result<()> {
         for (name, source) in types.declarations {
             self.claim(namespace, &name)?;
@@ -200,7 +255,7 @@ fn split(path: &str) -> (&str, &str) {
 }
 
 /// `backend.shared.coins` for `shared/coins`.
-fn namespace_name(path: &str) -> String {
+pub(crate) fn namespace_name(path: &str) -> String {
     let parts = path.split('/').filter(|part| !part.is_empty()).map(|part| names::escape(&snake(part)));
     std::iter::once("backend".to_owned()).chain(parts).collect::<Vec<_>>().join(".")
 }

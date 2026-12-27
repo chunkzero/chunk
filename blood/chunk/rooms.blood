@@ -26,6 +26,9 @@ pub struct Rooms<G: Discard> {
     /// What core wanted last.
     sessions: Map<str, chunk.sync.v1.JvmSession> = Map.new()
     deliveries: Map<str, chunk.sync.v1.JvmDelivery> = Map.new()
+    methods: Map<str, chunk.sync.v1.JvmMethodCall> = Map.new()
+    /// Those of `methods` that ran or never will.
+    called: Map<str, bool> = Map.new()
     rooms: Map<str, Room> = Map.new()
     games: Vec<G> = []
     /// Where in `games` a session's is.
@@ -80,6 +83,7 @@ fn Guest.enter(mut g: Guest, phase: chunk.sync.v1.JvmDeliveryPhase) {
 fn Rooms.want<G>(mut r: Rooms<G>, items: Vec<Item>) {
     r.sessions = Map.new()
     r.deliveries = Map.new()
+    r.methods = Map.new()
     for i in items {
         if i.key == "stop" { r.stopping = true }
         if after(i.key, "session/") is .Some(id) {
@@ -88,7 +92,11 @@ fn Rooms.want<G>(mut r: Rooms<G>, items: Vec<Item>) {
         if after(i.key, "delivery/") is .Some(id) {
             if (try chunk.sync.v1.JvmDelivery.decode(i.value, LIMITS)).ok() is .Some(delivery) { r.deliveries.insert(id, delivery) }
         }
+        if after(i.key, "method/") is .Some(id) {
+            if (try chunk.sync.v1.JvmMethodCall.decode(i.value, LIMITS)).ok() is .Some(method) { r.methods.insert(id, method) }
+        }
     }
+    for op in r.called.keys() { if !r.methods.contains(op) { let _ = r.called.remove(op) } }
 }
 
 priv fn after(key: str, prefix: str) -> Option<str> {

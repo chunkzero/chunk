@@ -113,6 +113,24 @@ comes, and afterwards only what is different. The one end you hear of is a refus
 
 A process watches up to 4096 queries at once, all on one connection.
 
+## Session methods
+
+A `sessionMethod` in the project's TypeScript is something the backend can have a session do, as a command does with
+`ctx.session.call`. For each of an app's `implementations` that has some, `backend.apps.APP` has a trait which the app's
+`Game` must implement; the build fails if one is missing or has other types.
+
+```blood
+impl backend.apps.lobby.DefaultMethods for Game {
+    fn announce(mut g: Game, mut s: bloodyhell.Server, player: bloodyhell.EntityId, args: backend.apps.lobby.DefaultAnnounceArgs) -> i64 {
+        ..
+    }
+}
+```
+
+`player` is whom the backend called it for. The method runs once, between two ticks, while that player is in the
+session. What it returns goes straight back, so it can't wait for a backend call; make that call from the TypeScript
+that calls the method. Results are at most 48 KiB of JSON.
+
 ## Building
 
 `chunk build` and `chunk dev` need, besides what the backend needs:
@@ -153,8 +171,8 @@ using them, and prefer functions that answer an `Option` or declare `fails`.
 ## What doesn't work yet
 
 - **Changing code in a running session.** `chunk dev` replaces the process instead.
-- **Session methods**, which the build refuses to declare for a Blood app.
-- **Generated variables** of `chunk.toml`'s `[vars]`.
+- **Constants for `chunk.toml`'s `[vars]`**, which JVM apps get. Backend code reads them as always, and can return one
+  from a query.
 - **A memory limit in `chunk dev`.** There a profile's `memory_mib` counts when sessions are placed, but nothing holds a
   process to it. A deployed app's machine has that much memory and no more.
 - **Different commands in one process.** Players of every session see the commands of the first one that started, which

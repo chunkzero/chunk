@@ -34,3 +34,10 @@ fn config<T: std.Json>(session: chunk.Session) -> T fails { chunk.Unfit } {
     }
     config
 }
+
+fn arguments<T: std.Json>(m: chunk.Method) -> Result<T, str> {
+    match (try std.json.decode_bytes<T>(m.arguments)).ok() {
+        .Some(args) => .Ok(args),
+        .None => .Err("The arguments aren't of the type this app was built with"),
+    }
+}

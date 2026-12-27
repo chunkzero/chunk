@@ -34,6 +34,14 @@ impl chunk.Game for Game {
     }
 }
 
+impl backend.apps.lobby.DefaultMethods for Game {
+    fn announce(mut g: Game, mut s: bloodyhell.Server, _player: bloodyhell.EntityId, args: backend.apps.lobby.DefaultAnnounceArgs) -> i64 {
+        let everyone = g.session.players()
+        s.say(everyone, mc.Text.of(args.text))
+        everyone.len().to_i64()
+    }
+}
+
 impl bloodyhell.Game for Game {
     fn commands(_g: Game) -> bloodyhell.Shape { bloodyhell.commands<Command>() }
 
