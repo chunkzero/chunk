@@ -4,7 +4,7 @@ import com.chunkzero.chunk.backend.client.QueryResult;
 import com.chunkzero.chunk.backend.client.WatchState;
 import com.chunkzero.chunk.generated.BackendClient;
 import com.chunkzero.chunk.generated.BackendTypes.Shared.Stats.LeaderboardResultItem;
-import com.chunkzero.chunk.multistom.SessionScope;
+import com.chunkzero.chunk.minestom.SessionScope;
 
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
@@ -32,7 +32,7 @@ final class Leaderboard {
     private Leaderboard() {}
 
     static void show(SessionScope scope, Instance instance) {
-        var board = new Entity(scope.getProcess(), EntityType.TEXT_DISPLAY);
+        var board = new Entity(EntityType.TEXT_DISPLAY);
         board.editEntityMeta(
                 TextDisplayMeta.class,
                 meta -> {

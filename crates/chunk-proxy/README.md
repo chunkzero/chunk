@@ -3,7 +3,7 @@
 The gateway: the listener players connect to. It answers server-list pings, authenticates players with Mojang, owns
 their connection's encryption and compression, and relays each player to a session in a gameplay JVM over a native
 Minecraft connection. It can move a player between sessions and JVMs without reconnecting them. It supports Minecraft
-Java Edition 26.2 (protocol 776).
+Java Edition 26.4.1 (protocol 779).
 
 Under management, the `chunk-gateway` binary runs it as one member of the install's gateway fleet, which serves every
 environment. `chunk dev` runs it in process for its one environment, with its own flags. It reaches each environment's

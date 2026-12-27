@@ -313,8 +313,8 @@ async fn a_later_gateway_process_withdraws_the_claims_earlier_ones_left_before_s
 async fn status(address: std::net::SocketAddr) -> Vec<u8> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
-    // A handshake for protocol 776 that asks for status, then the status request.
-    let mut handshake = vec![0x00, 0x88, 0x06, 9];
+    // A handshake for protocol 779 that asks for status, then the status request.
+    let mut handshake = vec![0x00, 0x8b, 0x06, 9];
     handshake.extend_from_slice(b"localhost");
     handshake.extend_from_slice(&address.port().to_be_bytes());
     handshake.push(0x01);

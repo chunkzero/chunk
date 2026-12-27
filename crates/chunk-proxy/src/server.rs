@@ -37,7 +37,7 @@ use std::{
 use chunk_protocol::{
     McString, encode_packet,
     versions::SUPPORTED,
-    versions::v26_2::{LoginDisconnect, StatusResponse},
+    versions::v26_4::{LoginDisconnect, StatusResponse},
 };
 use tokio::{
     net::{TcpListener, TcpStream},
@@ -162,7 +162,7 @@ impl Proxy {
                 "OFFLINE LOGINS ENABLED: players are not authenticated and can join under any name; for local testing only"
             );
         }
-        let authentication = Authentication::new(config.offline_logins).await?;
+        let authentication = Authentication::new(config.offline_logins)?;
         let reports = Arc::<Reports>::default();
         let tenants = Tenants::new(config.routes.clone(), config.limits, reports.clone());
         let listener = TcpListener::bind(address).await?;

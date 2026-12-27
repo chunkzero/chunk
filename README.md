@@ -8,7 +8,7 @@ sessions on demand, and moves players between sessions without reconnecting them
 ## Status
 
 chunk is pre-release, and its APIs, storage and configuration still change without compatibility guarantees. It supports
-Minecraft Java Edition 26.2. There is no published SDK release yet, so the way in is a checkout of this repository.
+Minecraft Java Edition 26.4.1. There is no published SDK release yet, so the way in is a checkout of this repository.
 Local development works end to end, and [self-hosting](deploy/compose/README.md) runs on one Docker or Podman host,
 which the CLI deploys to.
 
@@ -38,7 +38,7 @@ just local
 ```
 
 This builds the [local example](examples/local/README.md) and runs it. Join `localhost:25565` with a signed-in Minecraft
-Java Edition 26.2 client; Ctrl-C stops everything.
+Java Edition 26.4.1 client; Ctrl-C stops everything.
 
 To start your own project from this checkout:
 
@@ -48,9 +48,9 @@ target/debug/chunk create ../my-server --chunk-source .
 ```
 
 It creates a Kotlin project (`--language java` for Java) and prints the commands to build and run it. Gameplay code
-starts at [`jvm/multistom`](jvm/multistom/README.md); [`examples/arena`](examples/arena/README.md) shows the Java side
-of the API. The [CLI README](crates/chunk-cli/README.md) covers every command: `dev` runs a project locally and rebuilds
-it on change, `build` packages a release, `players` and `nodes` operate the local environment, and `auth login` and
+starts at [`jvm/minestom`](jvm/minestom/README.md); [`examples/arena`](examples/arena/README.md) shows the Java side of
+the API. The [CLI README](crates/chunk-cli/README.md) covers every command: `dev` runs a project locally and rebuilds it
+on change, `build` packages a release, `players` and `nodes` operate the local environment, and `auth login` and
 `deploy` deploy to a self-hosted install. [`docs/distribution.md`](docs/distribution.md) covers packaging and publishing
 the SDK.
 

@@ -1,6 +1,6 @@
 package example.arena;
 
-import com.chunkzero.chunk.multistom.SessionScope;
+import com.chunkzero.chunk.minestom.SessionScope;
 
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;

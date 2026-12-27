@@ -10,7 +10,7 @@ kotlin {
 
 dependencies {
     implementation(project(":shared"))
-    implementation("com.chunkzero.chunk:multistom-kotlin:${libs.versions.chunk.get()}")
+    implementation("com.chunkzero.chunk:minestom-kotlin:${libs.versions.chunk.get()}")
 }
 
 application { mainClass = "com.chunkzero.chunk.example.lobby.LobbySessionsKt" }

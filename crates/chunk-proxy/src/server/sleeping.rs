@@ -19,7 +19,7 @@ pub(super) fn status(sleeping: &Sleeping) -> io::Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use chunk_protocol::{Decode, VarInt, decode_packet, versions::v26_2::StatusResponse};
+    use chunk_protocol::{Decode, VarInt, decode_packet, versions::v26_4::StatusResponse};
     use serde_json::{Value, json};
 
     use super::*;
@@ -35,7 +35,7 @@ mod tests {
     #[test]
     fn answers_with_the_reported_status_and_no_one_online_or_a_placeholder() {
         let reported = json!({
-            "version": { "name": "1.21", "protocol": 776 },
+            "version": { "name": "1.21", "protocol": 779 },
             "players": { "max": 20, "online": 3, "sample": [{ "name": "Alex", "id": "0" }] },
             "description": { "text": "Lobby" },
         });

@@ -1,5 +1,5 @@
-use super::{count, take, write_count};
-use crate::versions::v26_2::commands::{COMMAND_TREE_ID, PARSERS};
+use super::{count, nbt, take, write_count};
+use crate::versions::v26_4::commands::{COMMAND_TREE_ID, PARSERS};
 use crate::{Decode, Encode, Error, McString, Packet, Result, VarInt};
 
 pub const MAX_NODES: usize = 8192;
@@ -10,13 +10,13 @@ const MAX_BYTES: usize = 1024 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PropertyKind {
     None,
-    Numeric32,
-    Numeric64,
-    StringMode,
+    Range32,
+    Range64,
     Entity,
-    ScoreHolder,
-    Time,
+    Boolean,
+    Context,
     Registry,
+    Pattern,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,7 +54,7 @@ impl ArgumentParser {
     /// # Errors
     /// Fails if the pinned parser mapping is unavailable.
     pub fn boolean() -> Result<Self> {
-        Self::named("brigadier:bool", Vec::new())
+        Self::named("minecraft:bool", Vec::new())
     }
     /// # Errors
     /// Rejects a minimum greater than the maximum.
@@ -69,19 +69,17 @@ impl ArgumentParser {
         if let Some(max) = max {
             max.encode(&mut properties)?;
         }
-        Self::named("brigadier:integer", properties)
+        Self::named("minecraft:integer", properties)
     }
     /// # Errors
     /// Fails if the pinned parser mapping is unavailable.
     pub fn string(mode: StringMode) -> Result<Self> {
-        Self::named(
-            "brigadier:string",
-            vec![match mode {
-                StringMode::Word => 0,
-                StringMode::String => 1,
-                StringMode::Greedy => 2,
-            }],
-        )
+        let name = match mode {
+            StringMode::Word => "minecraft:word",
+            StringMode::String => "minecraft:quoted_string",
+            StringMode::Greedy => "minecraft:greedy_string",
+        };
+        Self::named(name, Vec::new())
     }
     fn named(name: &str, properties: Vec<u8>) -> Result<Self> {
         let id = PARSERS.iter().find(|(_, candidate, _)| *candidate == name).ok_or(Error::InvalidCommand)?.0;
@@ -103,12 +101,12 @@ fn properties_end(id: i32, input: &mut &[u8]) -> Result<()> {
     let kind = PARSERS.iter().find(|(candidate, _, _)| *candidate == id).ok_or(Error::InvalidCommand)?.2;
     match kind {
         PropertyKind::None => {}
-        PropertyKind::Numeric32 | PropertyKind::Numeric64 => {
+        PropertyKind::Range32 | PropertyKind::Range64 => {
             let flags = u8::decode(input)?;
             if flags & !3 != 0 {
                 return Err(Error::InvalidCommand);
             }
-            let size = if kind == PropertyKind::Numeric32 { 4 } else { 8 };
+            let size = if kind == PropertyKind::Range32 { 4 } else { 8 };
             if flags & 1 != 0 {
                 take(input, size)?;
             }
@@ -116,19 +114,24 @@ fn properties_end(id: i32, input: &mut &[u8]) -> Result<()> {
                 take(input, size)?;
             }
         }
-        PropertyKind::StringMode => {
-            if !(0..=2).contains(&VarInt::decode(input)?.0) {
+        PropertyKind::Entity => {
+            if u8::decode(input)? & !3 != 0 {
                 return Err(Error::InvalidCommand);
             }
         }
-        PropertyKind::Entity | PropertyKind::ScoreHolder => {
-            let mask = if kind == PropertyKind::Entity { 3 } else { 1 };
-            if u8::decode(input)? & !mask != 0 {
+        PropertyKind::Boolean => {
+            bool::decode(input)?;
+        }
+        PropertyKind::Context => {
+            if VarInt::decode(input)?.0 < 0 {
                 return Err(Error::InvalidCommand);
             }
         }
-        PropertyKind::Time => {
-            i32::decode(input)?;
+        PropertyKind::Pattern => {
+            McString::<32767>::decode(input)?;
+            if bool::decode(input)? {
+                nbt::skip(input)?;
+            }
         }
         PropertyKind::Registry => {
             McString::<256>::decode(input)?;
@@ -137,11 +140,53 @@ fn properties_end(id: i32, input: &mut &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Where a client finds an argument's suggestions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Suggestions {
+    AskServer,
+    AvailableSounds,
+    SummonableEntities,
+    PostEffects,
+    Literal(Vec<McString<32767>>),
+}
+impl Suggestions {
+    fn read(input: &mut &[u8]) -> Result<Self> {
+        Ok(match VarInt::decode(input)?.0 {
+            0 => Self::AskServer,
+            1 => Self::AvailableSounds,
+            2 => Self::SummonableEntities,
+            3 => Self::PostEffects,
+            4 => {
+                let size = count(input, MAX_NODES)?;
+                Self::Literal((0..size).map(|_| McString::decode(input)).collect::<Result<_>>()?)
+            }
+            _ => return Err(Error::InvalidCommand),
+        })
+    }
+    fn write(&self, output: &mut Vec<u8>) -> Result<()> {
+        let id = match self {
+            Self::AskServer => 0,
+            Self::AvailableSounds => 1,
+            Self::SummonableEntities => 2,
+            Self::PostEffects => 3,
+            Self::Literal(_) => 4,
+        };
+        VarInt(id).encode(output)?;
+        if let Self::Literal(values) = self {
+            write_count(values.len(), output)?;
+            for value in values {
+                value.encode(output)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NodeKind {
     Root,
     Literal { name: McString<256> },
-    Argument { name: McString<256>, parser: ArgumentParser, suggestions: Option<McString<256>> },
+    Argument { name: McString<256>, parser: ArgumentParser, suggestions: Option<Suggestions> },
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandNode {
@@ -181,7 +226,7 @@ impl CommandNode {
             2 => NodeKind::Argument {
                 name: McString::decode(input)?,
                 parser: ArgumentParser::read(input)?,
-                suggestions: if flags & 16 != 0 { Some(McString::decode(input)?) } else { None },
+                suggestions: if flags & 16 != 0 { Some(Suggestions::read(input)?) } else { None },
             },
             _ => return Err(Error::InvalidCommand),
         };
@@ -217,7 +262,7 @@ impl CommandNode {
                 name.encode(output)?;
                 parser.write(output)?;
                 if let Some(suggestions) = suggestions {
-                    suggestions.encode(output)?;
+                    suggestions.write(output)?;
                 }
             }
         }

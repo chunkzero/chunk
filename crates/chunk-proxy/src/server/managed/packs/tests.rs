@@ -4,7 +4,7 @@ use tokio::{io::DuplexStream, task::JoinHandle};
 use super::*;
 
 fn information() -> ConfigurationClientInformation {
-    use chunk_protocol::versions::v26_2::ConfigurationClientInformationParticleStatus;
+    use chunk_protocol::versions::v26_4::ConfigurationClientInformationParticleStatus;
     ConfigurationClientInformation {
         locale: McString::new("en_US").unwrap(),
         view_distance: 8,

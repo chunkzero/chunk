@@ -3,15 +3,15 @@ package example;
 import com.chunkzero.chunk.generated.BackendClient;
 import com.chunkzero.chunk.generated.BackendTypes.Shared.Greetings.MessageArgs;
 import com.chunkzero.chunk.generated.BackendTypes.Shared.Greetings.MessageResult;
-import com.chunkzero.chunk.multistom.ChunkMinestom;
-import com.chunkzero.chunk.multistom.Session;
-import com.chunkzero.chunk.multistom.SessionScope;
+import com.chunkzero.chunk.minestom.ChunkMinestom;
+import com.chunkzero.chunk.minestom.Session;
+import com.chunkzero.chunk.minestom.SessionScope;
 import com.chunkzero.chunk.runtime.ChunkProcess;
 import com.chunkzero.chunk.runtime.SessionProvider;
 import com.chunkzero.chunk.runtime.SessionType;
 
 import net.kyori.adventure.text.Component;
-import net.minestom.server.ServerProcess;
+import net.minestom.server.MinecraftServer;
 import net.minestom.server.entity.Player;
 import net.minestom.server.instance.block.Block;
 
@@ -23,7 +23,7 @@ import java.util.concurrent.CompletionStage;
 public final class Lobby implements SessionProvider<Session> {
     public static void main(String[] args) throws Exception {
         try (var chunk = ChunkProcess.connect();
-                var minestom = ChunkMinestom.attach(chunk, ServerProcess.create())) {
+                var minestom = ChunkMinestom.attach(chunk, MinecraftServer.init())) {
             minestom.start();
             chunk.ready();
             chunk.awaitShutdown();

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Two offline-mode Minecraft 26.2 players that play examples/local through a gateway.
+"""Two offline-mode Minecraft 26.4.1 players that play examples/local through a gateway.
 
 Packet IDs come from the repository's protocol data. The client handles offline login, compression, configuration,
 keepalives, teleport and chunk acknowledgements, unsigned commands and chat components; it ignores the world.
@@ -15,8 +15,8 @@ import time
 import uuid
 import zlib
 
-PROTOCOL = 776
-DATA = Path(__file__).resolve().parents[2] / 'crates/chunk-protocol/data/26.2'
+PROTOCOL = 779
+DATA = Path(__file__).resolve().parents[2] / 'crates/chunk-protocol/data/26.4.1'
 
 
 def varint(value):
@@ -89,6 +89,7 @@ class Bot:
         self.identity = uuid.UUID(bytes=hashlib.md5(('OfflinePlayer:' + name).encode()).digest(), version=3)
         self.state = 'login'
         self.compression = None
+        self.threshold = None
         self.messages = []
         self.plays = 0
         self.teleports = 0
@@ -153,7 +154,7 @@ class Bot:
                     raise RuntimeError('server disconnect: ' + reason)
                 if self.state == 'login':
                     if name == 'compress':
-                        self.compression = read_varint(data)
+                        self.threshold = read_varint(data)
                     elif name == 'encryption_begin':
                         raise RuntimeError('offline login unexpectedly requested encryption')
                     elif name == 'success':
@@ -162,6 +163,9 @@ class Bot:
                             raise RuntimeError('offline UUID mismatch')
                         self.log('login_success', uuid=str(actual))
                         self.send('login_acknowledged')
+                        # The last byte is the connection options; bit 1 turns compression on.
+                        if data.read()[-1] & 2:
+                            self.compression = self.threshold
                         self.state = 'configuration'
                         self.settings()
                 elif name == 'keep_alive':
@@ -185,7 +189,8 @@ class Bot:
                     self.settings()
                 elif name == 'position':
                     teleport = read_varint(data)
-                    self.send('teleport_confirm', varint(teleport))
+                    position, _velocity, rotation = data.read(24), data.read(24), data.read(8)
+                    self.send('teleport_confirm', varint(teleport) + position + rotation)
                     self.send('player_loaded')
                     self.teleports += 1
                 elif name == 'chunk_batch_finished':

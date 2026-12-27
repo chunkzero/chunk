@@ -9,15 +9,31 @@ mod specs;
 
 use specs::{PACKETS, PacketSpec};
 
-/// Packets `chunk_protocol` encodes directly: state, direction, source, ID constant and the pinned schema its codec
+/// Packets `chunk_protocol` or the gateway encodes directly: state, direction, source, ID constant and the pinned schema its codec
 /// implements.
-const DIRECT: &[(&str, &str, &str, &str, &str)] = &[(
-    "configuration",
-    "toClient",
-    "add_resource_pack",
-    "ADD_RESOURCE_PACK_ID",
-    r#"["container",[{"name":"uuid","type":"UUID"},{"name":"url","type":"string"},{"name":"hash","type":"string"},{"name":"forced","type":"bool"},{"name":"promptMessage","type":["option","anonymousNbt"]}]]"#,
-)];
+const DIRECT: &[(&str, &str, &str, &str, &str)] = &[
+    (
+        "configuration",
+        "toClient",
+        "add_resource_pack",
+        "ADD_RESOURCE_PACK_ID",
+        r#"["container",[{"name":"uuid","type":"UUID"},{"name":"url","type":"string"},{"name":"hash","type":"string"},{"name":"forced","type":"bool"},{"name":"promptMessage","type":["option","anonymousNbt"]}]]"#,
+    ),
+    (
+        "configuration",
+        "toClient",
+        "disconnect",
+        "CONFIGURATION_DISCONNECT_ID",
+        r#"["container",[{"name":"reason","type":"anonymousNbt"}]]"#,
+    ),
+    (
+        "play",
+        "toClient",
+        "kick_disconnect",
+        "PLAY_DISCONNECT_ID",
+        r#"["container",[{"name":"reason","type":"anonymousNbt"}]]"#,
+    ),
+];
 
 pub(super) fn generate(protocol: &Value) -> Result<TokenStream> {
     let mut output = TokenStream::new();
@@ -86,7 +102,11 @@ pub(super) fn packet_id(protocol: &Value, state: &str, direction: &str, source: 
 fn generate_packet(protocol: &Value, spec: &PacketSpec) -> Result<TokenStream> {
     let id = packet_id(protocol, spec.state, spec.direction, spec.source)?;
     let definition = definition(protocol, spec.state, spec.direction, spec.source)?;
-    let fields = tagged(definition, "container")?.as_array().ok_or("missing packet fields")?;
+    let fields = if definition == "void" {
+        &[]
+    } else {
+        tagged(definition, "container")?.as_array().ok_or("missing packet fields")?.as_slice()
+    };
     let state = match spec.state {
         "handshaking" => "Handshake",
         "status" => "Status",

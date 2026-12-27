@@ -1,11 +1,11 @@
-//! Packets the bot needs that chunk-protocol doesn't generate, by their 26.2 IDs, and disconnect reason text.
+//! Packets the bot needs that chunk-protocol doesn't generate, by their 26.4 IDs, and disconnect reason text.
 
 pub const CONFIGURATION_DISCONNECT: i32 = 0x02;
-pub const CODE_OF_CONDUCT: i32 = 0x13;
+pub const CODE_OF_CONDUCT: i32 = 0x14;
 pub const ACCEPT_CODE_OF_CONDUCT: i32 = 0x09;
-pub const PLAY_DISCONNECT: i32 = 0x20;
+pub const PLAY_DISCONNECT: i32 = 0x21;
 /// Clientbound play `ping` (an `i32`), answered by serverbound `pong`.
-pub const PLAY_PING: i32 = 0x3d;
+pub const PLAY_PING: i32 = 0x3f;
 pub const PLAY_PONG: i32 = 0x2d;
 
 /// The readable text of a chat component in anonymous network NBT, best effort.
@@ -77,7 +77,7 @@ mod tests {
 
     #[test]
     fn hard_coded_ids_match_the_dataset() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../chunk-protocol/data/26.2/protocol.json");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../chunk-protocol/data/26.4.1/protocol.json");
         let protocol: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let id = |state: &str, direction: &str, name: &str| {
             let mappings = &protocol[state][direction]["types"]["packet"][1][0]["type"][1]["mappings"];

@@ -4,7 +4,7 @@ use chunk_protocol::{
     McString, decode_packet, encode_packet,
     versions::{
         SUPPORTED,
-        v26_2::{Handshake, LoginDisconnect, Ping, Pong, StatusRequest},
+        v26_4::{Handshake, LoginDisconnect, Ping, Pong, StatusRequest},
     },
 };
 use tokio::{

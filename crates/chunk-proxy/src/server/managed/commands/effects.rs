@@ -4,7 +4,7 @@ use chunk_proto::minecraft::v1::{CommandEffect, command_effect::Effect};
 use chunk_protocol::{
     commands::{ActionBar, PlainText, SubtitleText, SystemMessage, TitleText},
     encode_packet,
-    versions::v26_2::TitleTimes,
+    versions::v26_4::TitleTimes,
 };
 use std::io;
 

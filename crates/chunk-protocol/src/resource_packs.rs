@@ -1,6 +1,6 @@
-//! The 26.2 configuration packet that offers the client a resource pack.
+//! The 26.4 configuration packet that offers the client a resource pack.
 use crate::commands::PlainText;
-use crate::versions::v26_2::ADD_RESOURCE_PACK_ID;
+use crate::versions::v26_4::ADD_RESOURCE_PACK_ID;
 use crate::{Encode, McString, Packet, Result, Uuid};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

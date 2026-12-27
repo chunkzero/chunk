@@ -1,6 +1,6 @@
 use super::super::connection;
 use super::*;
-use chunk_protocol::versions::v26_2::{ConfigurationKeepAliveResponse, Handshake};
+use chunk_protocol::versions::v26_4::{ConfigurationKeepAliveResponse, Handshake};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -10,7 +10,7 @@ use tokio::{
 
 async fn mock_session(response: String) -> (Authentication, JoinHandle<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let mut auth = Authentication::new(false).await.unwrap();
+    let mut auth = Authentication::new(false).unwrap();
     auth.endpoint = Url::parse(&format!("http://{}/hasJoined", listener.local_addr().unwrap())).unwrap();
     auth.client = Client::builder()
         .no_proxy()
@@ -48,20 +48,37 @@ fn profile_json() -> String {
     .to_string()
 }
 
-fn encrypt_response(request: &EncryptionRequest, secret: &[u8], token: &[u8]) -> EncryptionResponse {
-    let key = Rsa::public_key_from_der(request.public_key.as_slice()).unwrap();
-    let encrypt = |value: &[u8]| {
-        let mut bytes = vec![0; key.size() as usize];
-        let count = key.public_encrypt(value, &mut bytes, Padding::PKCS1).unwrap();
-        bytes.truncate(count);
-        ByteArray::new(bytes).unwrap()
+/// Alex's answer to `request`, and the keys it derives.
+fn answer(request: &EncryptionRequest) -> (EncryptionResponse, SessionKeys) {
+    let key = PKey::generate_x25519().unwrap();
+    let client_key = key.public_key_to_der().unwrap();
+    let exchange = Exchange {
+        protocol: 779,
+        salt: request.salt,
+        authenticate: request.should_authenticate,
+        server_name: request.server_id.as_str(),
+        server_key: request.public_key.as_slice(),
+        client_name: "Alex",
+        client_key: &client_key,
     };
-    EncryptionResponse { shared_secret: encrypt(secret), verify_token: encrypt(token) }
+    let keys = SessionKeys::derive(&key, request.public_key.as_slice(), &exchange).unwrap();
+    (EncryptionResponse { public_key: ByteArray::new(client_key).unwrap(), signature: keys.signature }, keys)
+}
+
+/// Answers `request` and encrypts the connection once the gateway asks for it, returning the ID joined with Mojang.
+async fn encrypt<S: AsyncRead + AsyncWrite + Unpin>(client: &mut Transport<S>, request: &EncryptionRequest) -> String {
+    let (response, keys) = answer(request);
+    client.write_packet(&response).await.unwrap();
+    let options = decode_packet::<ApplyOptions>(&client.read_frame(4096).await.unwrap()).unwrap();
+    assert_eq!(options.options, ENCRYPTION);
+    client.write_packet(&OptionsApplied).await.unwrap();
+    client.enable_encryption(&keys.to_server, &keys.to_client).unwrap();
+    keys.server_id
 }
 
 fn login_handshake() -> Handshake {
     Handshake {
-        protocol_version: VarInt(776),
+        protocol_version: VarInt(779),
         server_address: McString::new("localhost").unwrap(),
         server_port: 25565,
         next_state: VarInt(2),
@@ -96,7 +113,7 @@ async fn authenticated_profile_reaches_configuration_with_each_compression_mode(
             let (client, server) = tokio::io::duplex(8192);
             let mut client = Transport::new(client);
             let server = async {
-                let mut accepted = auth.login(Transport::new(server), 776, compression, far()).await.unwrap();
+                let mut accepted = auth.login(Transport::new(server), 779, compression, far()).await.unwrap();
                 assert_eq!(
                     accepted.profile.uuid,
                     Uuid([0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff])
@@ -109,29 +126,28 @@ async fn authenticated_profile_reaches_configuration_with_each_compression_mode(
             let client = async {
                 let request = begin_login(&mut client).await;
                 assert!(request.should_authenticate);
-                let secret = [0x12; 16];
-                client
-                    .write_packet(&encrypt_response(&request, &secret, request.verify_token.as_slice()))
-                    .await
-                    .unwrap();
-                client.enable_encryption(&secret).unwrap();
+                let server_id = encrypt(&mut client, &request).await;
                 if let Some(threshold) = compression {
                     let packet = decode_packet::<SetCompression>(&client.read_frame(4096).await.unwrap()).unwrap();
                     assert_eq!(packet.threshold.0, i32::try_from(threshold).unwrap());
-                    client.enable_compression(threshold);
                 }
                 let profile = decode_packet::<LoginSuccess>(&client.read_frame(65536).await.unwrap()).unwrap();
                 assert_eq!(profile.username.as_str(), "Alex");
                 assert_eq!(profile.properties.as_slice()[0].value.as_str(), "x".repeat(1024));
+                assert_eq!(profile.options, if compression.is_some() { COMPRESSION } else { 0 });
                 client.write_packet(&LoginAcknowledged).await.unwrap();
+                if let Some(threshold) = compression {
+                    client.enable_compression(threshold);
+                }
                 client.write_packet(&ConfigurationKeepAliveResponse { keep_alive_id: 42 }).await.unwrap();
+                server_id
             };
-            tokio::join!(server, client);
+            let ((), server_id) = tokio::join!(server, client);
             let request = request_task.await.unwrap();
             let query = Url::parse(&format!("http://localhost{}", request.split_whitespace().nth(1).unwrap())).unwrap();
             let params: std::collections::HashMap<_, _> = query.query_pairs().collect();
             assert_eq!(params["username"], "Alex");
-            assert_eq!(params["serverId"], server_hash(&[0x12; 16], &auth.public_key));
+            assert_eq!(params["serverId"], server_id);
         }
     })
     .await
@@ -141,11 +157,11 @@ async fn authenticated_profile_reaches_configuration_with_each_compression_mode(
 #[tokio::test]
 async fn offline_login_skips_encryption_and_uses_the_vanilla_offline_uuid() {
     timeout(Duration::from_secs(5), async {
-        let auth = Authentication::new(true).await.unwrap();
+        let auth = Authentication::new(true).unwrap();
         let (client, server) = tokio::io::duplex(8192);
         let mut client = Transport::new(client);
         let server = async {
-            let accepted = auth.login(Transport::new(server), 776, Some(256), far()).await.unwrap();
+            let accepted = auth.login(Transport::new(server), 779, Some(256), far()).await.unwrap();
             assert_eq!(accepted.profile.uuid.0, *uuid::uuid!("b50ad385-829d-3141-a216-7e7d7539ba7f").as_bytes());
         };
         let client = async {
@@ -155,7 +171,6 @@ async fn offline_login_skips_encryption_and_uses_the_vanilla_offline_uuid() {
                 .unwrap();
             // The first reply is unencrypted Set Compression rather than an Encryption Request.
             decode_packet::<SetCompression>(&client.read_frame(4096).await.unwrap()).unwrap();
-            client.enable_compression(256);
             let profile = decode_packet::<LoginSuccess>(&client.read_frame(4096).await.unwrap()).unwrap();
             assert_eq!(profile.username.as_str(), "Notch");
             assert!(profile.properties.as_slice().is_empty());
@@ -168,20 +183,18 @@ async fn offline_login_skips_encryption_and_uses_the_vanilla_offline_uuid() {
 }
 
 #[tokio::test]
-async fn rejected_session_receives_an_encrypted_disconnect() {
+async fn rejected_session_receives_a_disconnect() {
     timeout(Duration::from_secs(5), async {
         let (auth, request_task) = mock_session(http_response("204 No Content", "")).await;
         let (client, server) = tokio::io::duplex(8192);
         let mut client = Transport::new(client);
         let server = async {
-            let error = auth.login(Transport::new(server), 776, Some(256), far()).await.err().unwrap();
+            let error = auth.login(Transport::new(server), 779, Some(256), far()).await.err().unwrap();
             assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
         };
         let client = async {
             let request = begin_login(&mut client).await;
-            let secret = [7; 16];
-            client.write_packet(&encrypt_response(&request, &secret, request.verify_token.as_slice())).await.unwrap();
-            client.enable_encryption(&secret).unwrap();
+            client.write_packet(&answer(&request).0).await.unwrap();
             let frame = client.read_frame(4096).await.unwrap();
             let rejection = decode_packet::<LoginDisconnect>(&frame).unwrap();
             assert!(rejection.reason.as_str().contains("Unable to authenticate"));
@@ -212,7 +225,7 @@ async fn session_service_fails_closed_on_bad_status_and_oversized_bodies() {
 
 #[tokio::test]
 async fn a_client_that_answers_the_encryption_request_with_anything_but_a_valid_response_failed() {
-    let auth = Authentication::new(false).await.unwrap();
+    let auth = Authentication::new(false).unwrap();
     // None closes instead of answering.
     for (answer, why) in [
         (None, "closed"),
@@ -222,7 +235,7 @@ async fn a_client_that_answers_the_encryption_request_with_anything_but_a_valid_
     ] {
         let (client, server) = tokio::io::duplex(8192);
         let mut client = Transport::new(client);
-        let server = auth.login(Transport::new(server), 776, None, far());
+        let server = auth.login(Transport::new(server), 779, None, far());
         let client = async move {
             begin_login(&mut client).await;
             if let Some(answer) = answer {
@@ -237,7 +250,7 @@ async fn a_client_that_answers_the_encryption_request_with_anything_but_a_valid_
 
 #[tokio::test(start_paused = true)]
 async fn a_client_silent_until_the_login_deadline_failed() {
-    let auth = Authentication::new(false).await.unwrap();
+    let auth = Authentication::new(false).unwrap();
     // Silent after the handshake, then after the encryption request.
     for sends_login_start in [false, true] {
         let (client, server) = tokio::io::duplex(8192);
@@ -257,36 +270,20 @@ async fn a_client_silent_until_the_login_deadline_failed() {
 }
 
 #[tokio::test]
-async fn rsa_response_requires_matching_nonce_and_exact_secret_length() {
-    let auth = Authentication::new(false).await.unwrap();
-    let token = [1, 2, 3, 4];
-    let request = EncryptionRequest {
-        server_id: McString::new("").unwrap(),
-        public_key: ByteArray::new(auth.public_key.clone()).unwrap(),
-        verify_token: ByteArray::new(token.to_vec()).unwrap(),
-        should_authenticate: true,
+async fn a_client_whose_signature_does_not_match_the_exchange_failed() {
+    let auth = Authentication::new(false).unwrap();
+    let (client, server) = tokio::io::duplex(8192);
+    let mut client = Transport::new(client);
+    let server = auth.login(Transport::new(server), 779, None, far());
+    let client = async {
+        let request = begin_login(&mut client).await;
+        let (response, _) = answer(&EncryptionRequest { salt: request.salt ^ 1, ..request });
+        client.write_packet(&response).await.unwrap();
+        client
     };
-    for (secret, response_token) in [(&[1; 15][..], &token[..]), (&[1; 16][..], &[4, 3, 2, 1][..])] {
-        assert!(auth.shared_secret(&encrypt_response(&request, secret, response_token), token).is_err());
-    }
-    let invalid = EncryptionResponse {
-        shared_secret: ByteArray::new(vec![0; 128]).unwrap(),
-        verify_token: ByteArray::new(vec![0; 128]).unwrap(),
-    };
-    assert!(auth.shared_secret(&invalid, token).is_err());
-}
-
-#[test]
-fn signed_hash_matches_java_big_integer_vectors() {
-    for (input, expected) in [
-        ("Notch", "4ed1f46bbe04bc756bcb17c0c7ce3e4632f06a48"),
-        ("jeb_", "-7c9d5b0044c130109a5d7b5fb5c317c02b4e28c1"),
-        ("simon", "88e16a1019277b15d58faf0541e11910eb756f6"),
-    ] {
-        assert_eq!(signed_hex(openssl::sha::sha1(input.as_bytes())), expected);
-    }
-    assert_eq!(signed_hex([0; 20]), "0");
-    assert_eq!(signed_hex([0xff; 20]), "-1");
+    let (error, _client) = tokio::join!(server, client);
+    let error = error.err().unwrap();
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
 }
 
 #[test]
@@ -318,9 +315,7 @@ async fn total_login_deadline_includes_acknowledgment_and_closes_the_socket() {
     let client = async {
         client.write_packet(&login_handshake()).await.unwrap();
         let request = begin_login(&mut client).await;
-        let secret = [9; 16];
-        client.write_packet(&encrypt_response(&request, &secret, request.verify_token.as_slice())).await.unwrap();
-        client.enable_encryption(&secret).unwrap();
+        encrypt(&mut client, &request).await;
         decode_packet::<LoginSuccess>(&client.read_frame(65536).await.unwrap()).unwrap();
         tokio::time::pause();
         tokio::time::advance(Duration::from_secs(11)).await;
@@ -335,7 +330,7 @@ async fn listener_holds_authenticated_connections_while_their_environment_wakes_
     use crate::{
         Config, GatewayCredential, MachineAddresses, Pending, Proxy, Route, RouteSource, RouteTable, WakeReason,
     };
-    use chunk_protocol::versions::v26_2::ConfigurationKeepAlive;
+    use chunk_protocol::versions::v26_4::ConfigurationKeepAlive;
     use std::sync::Arc;
     use tokio::{
         net::TcpStream,
@@ -381,13 +376,11 @@ async fn listener_holds_authenticated_connections_while_their_environment_wakes_
         let mut client = Transport::new(TcpStream::connect(address).await.unwrap());
         client.write_packet(&login_handshake()).await.unwrap();
         let request = begin_login(&mut client).await;
-        let secret = [5; 16];
-        client.write_packet(&encrypt_response(&request, &secret, request.verify_token.as_slice())).await.unwrap();
-        client.enable_encryption(&secret).unwrap();
+        encrypt(&mut client, &request).await;
         decode_packet::<SetCompression>(&client.read_frame(4096).await.unwrap()).unwrap();
-        client.enable_compression(256);
         decode_packet::<LoginSuccess>(&client.read_frame(65536).await.unwrap()).unwrap();
         client.write_packet(&LoginAcknowledged).await.unwrap();
+        client.enable_compression(256);
         let keepalive = decode_packet::<ConfigurationKeepAlive>(&client.read_frame(4096).await.unwrap()).unwrap();
         client.write_packet(&ConfigurationKeepAliveResponse { keep_alive_id: keepalive.keep_alive_id }).await.unwrap();
         // A waiting player retains its capacity slot.

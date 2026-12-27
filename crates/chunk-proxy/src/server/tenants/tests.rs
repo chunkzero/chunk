@@ -4,7 +4,7 @@ use std::{io, net::SocketAddr, num::NonZeroUsize, sync::Arc, time::Duration};
 
 use chunk_protocol::{
     McString, VarInt, decode_packet,
-    versions::v26_2::{Handshake, LoginDisconnect, PlayKeepAlive, PlayTransfer, StatusRequest, StatusResponse},
+    versions::v26_4::{Handshake, LoginDisconnect, PlayKeepAlive, PlayTransfer, StatusRequest, StatusResponse},
 };
 use tokio::{net::TcpStream, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
@@ -53,7 +53,7 @@ impl Gateway {
     async fn status(&self, host: &str) -> Transport<TcpStream> {
         let mut transport = Transport::new(TcpStream::connect(self.address).await.unwrap());
         let handshake = Handshake {
-            protocol_version: VarInt(776),
+            protocol_version: VarInt(779),
             server_address: McString::new(host).unwrap(),
             server_port: self.address.port(),
             next_state: VarInt(1),

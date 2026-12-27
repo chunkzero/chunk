@@ -1,18 +1,17 @@
-use std::{fmt::Write as _, io, time::Duration};
+use std::{io, time::Duration};
 
+use super::transport::{Transport, invalid_data};
 use chunk_protocol::{
     BoundedArray, ByteArray, McString, Uuid, VarInt, decode_packet,
-    versions::v26_2::{
-        EncryptionRequest, EncryptionResponse, LoginAcknowledged, LoginDisconnect, LoginStart, LoginSuccess,
-        LoginSuccessPropertiesEntry, SetCompression,
+    versions::v26_4::{
+        ApplyOptions, EncryptionRequest, EncryptionResponse, LoginAcknowledged, LoginDisconnect, LoginStart,
+        LoginSuccess, LoginSuccessPropertiesEntry, OptionsApplied, SetCompression,
     },
 };
 use openssl::{
     hash::{MessageDigest, hash},
-    pkey::Private,
+    pkey::PKey,
     rand::rand_bytes,
-    rsa::{Padding, Rsa},
-    sha::Sha1,
 };
 use reqwest::{Client, StatusCode, Url};
 use serde::Deserialize;
@@ -20,17 +19,21 @@ use tokio::{
     io::{AsyncRead, AsyncWrite},
     time::{Instant, timeout_at},
 };
-use zeroize::Zeroizing;
 
-use super::transport::{Transport, invalid_data};
+mod session_keys;
+
+use session_keys::{Exchange, SessionKeys};
 
 const SESSION_SERVER: &str = "https://sessionserver.mojang.com/session/minecraft/hasJoined";
 const LOGIN_FRAME_LIMIT: usize = 4096;
 const PROFILE_LIMIT: usize = 65536;
+/// Connection options the login packets turn on, as bits.
+const ENCRYPTION: u8 = 1;
+const COMPRESSION: u8 = 2;
+/// The name the gateway takes in the key exchange, as vanilla servers do.
+const SERVER_NAME: &str = "server";
 
 pub(super) struct Authentication {
-    key: Rsa<Private>,
-    public_key: Vec<u8>,
     client: Client,
     endpoint: Url,
     offline: bool,
@@ -53,9 +56,7 @@ pub(super) struct Authenticated<S> {
 
 impl Authentication {
     /// With `offline`, logins skip encryption and Mojang verification, as vanilla offline mode does.
-    pub(super) async fn new(offline: bool) -> io::Result<Self> {
-        let key = tokio::task::spawn_blocking(|| Rsa::generate(1024)).await.map_err(io::Error::other)??;
-        let public_key = key.public_key_to_der()?;
+    pub(super) fn new(offline: bool) -> io::Result<Self> {
         let client = Client::builder()
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())
@@ -64,7 +65,7 @@ impl Authentication {
             .build()
             .map_err(io::Error::other)?;
         let endpoint = Url::parse(SESSION_SERVER).map_err(io::Error::other)?;
-        Ok(Self { key, public_key, client, endpoint, offline })
+        Ok(Self { client, endpoint, offline })
     }
 
     pub(super) async fn login<S: AsyncRead + AsyncWrite + Unpin>(
@@ -74,13 +75,14 @@ impl Authentication {
         compression: Option<usize>,
         deadline: Instant,
     ) -> io::Result<Authenticated<S>> {
-        let profile = self.negotiate(&mut transport, compression, deadline).await?;
+        let profile = self.negotiate(&mut transport, protocol_version, compression, deadline).await?;
         Ok(Authenticated { protocol_version, profile, transport })
     }
 
     async fn negotiate<S: AsyncRead + AsyncWrite + Unpin>(
         &self,
         transport: &mut Transport<S>,
+        protocol: i32,
         compression: Option<usize>,
         deadline: Instant,
     ) -> io::Result<LoginSuccess> {
@@ -91,47 +93,79 @@ impl Authentication {
         if !valid_username(start.username.as_str()) {
             return Err(invalid_data("invalid login username"));
         }
-        let profile = if self.offline {
+        let mut profile = if self.offline {
             offline_profile(start.username.as_str())?
         } else {
-            self.authenticate(transport, start.username.as_str(), deadline).await?
+            self.authenticate(transport, protocol, start.username.as_str(), deadline).await?
         };
         if let Some(threshold) = compression {
             transport
                 .write_packet(&SetCompression { threshold: VarInt(i32::try_from(threshold).map_err(invalid_data)?) })
                 .await?;
-            transport.enable_compression(threshold);
+            profile.options = COMPRESSION;
         }
         transport.write_packet(&profile).await?;
         decode_packet::<LoginAcknowledged>(&transport.read_frame(LOGIN_FRAME_LIMIT).await?).map_err(invalid_data)?;
+        // Compression starts with the first packet each side sends after Login Success and its acknowledgment.
+        if let Some(threshold) = compression {
+            transport.enable_compression(threshold);
+        }
         Ok(profile)
     }
 
-    /// Encrypts the connection and verifies the session with Mojang.
+    /// Verifies the session with Mojang and encrypts the connection.
     async fn authenticate<S: AsyncRead + AsyncWrite + Unpin>(
         &self,
         transport: &mut Transport<S>,
+        protocol: i32,
         username: &str,
         deadline: Instant,
     ) -> io::Result<LoginSuccess> {
-        let mut token = [0; 4];
-        rand_bytes(&mut token)?;
+        let key = PKey::generate_x25519()?;
+        let public_key = key.public_key_to_der()?;
+        let mut salt = [0; 8];
+        rand_bytes(&mut salt)?;
+        let salt = i64::from_be_bytes(salt);
         transport
             .write_packet(&EncryptionRequest {
-                server_id: McString::new("").map_err(invalid_data)?,
-                public_key: ByteArray::new(self.public_key.clone()).map_err(invalid_data)?,
-                verify_token: ByteArray::new(token.to_vec()).map_err(invalid_data)?,
+                salt,
+                server_id: McString::new(SERVER_NAME).map_err(invalid_data)?,
+                public_key: ByteArray::new(public_key.clone()).map_err(invalid_data)?,
                 should_authenticate: true,
             })
             .await?;
-        let secret = timeout_at(deadline, self.answer(transport, token))
+        let answer = async {
+            let frame = transport.read_frame(LOGIN_FRAME_LIMIT).await?;
+            let response = decode_packet::<EncryptionResponse>(&frame).map_err(invalid_data)?;
+            let client_key = response.public_key.as_slice();
+            let exchange = Exchange {
+                protocol,
+                salt,
+                authenticate: true,
+                server_name: SERVER_NAME,
+                server_key: &public_key,
+                client_name: username,
+                client_key,
+            };
+            let keys = SessionKeys::derive(&key, client_key, &exchange)?;
+            if !openssl::memcmp::eq(&keys.signature, &response.signature) {
+                return Err(invalid_data("signature mismatch"));
+            }
+            Ok(keys)
+        };
+        // Every way this fails is the client's doing: closing, resetting, or sending anything but a valid response.
+        let keys = timeout_at(deadline, answer)
             .await
             .map_err(|_| unauthenticated("no answer to the encryption request before the login deadline"))?
             .map_err(|error| unauthenticated(format!("no valid answer to the encryption request: {error}")))?;
-        transport.enable_encryption(&secret)?;
-        let hash = server_hash(&secret, &self.public_key);
-        match self.verify(username, &hash).await {
-            Ok(profile) => Ok(profile),
+        match self.verify(username, &keys.server_id).await {
+            Ok(profile) => {
+                transport.write_packet(&ApplyOptions { options: ENCRYPTION }).await?;
+                decode_packet::<OptionsApplied>(&transport.read_frame(LOGIN_FRAME_LIMIT).await?)
+                    .map_err(invalid_data)?;
+                transport.enable_encryption(&keys.to_client, &keys.to_server)?;
+                Ok(profile)
+            }
             Err(error) => {
                 let rejection = LoginDisconnect {
                     reason: McString::new(r#"{"text":"Unable to authenticate with Minecraft. Please try again."}"#)
@@ -144,40 +178,11 @@ impl Authentication {
         }
     }
 
-    /// The shared secret from the client's Encryption Response. Every way this fails is the client's doing: closing,
-    /// resetting, or sending anything but a valid response.
-    async fn answer<S: AsyncRead + AsyncWrite + Unpin>(
-        &self,
-        transport: &mut Transport<S>,
-        token: [u8; 4],
-    ) -> io::Result<Zeroizing<[u8; 16]>> {
-        let frame = transport.read_frame(LOGIN_FRAME_LIMIT).await?;
-        self.shared_secret(&decode_packet::<EncryptionResponse>(&frame).map_err(invalid_data)?, token)
-    }
-
-    fn shared_secret(&self, response: &EncryptionResponse, token: [u8; 4]) -> io::Result<Zeroizing<[u8; 16]>> {
-        let size = self.key.size() as usize;
-        if response.shared_secret.as_slice().len() != size || response.verify_token.as_slice().len() != size {
-            return Err(invalid_data("invalid encryption response"));
-        }
-        let mut secret = Zeroizing::new(vec![0; size]);
-        let mut returned_token = vec![0; size];
-        let secret_len = self.key.private_decrypt(response.shared_secret.as_slice(), &mut secret, Padding::PKCS1);
-        let token_len = self.key.private_decrypt(response.verify_token.as_slice(), &mut returned_token, Padding::PKCS1);
-        if secret_len.ok() != Some(16)
-            || token_len.ok() != Some(4)
-            || !openssl::memcmp::eq(&returned_token[..4], &token)
-        {
-            return Err(invalid_data("invalid encryption response"));
-        }
-        Ok(Zeroizing::new(secret[..16].try_into().expect("validated AES key length")))
-    }
-
-    async fn verify(&self, username: &str, hash: &str) -> io::Result<LoginSuccess> {
+    async fn verify(&self, username: &str, server_id: &str) -> io::Result<LoginSuccess> {
         let mut response = self
             .client
             .get(self.endpoint.clone())
-            .query(&[("username", username), ("serverId", hash)])
+            .query(&[("username", username), ("serverId", server_id)])
             .send()
             .await
             .map_err(|_| io::Error::other("session service request failed"))?;
@@ -213,6 +218,7 @@ fn offline_profile(username: &str) -> io::Result<LoginSuccess> {
         uuid: Uuid(uuid.into_bytes()),
         username: McString::new(username).map_err(invalid_data)?,
         properties: BoundedArray::new(Vec::new()).map_err(invalid_data)?,
+        options: 0,
     })
 }
 
@@ -265,38 +271,8 @@ fn parse_profile(bytes: &[u8], username: &str) -> io::Result<LoginSuccess> {
         uuid: Uuid(uuid),
         username: McString::new(profile.name).map_err(invalid_data)?,
         properties: BoundedArray::new(properties).map_err(invalid_data)?,
+        options: 0,
     })
-}
-
-fn server_hash(secret: &[u8; 16], public_key: &[u8]) -> String {
-    let mut digest = Sha1::new();
-    digest.update(secret);
-    digest.update(public_key);
-    signed_hex(digest.finish())
-}
-
-fn signed_hex(mut bytes: [u8; 20]) -> String {
-    let negative = bytes[0] & 0x80 != 0;
-    if negative {
-        let mut carry = true;
-        for byte in bytes.iter_mut().rev() {
-            let (value, overflow) = (!*byte).overflowing_add(u8::from(carry));
-            *byte = value;
-            carry = overflow;
-        }
-    }
-    let mut hex = String::new();
-    for byte in bytes {
-        write!(hex, "{byte:02x}").expect("write to string");
-    }
-    let magnitude = hex.trim_start_matches('0');
-    if magnitude.is_empty() {
-        "0".into()
-    } else if negative {
-        format!("-{magnitude}")
-    } else {
-        magnitude.into()
-    }
 }
 
 #[cfg(test)]

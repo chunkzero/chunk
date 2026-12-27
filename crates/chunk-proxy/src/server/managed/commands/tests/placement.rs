@@ -12,7 +12,7 @@ use crate::server::{
 use chunk_proto::sync::v1::{GatewayMove, SessionDemand};
 use chunk_protocol::{
     RemainingBytes,
-    versions::v26_2::{
+    versions::v26_4::{
         AcknowledgeConfiguration, ConfigurationAcknowledged, ConfigurationKeepAlive, ConfigurationKeepAliveResponse,
         FinishConfiguration, Handshake, LoginAcknowledged, LoginPluginRequest, LoginPluginResponse, LoginStart,
         LoginSuccess, StartConfiguration,
@@ -325,6 +325,7 @@ async fn a_move_whose_destination_retires_during_configuration_keeps_the_player_
         uuid: chunk_protocol::Uuid([1; 16]),
         username: McString::new("Alex").unwrap(),
         properties: chunk_protocol::BoundedArray::new(vec![]).unwrap(),
+        options: 0,
     };
     // Reservations name protocol 0.
     let authenticated =

@@ -8,15 +8,14 @@ How the chunk SDK is packaged, installed and published. A release of the SDK has
   SDK, the project templates, the Gradle wrapper and the version pins that `chunk create` writes.
 - **The JVM artifacts**, published to `https://maven.chunkzero.com` (nightlies to
   `https://maven.chunkzero.com/nightlies`) under `com.chunkzero.chunk`: `proto`, `backend-api`, `backend-client`,
-  `backend-client-kotlin`, `runtime`, `multistom`, `multistom-kotlin`, `minestom`, the Gradle plugin and its two plugin
-  markers. Each library has `-sources.jar` and `-javadoc.jar` (Dokka HTML) artifacts. Projects resolve these through
-  Gradle; the CLI archives contain no JARs.
+  `backend-client-kotlin`, `runtime`, `minestom`, `minestom-kotlin`, the Gradle plugin and its two plugin markers. Each
+  library has `-sources.jar` and `-javadoc.jar` (Dokka HTML) artifacts. Projects resolve these through Gradle; the CLI
+  archives contain no JARs.
 
 Linux archives are built on Ubuntu 24.04 and need its glibc and OpenSSL 3; macOS and Windows archives link OpenSSL
 statically. Users need Java to run Gradle; the Minestom runtime needs Java 25, which the generated projects download
 through Gradle's toolchain resolver. Building a project needs no Rust, Node, pnpm or chunk checkout. Minestom itself is
-a pinned nightly of [chunkzero/multistom](https://github.com/chunkzero/multistom), `com.chunkzero.multistom:multistom`,
-served from `https://maven.chunkzero.com/nightlies`.
+a pinned upstream release, `net.minestom:minestom`, from Maven Central.
 
 ## Versions
 

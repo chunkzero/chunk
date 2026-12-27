@@ -14,7 +14,7 @@ just local
 
 This builds the development CLI, installs the pinned TypeScript compiler, then runs `chunk dev examples/local`, which
 builds the release and starts the backend, control and the gateway in one process. Join `localhost:25565` with a
-signed-in Minecraft Java Edition 26.2 client; add `--offline-logins` (`just local --offline-logins`) to test without
+signed-in Minecraft Java Edition 26.4.1 client; add `--offline-logins` (`just local --offline-logins`) to test without
 Mojang authentication. Press `q` or Ctrl-C to stop everything.
 
 In game:

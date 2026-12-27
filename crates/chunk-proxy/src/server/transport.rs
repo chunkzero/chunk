@@ -17,6 +17,7 @@ use tokio::{
     time::Instant,
 };
 use tokio_util::io::poll_read_buf;
+use zeroize::Zeroizing;
 
 /// Space reserved for each socket read.
 const READ_SIZE: usize = 8 * 1024;
@@ -38,6 +39,12 @@ thread_local! {
         CompressionLvl::new(DEFLATE_LEVEL.load(Ordering::Relaxed)).unwrap_or_default(),
     ));
     static INFLATE: RefCell<Decompressor> = RefCell::new(Decompressor::new());
+}
+
+/// The AES key and initialization vector of one direction of an encrypted connection.
+pub(super) struct StreamKey {
+    pub key: Zeroizing<[u8; 16]>,
+    pub iv: [u8; 16],
 }
 
 /// A framed connection. Outgoing frames are encoded and encrypted into one
@@ -75,10 +82,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Transport<S> {
         &mut self.stream
     }
 
-    pub(super) fn enable_encryption(&mut self, secret: &[u8; 16]) -> io::Result<()> {
-        self.encrypt = Some(cfb8(secret, true)?);
-        let mut decrypt = cfb8(secret, false)?;
-        // Bytes read beyond Encryption Response already belong to the encrypted stream.
+    pub(super) fn enable_encryption(&mut self, outgoing: &StreamKey, incoming: &StreamKey) -> io::Result<()> {
+        self.encrypt = Some(cfb8(outgoing, true)?);
+        let mut decrypt = cfb8(incoming, false)?;
+        // Bytes read beyond Options Applied already belong to the encrypted stream.
         apply(&mut decrypt, &mut self.input)?;
         self.decrypt = Some(decrypt);
         Ok(())
@@ -238,17 +245,17 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Transport<S> {
     }
 }
 
-fn cfb8(secret: &[u8; 16], encrypt: bool) -> io::Result<CipherCtx> {
+pub(super) fn cfb8(stream: &StreamKey, encrypt: bool) -> io::Result<CipherCtx> {
     let mut context = CipherCtx::new()?;
     if encrypt {
-        context.encrypt_init(Some(Cipher::aes_128_cfb8()), Some(secret), Some(secret))?;
+        context.encrypt_init(Some(Cipher::aes_128_cfb8()), Some(&stream.key[..]), Some(&stream.iv))?;
     } else {
-        context.decrypt_init(Some(Cipher::aes_128_cfb8()), Some(secret), Some(secret))?;
+        context.decrypt_init(Some(Cipher::aes_128_cfb8()), Some(&stream.key[..]), Some(&stream.iv))?;
     }
     Ok(context)
 }
 
-fn apply(cipher: &mut CipherCtx, bytes: &mut [u8]) -> io::Result<()> {
+pub(super) fn apply(cipher: &mut CipherCtx, bytes: &mut [u8]) -> io::Result<()> {
     if cipher.cipher_update_inplace(bytes, bytes.len())? != bytes.len() {
         return Err(io::Error::other("unexpected CFB8 output length"));
     }

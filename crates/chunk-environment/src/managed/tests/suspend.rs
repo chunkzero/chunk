@@ -305,8 +305,8 @@ async fn a_gateway_core_can_t_hear_from_keeps_it_awake_until_a_new_stream_report
 async fn connect(address: SocketAddr) -> TcpStream {
     use tokio::io::AsyncWriteExt;
     let mut stream = TcpStream::connect(address).await.unwrap();
-    // Packet 0x00: protocol 776, host "localhost", the port, next state status.
-    let mut handshake = vec![0x00, 0x88, 0x06, 9];
+    // Packet 0x00: protocol 779, host "localhost", the port, next state status.
+    let mut handshake = vec![0x00, 0x8b, 0x06, 9];
     handshake.extend_from_slice(b"localhost");
     handshake.extend_from_slice(&address.port().to_be_bytes());
     handshake.push(1);

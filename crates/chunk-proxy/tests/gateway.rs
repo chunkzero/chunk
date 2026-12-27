@@ -14,7 +14,7 @@ use chunk_management::v1::{
 };
 use chunk_protocol::{
     Decode, Encode, McString, Packet, Uuid, VarInt, decode_packet, encode_packet,
-    versions::v26_2::{Handshake, LoginAcknowledged, LoginStart, LoginSuccess, StatusRequest, StatusResponse},
+    versions::v26_4::{Handshake, LoginAcknowledged, LoginStart, LoginSuccess, StatusRequest, StatusResponse},
 };
 use chunk_proxy::gateway::{Config, Gateway};
 use http_body_util::{BodyExt, Full, StreamBody, combinators::BoxBody};
@@ -135,7 +135,7 @@ impl Harness {
     async fn connect(&self, host: &str, intent: i32) -> TcpStream {
         let mut stream = TcpStream::connect(self.address).await.unwrap();
         let handshake = Handshake {
-            protocol_version: VarInt(776),
+            protocol_version: VarInt(779),
             server_address: McString::new(host).unwrap(),
             server_port: 25565,
             next_state: VarInt(intent),

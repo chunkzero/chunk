@@ -48,7 +48,7 @@ fn registration(id: &str) -> JvmRegistration {
         artifact_digest: identity.artifact_digest,
         deployment: identity.deployment,
         player_endpoint: "127.0.0.1:1".into(),
-        protocol: 776,
+        protocol: 779,
     }
 }
 

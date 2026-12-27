@@ -9,7 +9,7 @@ use std::{
 use anyhow::{Context, Result, anyhow, bail};
 use chunk_protocol::{
     BoundedArray, Decode, McString, Packet, Uuid, VarInt,
-    versions::v26_2::{
+    versions::v26_4::{
         AcknowledgeConfiguration, ChunkBatchFinished, ChunkBatchReceived, ConfigurationAcknowledged,
         ConfigurationClientInformation, ConfigurationClientInformationParticleStatus, ConfigurationKeepAlive,
         ConfigurationKeepAliveResponse, ConfigurationPing, ConfigurationPong, ConfirmTeleport, EncryptionRequest,
@@ -32,6 +32,8 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Radius of each bot's walking circle, in blocks, and its speed, a vanilla walk in blocks per second.
 const RADIUS: f64 = 3.0;
 const SPEED: f64 = 4.3;
+/// The Login Success option that turns compression on.
+const COMPRESSION: u8 = 2;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -91,6 +93,8 @@ struct Bot {
     decoder: wire::Decoder,
     encoder: wire::Encoder,
     phase: Phase,
+    /// The compression threshold the server set, which Login Success turns on.
+    threshold: usize,
     /// Held while logging in, for the per-address pending limit.
     permit: Option<OwnedSemaphorePermit>,
     connected: Instant,
@@ -145,6 +149,7 @@ pub async fn run(
             decoder: wire::Decoder::new(),
             encoder: wire::Encoder::new(),
             phase: Phase::Login,
+            threshold: 0,
             permit: Some(permit),
             connected,
             spawned: false,
@@ -223,13 +228,15 @@ impl Bot {
         let body = frame.body.as_deref();
         match (self.phase, frame.id) {
             (Phase::Login, SetCompression::ID) => {
-                let threshold = parse::<SetCompression>(body)?.threshold.0;
-                self.encoder.enable_compression(usize::try_from(threshold)?);
-                self.decoder.enable_compression();
+                self.threshold = usize::try_from(parse::<SetCompression>(body)?.threshold.0)?;
             }
             (Phase::Login, LoginSuccess::ID) => {
-                parse::<LoginSuccess>(body)?;
+                let compressed = parse::<LoginSuccess>(body)?.options & COMPRESSION != 0;
                 self.encoder.packet(&LoginAcknowledged)?;
+                if compressed {
+                    self.encoder.enable_compression(self.threshold);
+                    self.decoder.enable_compression();
+                }
                 self.phase = Phase::Configuration;
                 self.settings()?;
                 self.permit = None;
@@ -320,7 +327,15 @@ impl Bot {
             let relative = position.flags & (1 << axis) != 0;
             self.center[axis] = if relative { self.center[axis] + value } else { value };
         }
-        self.encoder.packet(&ConfirmTeleport { teleport_id: position.teleport_id })?;
+        let [x, y, z] = self.center;
+        self.encoder.packet(&ConfirmTeleport {
+            teleport_id: position.teleport_id,
+            x,
+            y,
+            z,
+            y_rot: position.yaw,
+            x_rot: position.pitch,
+        })?;
         self.encoder.packet(&PlayerLoaded)?;
         if !self.positioned {
             self.positioned = true;

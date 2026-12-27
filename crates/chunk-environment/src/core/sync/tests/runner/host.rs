@@ -187,7 +187,7 @@ fn jvm(launch: &JvmLaunch) -> JvmRegistration {
         artifact_digest: "digest".into(),
         deployment: launch.deployment.clone(),
         player_endpoint: "127.0.0.1:1".into(),
-        protocol: 776,
+        protocol: 779,
     }
 }
 

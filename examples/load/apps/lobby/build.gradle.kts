@@ -8,6 +8,6 @@ kotlin {
     compilerOptions { allWarningsAsErrors = true }
 }
 
-dependencies { implementation("com.chunkzero.chunk:multistom-kotlin:${libs.versions.chunk.get()}") }
+dependencies { implementation("com.chunkzero.chunk:minestom-kotlin:${libs.versions.chunk.get()}") }
 
 application { mainClass = "com.chunkzero.chunk.example.load.LobbyKt" }

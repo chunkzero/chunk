@@ -5,9 +5,9 @@ import com.chunkzero.chunk.generated.BackendClient;
 import com.chunkzero.chunk.generated.Destinations;
 import com.chunkzero.chunk.generated.SessionMethods;
 import com.chunkzero.chunk.generated.Worlds;
-import com.chunkzero.chunk.multistom.Session;
-import com.chunkzero.chunk.multistom.SessionScope;
-import com.chunkzero.chunk.multistom.assets.Assets;
+import com.chunkzero.chunk.minestom.Session;
+import com.chunkzero.chunk.minestom.SessionScope;
+import com.chunkzero.chunk.minestom.assets.Assets;
 import com.chunkzero.chunk.runtime.MoveResult;
 
 import net.kyori.adventure.text.Component;

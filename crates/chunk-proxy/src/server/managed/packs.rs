@@ -12,9 +12,9 @@ use chunk_protocol::{
     commands::PlainText,
     decode_packet, encode_packet,
     resource_packs::AddResourcePack,
-    versions::v26_2::{
-        ConfigurationClientInformation, ConfigurationKeepAlive, ConfigurationKeepAliveResponse,
-        ConfigurationPluginResponse, RemoveResourcePack, ResourcePackResponse,
+    versions::v26_4::{
+        CONFIGURATION_DISCONNECT_ID, ConfigurationClientInformation, ConfigurationKeepAlive,
+        ConfigurationKeepAliveResponse, ConfigurationPluginResponse, RemoveResourcePack, ResourcePackResponse,
     },
 };
 use tokio::{
@@ -91,7 +91,7 @@ impl Packs {
                 biased;
                 () = sleep_until(expires), if !withdrawn => {
                     if pending.values().any(|pack| pack.required) {
-                        let _ = configuration::disconnect(transport, 0x02, "Resource pack download timed out.").await;
+                        let _ = configuration::disconnect(transport, CONFIGURATION_DISCONNECT_ID, "Resource pack download timed out.").await;
                         return Err(timed_out("resource pack wait expired"));
                     }
                     for (id, pack) in pending.drain() {
@@ -119,7 +119,7 @@ impl Packs {
                                 loaded.insert(response.uuid.0);
                             } else if pack.required {
                                 let reason = "This server requires its resource pack.";
-                                let _ = configuration::disconnect(transport, 0x02, reason).await;
+                                let _ = configuration::disconnect(transport, CONFIGURATION_DISCONNECT_ID, reason).await;
                                 return Err(io::Error::new(io::ErrorKind::PermissionDenied, reason));
                             } else {
                                 tracing::info!(url = %pack.url, status = response.result.0, "client didn't load an optional resource pack");

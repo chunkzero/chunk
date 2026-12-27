@@ -35,9 +35,6 @@ plugins {
 dependencyResolutionManagement {
     repositories {
         maven("https://maven.chunkzero.com")
-        maven("https://maven.chunkzero.com/nightlies") {
-            mavenContent { includeGroup("com.chunkzero.multistom") }
-        }
         mavenCentral()
     }
 }
@@ -61,7 +58,7 @@ plugins { id("com.chunkzero.chunk") }
 
 java { toolchain.languageVersion = JavaLanguageVersion.of(25) }
 
-dependencies { implementation("com.chunkzero.chunk:multistom:0.1.0") }
+dependencies { implementation("com.chunkzero.chunk:minestom:0.1.0") }
 
 application { mainClass = "example.Lobby" }
 ```
@@ -74,9 +71,8 @@ application { mainClass = "example.Lobby" }
   `@Component` factories, so its factories are indexed.
 
 The root exports `com.chunkzero.chunk:backend-client` at the plugin's own version. The engine is the app's choice:
-`com.chunkzero.chunk:multistom` (or `multistom-kotlin` for coroutine sessions) runs sessions on the multistom fork,
-while [`com.chunkzero.chunk:minestom`](../minestom/README.md) with upstream `net.minestom:minestom` runs your own
-sessions on upstream Minestom.
+[`com.chunkzero.chunk:minestom`](../minestom/README.md) (or `minestom-kotlin` for coroutine sessions) runs sessions on
+Minestom.
 
 ### Kotlin
 
@@ -105,7 +101,7 @@ plugins {
 
 kotlin { jvmToolchain(25) }
 
-dependencies { implementation("com.chunkzero.chunk:multistom-kotlin:0.1.0") }
+dependencies { implementation("com.chunkzero.chunk:minestom-kotlin:0.1.0") }
 
 application { mainClass = "example.LobbyKt" }
 ```
@@ -205,7 +201,7 @@ Every module applying a Chunk plugin indexes its public static `@Component` fact
 (`generateChunkComponentIndex`). Each app then reads its own index and those in its dependencies' JARs, checks the graph
 for missing or duplicate providers, cycles and process components that depend on session ones
 (`generateChunkComponentBindings`), and compiles one `com.chunkzero.chunk.runtime.ComponentProvider` that calls the
-factories directly (`compileChunkComponents`). See the [Minestom runtime](../multistom/README.md#components) for writing
+factories directly (`compileChunkComponents`). See the [Minestom runtime](../minestom/README.md#components) for writing
 components.
 
 The host supplies some types to session-scoped factories itself: `BackendSession`, and any class on the app's runtime

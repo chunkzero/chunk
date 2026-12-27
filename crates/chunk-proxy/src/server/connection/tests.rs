@@ -1,7 +1,7 @@
 use super::*;
 use std::time::Duration;
 
-use chunk_protocol::versions::v26_2::StatusResponse;
+use chunk_protocol::versions::v26_4::StatusResponse;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 #[tokio::test]
@@ -9,7 +9,7 @@ async fn status_allows_clean_eof_but_rejects_truncated_ping() {
     for suffix in [&[][..], &[0x80][..]] {
         let (mut client, server) = tokio::io::duplex(4096);
         let handshake = Handshake {
-            protocol_version: chunk_protocol::VarInt(776),
+            protocol_version: chunk_protocol::VarInt(779),
             server_address: chunk_protocol::McString::new("localhost").unwrap(),
             server_port: 25565,
             next_state: chunk_protocol::VarInt(1),
@@ -47,7 +47,7 @@ async fn a_transferred_client_logs_in_and_an_unknown_intention_is_refused() {
     for (intention, accepted) in [(3, true), (4, false)] {
         let (mut client, server) = tokio::io::duplex(4096);
         let handshake = Handshake {
-            protocol_version: chunk_protocol::VarInt(776),
+            protocol_version: chunk_protocol::VarInt(779),
             server_address: chunk_protocol::McString::new("localhost").unwrap(),
             server_port: 25565,
             next_state: chunk_protocol::VarInt(intention),

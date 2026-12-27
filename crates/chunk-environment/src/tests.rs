@@ -277,7 +277,7 @@ async fn stops_a_survivor_at_its_previous_control_address(recorded: bool) {
         artifact_digest: "artifact".into(),
         deployment: "previous".into(),
         player_endpoint: "127.0.0.1:1".into(),
-        protocol: 776,
+        protocol: 779,
     };
     // Like a JVM, it retries registering at the endpoint it was launched with, until control answers.
     tokio::spawn(async move {

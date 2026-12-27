@@ -55,9 +55,7 @@ fn ownership_precedes_permissions_and_preserves_jvm_indices_and_redirects() {
     let primary = alias.redirect.unwrap();
     assert_eq!(published.nodes[primary].name(), Some("travel"));
     let argument = &published.nodes[published.nodes[primary].children[0]];
-    assert!(
-        matches!(&argument.kind, NodeKind::Argument { suggestions: Some(id), .. } if id.as_str() == "minecraft:ask_server")
-    );
+    assert!(matches!(&argument.kind, NodeKind::Argument { suggestions: Some(Suggestions::AskServer), .. }));
     let mut collision = command();
     collision.aliases.push("vanilla".into());
     assert!(

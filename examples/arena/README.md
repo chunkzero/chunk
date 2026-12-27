@@ -23,7 +23,7 @@ just toolchain
 target/debug/chunk dev examples/arena
 ```
 
-Join `localhost:25565` with a Minecraft Java Edition 26.2 client; add `--offline-logins` to test without Mojang
+Join `localhost:25565` with a Minecraft Java Edition 26.4.1 client; add `--offline-logins` to test without Mojang
 authentication. You spawn in the keep, facing the leaderboard. Walk through the gate to the south to queue for the
 arena. A match starts ten seconds after both teams have a player. While only one team stands on the hill in the centre,
 that team scores a point a second. The first team to 60 points wins, or the team ahead after five minutes. Swords and
