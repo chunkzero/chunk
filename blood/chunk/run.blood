@@ -31,6 +31,24 @@ pub fn run<G: Game + bloodyhell.Game + java.Tap + std.Storable, M: Methods<G>>()
     }
 }
 
+/// What a program that swaps the app's code while it runs can have it do.
+pub const START: u64 = 0
+
+pub const TURN: u64 = 1
+
+pub const FITS: u64 = 2
+
+/// `run`, one step at a time. `START` returns the app, which the others are given. `TURN` returns 0 once the process
+/// should end, and `FITS` if the app was started by code whose `Game` looked different.
+pub fn step<G: Game + bloodyhell.Game + java.Tap + std.Storable, M: Methods<G>>(app: u64, op: u64) -> u64 needs { std.sys.Host, std.sys.Threads } {
+    if op == START { return if start<G>() is .Some(a) { std.hot.box_new(a) } else { 0 } }
+    let .Claimed(a) = std.hot.try_box_claim<App<G>>(app) else { return 0 }
+    if op == TURN { App.turn<G, M>(mut a) }
+    let over = a.exit.is_some()
+    std.hot.box_put(app, a)
+    if over { 0 } else { app }
+}
+
 priv fn start<G: Game + bloodyhell.Game + java.Tap + std.Storable>() -> Option<App<G>> needs { std.sys.Host, std.sys.Threads } {
     let launch = Launch.read() catch {
         Missing { name } => {
@@ -65,11 +83,13 @@ priv fn listen(address: str) -> Option<java.Front> needs { std.sys.Net, std.sys.
 }
 
 priv fn App.turn<G: Game + bloodyhell.Game + java.Tap, M: Methods<G>>(mut a: App<G>) needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    let now = now_ms()
+    std.hot.with_box_mut<Desk, ()>(a.rooms.desk, { mut d => d.now = now.to_i64() })
     a.java.receive(mut a.server, mut a.rooms)
     a.hear()
     a.rooms.turn(mut a.server, a.heard)
     a.rooms.seat(a.server)
-    let results = Rooms.call_methods<G, M>(mut a.rooms, mut a.server, now_ms())
+    let results = Rooms.call_methods<G, M>(mut a.rooms, mut a.server, now)
     if !results.is_empty() {
         std.hot.with_box<Link, ()>(a.link, { l =>
             std.sync.Shared.with_mutex(l.board) { mut b => for r in results { b.results.push(r.clone()) } }

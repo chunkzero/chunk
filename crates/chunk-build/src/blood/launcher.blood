@@ -8,3 +8,6 @@ struct Backend {}
 impl chunk.Methods<APP.Game> for Backend {
     fn call(mut g: APP.Game, mut s: bloodyhell.Server, m: chunk.Method) -> Result<Vec<u8>, str> { BINDINGS.call_method(mut g, mut s, m) }
 }
+
+/// One step of the app, for `chunk dev`.
+pub fn step(app: u64, op: u64) -> u64 needs { std.sys.Host, std.sys.Threads } { chunk.step<APP.Game, Backend>(app, op) }

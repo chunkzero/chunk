@@ -1,0 +1,10 @@
+/// `ffi` opens a library that `chunk dev` has just built, which is the only unsafe code here.
+Package {
+    name: "chunk_dev_APP",
+    entry: "chunk_dev_APP.main",
+    ffi: Ffi { symbols: ["dlopen", "dlsym", "@indirect", "chunk_step"], linux: Link { libs: ["dl"] } },
+    deps: [
+        Dep { name: "chunk_APP", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] },
+        Dep { name: "chunk", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] },
+    ],
+}

@@ -71,6 +71,10 @@ pub fn Session.end(c: Session) { let _ = c.ask(.End) }
 /// `worlds/NAME.polar`. It holds up everyone in the process for as long as the disk takes.
 pub fn Session.read(c: Session, path: str) { let _ = c.ask(.Read { path: path.clone() }) }
 
+/// The time as other machines know it, in milliseconds since 1970, for what the backend keeps. It stays the same for a
+/// whole turn and can jump: measure how long something takes in ticks.
+pub fn Session.now_ms(c: Session) -> i64 { std.hot.with_box<Desk, i64>(c.desk, { d => d.now }) }
+
 /// Prints a line to the app's log.
 pub fn Session.log(c: Session, line: str) {
     std.hot.with_box_mut<Desk, ()>(c.desk, { mut d => d.lines.push(line.clone()) })
@@ -95,6 +99,8 @@ pub fn Session.unwatch(c: Session, watch: CallId) { let _ = c.ask(.Unwatch { wat
 /// be kept anywhere in it.
 struct Desk {
     calls: u64 = 0
+    /// The wall clock when the turn began, in milliseconds since 1970.
+    now: i64 = 0
     wishes: Vec<(CallId, str, Wish)> = []
     players: Map<str, Vec<bloodyhell.EntityId>> = Map.new()
     lines: Vec<str> = []

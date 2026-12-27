@@ -264,7 +264,7 @@ fn collision(name: &str, blood: &str) -> io::Error {
     io::Error::other(format!("{name:?} collides with another name in the project's Blood bindings: {blood}"))
 }
 
-fn literal(value: &str) -> io::Result<String> {
+pub(crate) fn literal(value: &str) -> io::Result<String> {
     quote(value).ok_or_else(|| io::Error::other(format!("{value:?} can't be written in the project's Blood bindings")))
 }
 

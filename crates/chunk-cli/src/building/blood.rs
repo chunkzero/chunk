@@ -49,11 +49,13 @@ pub(super) async fn run(
     let mut executables = BTreeMap::new();
     // One at a time: a build ends any other in the same workspace.
     for app in apps {
-        let (entry, executable) = (blood::entry(app), output.join(&app.id));
+        let entry = if target.is_some() { blood::entry(app) } else { blood::dev_entry(app) };
+        let executable = output.join(&app.id);
         let mut arguments: Vec<&OsStr> = vec!["build".as_ref(), entry.as_ref(), "-o".as_ref(), executable.as_ref()];
         match target {
             Some(target) => arguments.extend(["--release", "--target", target].map(OsStr::new)),
-            None => arguments.push("--dev".as_ref()),
+            // What the libraries of `swap` need to work on the same state.
+            None => arguments.extend(["--dev", "--export-rt"].map(OsStr::new)),
         }
         let mut build = command(root, compiler(), arguments);
         build.command_mut().envs(linking.iter().map(|(name, value)| (name, value)));
@@ -61,6 +63,29 @@ pub(super) async fn run(
         executables.insert(app.id.clone(), executable);
     }
     Ok(executables)
+}
+
+/// Builds the changed code of `apps` as libraries, which their running processes of `deployment` switch to. Nothing but
+/// the apps' own code may have changed since `run`.
+pub(crate) async fn swap(
+    root: &Path,
+    deployment: &str,
+    apps: &[&AppMetadata],
+    stop: &CancellationToken,
+    progress: &Progress,
+) -> io::Result<()> {
+    let number = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(io::Error::other)?;
+    for app in apps {
+        let libraries = blood::libraries(root, deployment).join(&app.id);
+        std::fs::create_dir_all(&libraries)?;
+        // Processes look for numbers, so they only see a finished one.
+        let (entry, staged) = (blood::library_entry(app), libraries.join("next"));
+        let arguments = ["build", &entry, "--dev", "--emit", "dylib", "-o"].map(OsStr::new);
+        let build = command(root, compiler(), arguments.into_iter().chain([staged.as_os_str()]));
+        super::process::run(&format!("blood build {entry}"), build, stop, progress).await?;
+        std::fs::rename(&staged, libraries.join(number.as_millis().to_string()))?;
+    }
+    Ok(())
 }
 
 /// The `blood` in PATH, or where its installer puts it. It runs the release `workspace.blood` names.
