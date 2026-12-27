@@ -11,7 +11,7 @@ use std::{
 use bytes::Bytes;
 pub(crate) use chunk_proto::runner::v1::Class;
 use chunk_proto::runner::v1::{Event, Invoke, Outcome, Reason, Reply, attach_request, event::Kind, outcome};
-use chunk_wasm::{CallError, Clock, Host, HostError, LogStream};
+use chunk_wasm::{CallError, Host, HostError, LogStream};
 use sha2::{Digest, Sha256};
 
 use super::guest::Guest;
@@ -230,10 +230,6 @@ impl Served {
                 guest.started();
                 None
             }
-            Kind::ClockRead(_) => {
-                guest.time(Clock::Realtime);
-                None
-            }
             Kind::Output(output) => {
                 guest.log(if output.stderr { LogStream::Stderr } else { LogStream::Stdout }, &output.data);
                 None
@@ -268,9 +264,8 @@ fn digest(kind: &Kind) -> [u8; 32] {
             field(&call.request);
         }
         Kind::Started(_) => field(&[1]),
-        Kind::ClockRead(_) => field(&[2]),
         Kind::Output(output) => {
-            field(&[3, u8::from(output.stderr)]);
+            field(&[2, u8::from(output.stderr)]);
             field(&output.data);
         }
     }

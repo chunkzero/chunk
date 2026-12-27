@@ -125,16 +125,13 @@ impl chunk_wasm::Host for Guest {
 
     fn time(&mut self, clock: Clock) -> u64 {
         // scriptc reads the monotonic clock as it starts. It stays at zero, so only the realtime clock carries the
-        // time, and reading that makes a query time-dependent.
+        // time.
         if clock == Clock::Monotonic {
             return 0;
         }
-        let mut state = self.state();
+        let state = self.state();
         if !state.started {
             return 0;
-        }
-        if let Capabilities::Transaction(transaction) = &mut state.capabilities {
-            transaction.read_time();
         }
         nanoseconds(state.profile.timestamp()).unwrap_or(0)
     }

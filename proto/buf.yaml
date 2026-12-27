@@ -8,3 +8,14 @@ lint:
   except:
     - SERVICE_SUFFIX
     - RPC_RESPONSE_STANDARD_NAME
+breaking:
+  use:
+    - FILE
+    - WIRE_JSON
+  # Core and function runners are updated together, so their protocol may drop messages and fields. The numbers and names
+  # of dropped fields must be reserved.
+  ignore_only:
+    FIELD_NO_DELETE:
+      - chunk/runner/v1/runner.proto
+    MESSAGE_NO_DELETE:
+      - chunk/runner/v1/runner.proto

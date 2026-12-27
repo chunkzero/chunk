@@ -10,7 +10,7 @@ export function board(ctx) {
   const coins = ctx.db.get('profiles', 'board')?.coins ?? 0;
   return coins > 1 ? ctx.caller.player : coins;
 }
-export function clock() { return Date.now(); }
+export function stamped(ctx) { return [ctx.db.get('profiles', 'stamped')?.coins ?? 0, Date.now()]; }
 export function put(ctx, args) { ctx.db.put('profiles', args.id, args.value); return null; }
 ";
 
@@ -87,16 +87,22 @@ async fn identical_subscriptions_share_one_evaluation_until_they_read_the_caller
 }
 
 #[tokio::test]
-async fn cached_results_that_read_the_time_rerun_with_every_commit() {
+async fn reading_the_time_does_not_rerun_a_subscription() {
     let directory = tempfile::tempdir().unwrap();
     let backend = Backend::new("local".into(), Box::new(open(&directory))).unwrap();
     backend.register(id(), crate::tests::module(SOURCE), Limits::default()).await.unwrap();
-    let mut group = backend.subscribe_group(vec![call("clock", json!({})), player("p0")]).await.unwrap();
+    let mut group = backend.subscribe_group(vec![call("stamped", json!({})), player("p0")]).await.unwrap();
     let [before, coins] = <[Value; 2]>::try_from(results(&mut group).await).unwrap();
     assert_eq!(coins, json!(0));
+
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     put(&backend, "board", 1).await;
-    let [after, coins] = <[Value; 2]>::try_from(results(&mut group).await).unwrap();
+    let [unrelated, coins] = <[Value; 2]>::try_from(results(&mut group).await).unwrap();
     assert_eq!(coins, json!(1));
-    assert!(after.as_i64() > before.as_i64(), "the clock kept its old snapshot time: {before} then {after}");
+    assert_eq!(unrelated, before);
+
+    put(&backend, "stamped", 1).await;
+    let [changed, _] = <[Value; 2]>::try_from(results(&mut group).await).unwrap();
+    assert_eq!(changed[0], json!(1));
+    assert!(changed[1].as_i64() > before[1].as_i64(), "a rerun kept the old time: {before} then {changed}");
 }

@@ -102,10 +102,11 @@ message Cancel {
 message Event {
   uint64 invocation = 1;
   uint64 sequence = 2;
+  reserved 5;
+  reserved "clock_read";
   oneof kind {
     Call call = 3;
     Started started = 4;
-    ClockRead clock_read = 5;
     Output output = 6;
   }
 }
@@ -118,9 +119,6 @@ message Call {
 
 // The module has initialized and the function is about to run.
 message Started {}
-
-// The function read the realtime clock for the first time.
-message ClockRead {}
 
 // A write to stdout or stderr that the invocation's log limits keep.
 message Output {

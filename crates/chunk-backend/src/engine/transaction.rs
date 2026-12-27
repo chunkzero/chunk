@@ -111,9 +111,6 @@ impl<T: ReadHost + ?Sized> ReadHost for Box<T> {
     fn read_caller(&mut self) {
         (**self).read_caller();
     }
-    fn read_time(&mut self) {
-        (**self).read_time();
-    }
     fn get(&mut self, key: &Key) -> Result<Option<Value>, String> {
         (**self).get(key)
     }
@@ -287,10 +284,6 @@ impl<H: ReadHost> Transaction<H> {
 
     pub fn read_caller(&mut self) {
         self.host.read_caller();
-    }
-
-    pub fn read_time(&mut self) {
-        self.host.read_time();
     }
 
     /// The buffered writes, in key order, and the scheduled intents.

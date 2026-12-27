@@ -417,8 +417,7 @@ impl Watches {
     }
 
     fn store(&mut self, id: QueryId, evaluated: Revision, result: Result<Bytes>, reads: Dependencies) {
-        let missed =
-            self.recent.iter().find(|(_, commit)| reads.time || commit.affects(&reads)).map(|(revision, _)| *revision);
+        let missed = self.recent.iter().find(|(_, commit)| commit.affects(&reads)).map(|(revision, _)| *revision);
         let version = self.id();
         let query = self.queries.get_mut(&id).expect("stored query");
         query.scheduled = false;

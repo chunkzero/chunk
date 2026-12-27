@@ -85,6 +85,10 @@ commits that touch them, in batches against one snapshot. Identical subscription
 hold for the same revision. Application errors are results too: they keep their dependencies and recover when the data
 changes.
 
+Time passing doesn't rerun a subscription. `Date.now()` in a watched query is the time of its last evaluation, so a
+filter such as "not yet expired" stays as it was until data the query read changes. Return the timestamp and compare it
+where the result is used, or have a scheduled mutation change the data when the time comes.
+
 ## Admission
 
 Admission is bounded by waiting time and memory. New work is refused with `Error::Overloaded`, naming its `Limit`, once

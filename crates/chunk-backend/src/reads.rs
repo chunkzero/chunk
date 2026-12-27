@@ -138,14 +138,13 @@ pub(crate) struct Change {
 const KEY_BYTES: usize = 64;
 
 /// What one evaluation read. Reading the caller counts: the result may then differ per caller.
-/// Reading the time counts too: every commit advances the snapshot time.
+/// Reading the time does not: only changed data makes a subscription rerun.
 #[derive(Default)]
 pub(crate) struct Dependencies {
     pub points: BTreeSet<DocumentKey>,
     pub ranges: Vec<KeyRange>,
     pub indexes: Vec<(IndexQuery, Vec<String>)>,
     pub caller: bool,
-    pub time: bool,
 }
 
 impl Dependencies {
@@ -271,10 +270,6 @@ impl Host {
 impl ReadHost for Host {
     fn read_caller(&mut self) {
         self.trace().caller = true;
-    }
-
-    fn read_time(&mut self) {
-        self.trace().time = true;
     }
 
     fn schedule_id(&self, sequence: u32) -> std::result::Result<String, String> {
