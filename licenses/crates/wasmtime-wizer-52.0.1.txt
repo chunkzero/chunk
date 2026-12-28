@@ -1,4 +1,4 @@
-Source: https://github.com/bytecodealliance/wasmtime at af889753ac9218cb98eb0ed3ffd5e26ee8650c3e, LICENSE
+Source: https://github.com/bytecodealliance/wasmtime at f2806c6e85233af950703a0b7df4a804458563ed, LICENSE
 
 Apache License
                            Version 2.0, January 2004
