@@ -11,6 +11,7 @@ mod queries;
 mod retention;
 mod schemas;
 mod transactions;
+mod wal;
 
 fn open() -> (tempfile::TempDir, SqliteStore) {
     let directory = tempfile::tempdir().unwrap();

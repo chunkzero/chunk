@@ -33,6 +33,9 @@ pub(super) fn acquire_writer_lock(path: &Path) -> Result<(PathBuf, WriterLock)> 
     Ok((canonical, WriterLock(writer_lock)))
 }
 
+/// How long a statement waits for another connection's lock.
+pub(super) const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// The store format, recorded as SQLite's `user_version`. Stores of any other are refused.
 pub(super) const FORMAT: i64 = 11;
 
@@ -106,7 +109,7 @@ const TABLES: &str = "
 
 pub(crate) fn open(path: &Path, environment: &str) -> Result<Connection> {
     let mut connection = Connection::open(path)?;
-    connection.busy_timeout(Duration::from_secs(5))?;
+    connection.busy_timeout(BUSY_TIMEOUT)?;
     let version = version(&connection)?;
     if !matches!(version, 0 | FORMAT) {
         return Err(Error::SchemaVersion(version));
