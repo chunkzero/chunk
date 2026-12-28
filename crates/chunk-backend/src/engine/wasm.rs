@@ -24,12 +24,14 @@ pub(crate) type Module = chunk_wasm::Module<Guest>;
 /// The longest error message a failed call reports.
 const ERROR_BYTES: usize = 64 * 1024;
 
-pub(super) fn runtime() -> crate::Result<Runtime> {
+/// A runtime for up to `instances` calls at once.
+pub(super) fn runtime(instances: u32) -> crate::Result<Runtime> {
     let config = chunk_wasm::Config {
         max_memory: chunk_contract::MODULE_MEMORY_BYTES,
         max_message_bytes: chunk_contract::MODULE_MESSAGE_BYTES,
         // Host calls read the store on the call's fiber, so leave them room above the guest's frames.
         async_stack_size: 4 << 20,
+        instances: Some(instances),
         ..chunk_wasm::Config::default()
     };
     Runtime::new(&config).map_err(|error| Error::Thrown(error.to_string()).into())

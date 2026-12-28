@@ -38,11 +38,12 @@ pub(crate) struct Modules {
 }
 
 impl Modules {
-    pub fn new(budget: usize, compiles: usize) -> io::Result<Self> {
+    pub fn new(budget: usize, compiles: usize, instances: usize) -> io::Result<Self> {
         let config = chunk_wasm::Config {
             max_memory: chunk_contract::MODULE_MEMORY_BYTES,
             max_message_bytes: chunk_contract::MODULE_MESSAGE_BYTES,
             epoch_tick: Duration::from_millis(1),
+            instances: Some(u32::try_from(instances).map_err(io::Error::other)?),
             ..chunk_wasm::Config::default()
         };
         let runtime = chunk_wasm::Runtime::new(&config).map_err(io::Error::other)?;

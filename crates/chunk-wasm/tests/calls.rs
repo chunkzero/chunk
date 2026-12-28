@@ -175,3 +175,36 @@ async fn describe_runs_the_describe_export_without_inputs() {
     let result = module.describe(TestHost::default(), in_ms(1_000)).await;
     assert!(matches!(result, Err(CallError::Abi(_))), "{result:?}");
 }
+
+#[tokio::test]
+async fn a_reused_slot_starts_as_a_fresh_instance() {
+    // Traps unless its data, zeroed memory, table and size are as declared, then changes all of them.
+    let guest = r#"(module
+      (import "chunk" "output" (func $output (param i32 i32) (result f64)))
+      (memory (export "memory") 64)
+      (table $table 2 funcref)
+      (data (i32.const 65536) "ready")
+      (func $zero (param $at i32) (param $end i32)
+        (loop $next
+          (if (i64.ne (i64.load (local.get $at)) (i64.const 0)) (then unreachable))
+          (br_if $next (i32.lt_u (local.tee $at (i32.add (local.get $at) (i32.const 8))) (local.get $end)))))
+      (func $dirty (export "dirty"))
+      (func (export "chunk_invoke") (result f64)
+        (call $zero (i32.const 0) (i32.const 65536))
+        (call $zero (i32.const 65544) (i32.const 4194304))
+        (if (i32.ne (memory.size) (i32.const 64)) (then unreachable))
+        (if (i32.ne (table.size $table) (i32.const 2)) (then unreachable))
+        (if (i32.eqz (ref.is_null (table.get $table (i32.const 1)))) (then unreachable))
+        (drop (call $output (i32.const 65536) (i32.const 5)))
+        (memory.fill (i32.const 0) (i32.const 255) (i32.const 4194304))
+        (table.set $table (i32.const 1) (ref.func $dirty))
+        (drop (table.grow $table (ref.func $dirty) (i32.const 1000)))
+        (memory.fill (i32.const 4194304) (i32.const 255) (i32.mul (memory.grow (i32.const 8)) (i32.const 8192)))
+        (f64.const 0)))"#;
+    let config = Config { instances: Some(1), ..Config::default() };
+    let (_runtime, module) = load(&config, guest);
+    for _ in 0..3 {
+        let output = module.call(TestHost::default(), "f", b"{}", in_ms(5_000)).await;
+        assert_eq!(output.unwrap(), b"ready");
+    }
+}

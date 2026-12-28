@@ -186,7 +186,9 @@ impl Actor {
         let work = readiness::Work::new(stored);
         let mut engine = Engine::new()?;
         // Retained deployments compiled when they were deployed, so a remote runner loads them on first use.
-        let mut loader = crate::engine::Loader::new(&effects.executor)?;
+        // Each worker and live action runs one call at a time, and so does this thread.
+        let instances = readers + writers + actions::limit(&effects.executor, &budgets) + 1;
+        let mut loader = crate::engine::Loader::new(&effects.executor, instances)?;
         let mut versions = BTreeMap::new();
         let mut installed = Vec::new();
         let mut unready = BTreeSet::new();
