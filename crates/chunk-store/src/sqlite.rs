@@ -81,9 +81,9 @@ impl SqliteStore {
         validate_environment(environment)?;
         let (path, writer_lock) = bootstrap::acquire_writer_lock(path.as_ref())?;
         if bootstrap::version(&Connection::open(&path)?)? == 0 {
-            replication::restore(&path, environment, replication.storage())?;
+            replication::restore(&path, environment, replication.storage(), &replication.opening())?;
         }
-        let remote = replication::Remote::load(replication.storage())?;
+        let remote = replication::Remote::load(replication.storage(), &replication.opening())?;
         Self::replicated(path, writer_lock, environment, replication, &remote)
     }
 
@@ -112,9 +112,9 @@ impl SqliteStore {
         if bootstrap::version(&Connection::open(&path)?)? != 0 {
             return Err(Error::Invalid("fork target database already exists"));
         }
-        let target = replication.storage();
-        replication::fork(&path, source, environment, target, keep_jobs)?;
-        let remote = replication::Remote::load(target)?;
+        let (target, opening) = (replication.storage(), &replication.opening());
+        replication::fork(&path, source, environment, target, keep_jobs, opening)?;
+        let remote = replication::Remote::load(target, opening)?;
         let (store, replicator) = Self::replicated(path, writer_lock, environment, replication, &remote)?;
         replicator.flush()?;
         Ok((store, replicator))
@@ -136,16 +136,16 @@ impl SqliteStore {
         validate_environment(&source.environment)?;
         validate_environment(environment)?;
         let (path, writer_lock) = bootstrap::acquire_writer_lock(path.as_ref())?;
-        let target = replication.storage();
-        let stored = replication::Remote::load(target)?.source().is_some();
+        let (target, opening) = (replication.storage(), &replication.opening());
+        let stored = replication::Remote::load(target, opening)?.source().is_some();
         if bootstrap::version(&Connection::open(&path)?)? == 0 {
             if stored {
-                replication::restore(&path, environment, target)?;
+                replication::restore(&path, environment, target, opening)?;
             } else {
-                replication::fork(&path, source, environment, target, false)?;
+                replication::fork(&path, source, environment, target, false, opening)?;
             }
         }
-        let remote = replication::Remote::load(target)?;
+        let remote = replication::Remote::load(target, opening)?;
         let (store, replicator) = Self::replicated(path, writer_lock, environment, replication, &remote)?;
         if !stored {
             replicator.flush()?;

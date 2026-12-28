@@ -20,6 +20,8 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+/// How long a service has to become ready, or to transfer more of the log it opens: restoring one takes as long as its
+/// size and the object storage need.
 const STARTUP: Duration = Duration::from_secs(30);
 /// How long a stopped managed core spends shipping its last log lines and usage.
 const FINAL_SHIPMENT: Duration = Duration::from_secs(5);
@@ -97,7 +99,8 @@ fn function_runner() -> io::Result<chunk_backend::Executor> {
 /// on machines management provides, and a core that management fences stops.
 /// # Errors
 /// Reports startup errors, a service that stopped on its own, a fenced core, and shutdown errors, including a replicated
-/// log whose final flush failed. A managed core stopped before management answered reports that too.
+/// log whose final flush failed. A core stopped while it restores its log ends without one, as nothing was written yet.
+/// A managed core stopped before management answered reports that too.
 pub async fn run(config: Config, stop: CancellationToken) -> io::Result<()> {
     run_core(*config.core, config.management, stop, RELEASE_TIMEOUT).await
 }
@@ -120,7 +123,20 @@ async fn run_core(
     };
     let lease = watch::Sender::new(managed::Lease::Waiting);
     let launcher = Arc::new(managed::ManagementLauncher::new(management.client(), lease.subscribe()));
-    let core = Core::start_with_launcher(config, RunnerConfig::new(launcher.clone())).await?;
+    let opening = config.replication.as_ref().map(chunk_store::Replication::opening).unwrap_or_default();
+    let mut starting = Box::pin(Core::start_with_launcher(config, RunnerConfig::new(launcher.clone())));
+    let core = tokio::select! {
+        core = &mut starting => core?,
+        () = stop.cancelled() => {
+            opening.cancel();
+            let core = starting.await;
+            if core.is_err() && opening.interrupted() {
+                tracing::info!("stopped while restoring the log; the next start restores it");
+                return Ok(());
+            }
+            core?
+        }
+    };
     let managed = managed::Managed::new(&management, lease, registration, &state, &core);
     let stopping = managed.stopping();
     let renewer = managed.renewer();
@@ -175,6 +191,24 @@ async fn run_core(
     failure.and(result)
 }
 
+/// Waits for `started` until `limit` passes in which `opening` transferred nothing.
+async fn while_advancing<T>(
+    limit: Duration,
+    opening: &chunk_store::Opening,
+    started: impl Future<Output = T>,
+) -> Result<T, tokio::time::error::Elapsed> {
+    tokio::pin!(started);
+    loop {
+        let steps = opening.steps();
+        let waited = tokio::time::timeout(limit, &mut started).await;
+        let reached = opening.steps();
+        if waited.is_ok() || reached == steps {
+            return waited;
+        }
+        tracing::info!(steps = reached, "still opening the log from object storage");
+    }
+}
+
 /// A service task and the token that stops it.
 struct Running {
     stop: CancellationToken,
@@ -182,9 +216,15 @@ struct Running {
 }
 
 impl Running {
-    /// Waits for the service in `slot` to report readiness, emptying `slot` if it stops first.
-    async fn ready<T>(slot: &mut Option<Self>, started: oneshot::Receiver<T>, name: &str) -> io::Result<T> {
-        match tokio::time::timeout(STARTUP, started).await {
+    /// Waits for the service in `slot` to report readiness, emptying `slot` if it stops first. Fails once `opening`
+    /// made no progress for [`STARTUP`].
+    async fn ready<T>(
+        slot: &mut Option<Self>,
+        started: oneshot::Receiver<T>,
+        name: &str,
+        opening: &chunk_store::Opening,
+    ) -> io::Result<T> {
+        match while_advancing(STARTUP, opening, started).await {
             Ok(Ok(ready)) => return Ok(ready),
             Ok(Err(_)) => {}
             Err(_) => {

@@ -23,6 +23,9 @@ pub(super) struct Uploader {
     shared: Arc<Shared>,
     /// Whether this epoch has a snapshot in storage.
     based: bool,
+    /// The last sequence this epoch's objects contain, including uploads whose ownership check failed. Segments start
+    /// after it, so none reaches back before a snapshot, where a restore doesn't look.
+    stored: u64,
     /// Segments and their bytes uploaded since this epoch's latest snapshot.
     segments: usize,
     bytes: u64,
@@ -64,6 +67,7 @@ impl Uploader {
             epoch,
             shared,
             based: remote.base(epoch).is_some(),
+            stored,
             segments,
             bytes,
             prune_due: false,
@@ -175,25 +179,24 @@ impl Uploader {
         {
             return self.snapshot();
         }
-        let mut uploaded = self.shared.uploaded();
-        while uploaded < target {
-            let entries = self.read(uploaded, target)?;
+        while self.stored < target {
+            let entries = self.read(self.stored, target)?;
             // A missing entry means writes made without the log; only a snapshot carries them.
-            if !entries.iter().zip(uploaded + 1..).all(|((sequence, _), expected)| *sequence == expected)
+            if !entries.iter().zip(self.stored + 1..).all(|((sequence, _), expected)| *sequence == expected)
                 || entries.is_empty()
             {
                 return self.snapshot();
             }
-            let last = entries.last().map_or(uploaded, |(sequence, _)| *sequence);
+            let last = entries.last().map_or(self.stored, |(sequence, _)| *sequence);
             let segment = segment::encode(self.epoch, entries.iter().map(|(_, entry)| entry.as_slice()))?;
             let size = segment.len() as u64;
             self.pace(segment.len());
-            self.replication.storage.put(&segment::segment_key(self.epoch, uploaded + 1, last), segment)?;
+            self.replication.storage.put(&segment::segment_key(self.epoch, self.stored + 1, last), segment)?;
             self.segments += 1;
             self.bytes += size;
-            uploaded = last;
+            self.stored = last;
         }
-        Ok(uploaded)
+        Ok(self.stored)
     }
 
     /// Reads entries after `after`, stopping at `through` or about one segment.
@@ -219,6 +222,7 @@ impl Uploader {
         let _ = fs::remove_file(&copy);
         let sequence = result?;
         self.based = true;
+        self.stored = sequence;
         self.segments = 0;
         self.bytes = 0;
         self.prune_due = true;
@@ -262,6 +266,7 @@ impl Uploader {
             match (&mut file).take(part_bytes as u64).read_to_end(&mut part) {
                 Ok(0) => None,
                 Ok(read) => {
+                    self.replication.opening.step();
                     self.pace(read);
                     Some(Ok(part))
                 }

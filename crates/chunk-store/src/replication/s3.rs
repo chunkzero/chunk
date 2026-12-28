@@ -1,11 +1,12 @@
 use std::{
+    collections::BTreeSet,
     fmt, io,
     sync::{Arc, PoisonError, RwLock},
 };
 
-use futures_util::TryStreamExt;
+use futures_util::{StreamExt, TryStreamExt, stream::BoxStream};
 use object_store::{
-    CredentialProvider, ObjectStore, ObjectStoreExt, PutMode, PutOptions, PutPayload,
+    CredentialProvider, GetOptions, ObjectMeta, ObjectStore, ObjectStoreExt, PutMode, PutOptions, PutPayload,
     aws::{AmazonS3Builder, AwsCredential},
     path::Path,
     prefix::PrefixStore,
@@ -14,8 +15,9 @@ use object_store::{
 use super::{Listed, ObjectStorage};
 use crate::{Error, Result};
 
-/// How much of a streamed object [`S3::get_into`] collects before each write.
-const READ_BATCH_BYTES: usize = 1 << 20;
+/// How much of an object each request of [`S3::get_into`] downloads, and how many requests run at once.
+const RANGE_BYTES: u64 = 1 << 20;
+const RANGES: usize = 8;
 
 /// Where an S3-compatible bucket keeps the log.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -149,6 +151,19 @@ impl S3 {
         });
         receiver.recv().map_err(io::Error::other)?.map_err(|error| sanitized(operation, key, &error))
     }
+
+    fn collect(
+        &self,
+        prefix: &str,
+        objects: BoxStream<'static, object_store::Result<ObjectMeta>>,
+    ) -> io::Result<Vec<Listed>> {
+        let listed = objects.map_ok(|object| Listed {
+            key: object.location.to_string(),
+            size: object.size,
+            modified: object.last_modified.into(),
+        });
+        self.run("list", prefix, listed.try_collect())
+    }
 }
 
 /// Describes a failed request by its operation, key, HTTP status, S3 error code and, when no response came, local I/O
@@ -226,40 +241,51 @@ impl ObjectStorage for S3 {
         self.run("get", key, async move { store.get(&path).await?.bytes().await }).map(Vec::from)
     }
 
-    /// Streams the body, holding about [`READ_BATCH_BYTES`] at a time.
+    /// Downloads the object in ranges, [`RANGES`] at a time, each with its own timeout and retries. A download as one
+    /// request would fail for good once it outlasts them.
     fn get_into(&self, key: &str, writer: &mut dyn io::Write) -> io::Result<()> {
         let (store, path) = (self.store.clone(), Path::from(key));
-        let mut body = Some(self.run("get", key, async move { Ok(store.get(&path).await?.into_stream()) })?);
-        while let Some(mut stream) = body {
-            let (rest, batch) = self.run("get", key, async move {
-                let mut batch = Vec::new();
-                while batch.len() < READ_BATCH_BYTES {
-                    let Some(chunk) = stream.try_next().await? else {
-                        return Ok((None, batch));
-                    };
-                    batch.extend_from_slice(&chunk);
-                }
-                Ok((Some(stream), batch))
+        let first = GetOptions { range: Some((0..RANGE_BYTES).into()), ..GetOptions::default() };
+        let (meta, bytes) = self.run("get", key, async move {
+            let result = store.get_opts(&path, first).await?;
+            Ok((result.meta.clone(), result.bytes().await?))
+        })?;
+        writer.write_all(&bytes)?;
+        let (store, path, size) = (self.store.clone(), Path::from(key), meta.size);
+        // Ranges of an object replaced meanwhile must not mix with the first one's.
+        let options = GetOptions { if_match: meta.e_tag, ..GetOptions::default() };
+        let mut ranges = futures_util::stream::iter(1..size.div_ceil(RANGE_BYTES))
+            .map(move |index| {
+                let range = index * RANGE_BYTES..size.min((index + 1) * RANGE_BYTES);
+                let (store, path) = (store.clone(), path.clone());
+                let options = GetOptions { range: Some(range.into()), ..options.clone() };
+                async move { store.get_opts(&path, options).await?.bytes().await }
+            })
+            .buffered(RANGES)
+            .boxed();
+        loop {
+            let (rest, bytes) = self.run("get", key, async move {
+                let bytes = ranges.try_next().await?;
+                Ok((ranges, bytes))
             })?;
-            writer.write_all(&batch)?;
-            body = rest;
+            let Some(bytes) = bytes else { return Ok(()) };
+            writer.write_all(&bytes)?;
+            ranges = rest;
         }
-        Ok(())
     }
 
     fn list(&self, prefix: &str) -> io::Result<Vec<Listed>> {
+        self.collect(prefix, self.store.list(Some(&Path::from(prefix))))
+    }
+
+    fn list_after(&self, prefix: &str, after: &str) -> io::Result<Vec<Listed>> {
+        self.collect(prefix, self.store.list_with_offset(Some(&Path::from(prefix)), &Path::from(after)))
+    }
+
+    fn directories(&self, prefix: &str) -> io::Result<BTreeSet<String>> {
         let (store, path) = (self.store.clone(), Path::from(prefix));
-        self.run("list", prefix, async move {
-            store
-                .list(Some(&path))
-                .map_ok(|object| Listed {
-                    key: object.location.to_string(),
-                    size: object.size,
-                    modified: object.last_modified.into(),
-                })
-                .try_collect()
-                .await
-        })
+        let listed = self.run("list", prefix, async move { store.list_with_delimiter(Some(&path)).await })?;
+        Ok(listed.common_prefixes.iter().filter_map(|path| Some(path.filename()?.to_owned())).collect())
     }
 
     fn delete(&self, key: &str) -> io::Result<()> {

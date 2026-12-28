@@ -165,6 +165,7 @@ impl Core {
     async fn start_backend(&mut self, config: &CoreConfig) -> io::Result<()> {
         let stop = CancellationToken::new();
         let (ready, started) = oneshot::channel();
+        let opening = config.replication.as_ref().map(chunk_store::Replication::opening).unwrap_or_default();
         let backend = chunk_backend::server::Config {
             bundle: config.bundle.clone(),
             environment: config.environment.clone(),
@@ -179,7 +180,7 @@ impl Core {
         };
         self.backend =
             Some(Running { task: tokio::spawn(chunk_backend::server::run(backend, ready, stop.clone())), stop });
-        let ready = Running::ready(&mut self.backend, started, "backend").await?;
+        let ready = Running::ready(&mut self.backend, started, "backend", &opening).await?;
         self.handle = Some(ready.backend);
         self.replication = ready.replication;
         Ok(())
@@ -329,7 +330,7 @@ impl Core {
         };
         self.control =
             Some(Running { task: tokio::spawn(chunk_control::server::run(control, ready, stop.clone())), stop });
-        let ready = Running::ready(&mut self.control, started, "control").await?;
+        let ready = Running::ready(&mut self.control, started, "control", &chunk_store::Opening::default()).await?;
         let token = config.environment_token.as_deref();
         self.issuer = Some(sync::Issuer::new(&config.environment, token, &ready.connection.token));
         self.authority = Some(ready);

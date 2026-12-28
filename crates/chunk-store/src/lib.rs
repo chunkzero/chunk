@@ -67,7 +67,7 @@ pub use model::{
     RetryContext, Revision, Write,
 };
 pub use replication::{
-    ForkSource, Listed, ObjectStorage, Replication, ReplicationProgress, Replicator, S3Bucket, S3Credentials,
+    ForkSource, Listed, ObjectStorage, Opening, Replication, ReplicationProgress, Replicator, S3Bucket, S3Credentials,
     SnapshotId,
 };
 pub use snapshot::{Snapshot, SnapshotReader};
@@ -301,6 +301,8 @@ pub enum Error {
     StaleReplica,
     #[error("replication: {0}")]
     Replication(String),
+    #[error("restore stopped before it finished")]
+    Interrupted,
     #[error("another store claimed a newer epoch of this environment; stop serving it")]
     Fenced,
     #[error("write rolled back: {0}")]

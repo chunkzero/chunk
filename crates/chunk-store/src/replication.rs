@@ -17,8 +17,9 @@
 //! whenever the local log has a gap (writes made without replication)
 //! or after `snapshot_segments` segments or `snapshot_bytes`
 //! bytes of segments. Restore takes the newest epoch's latest snapshot, replays
-//! its later segments and continues under the next unused epoch. A writer
-//! checks for the next epoch's claim before and after each upload, on every
+//! its later segments and continues under the next unused epoch. Opening a store
+//! lists only what a restore needs, not the superseded objects kept beside it. A
+//! writer checks for the next epoch's claim before and after each upload, on every
 //! flush and every `fence_interval` while idle; once it exists, the writer is
 //! fenced and its commits and flushes fail. A fork rebuilds the state of
 //! another prefix, either its latest or one [`SnapshotId`] alone, and continues
@@ -29,6 +30,7 @@
 //! Claims stay, so epochs are never reused.
 
 use std::{
+    collections::BTreeSet,
     fmt, io,
     path::{Path, PathBuf},
     str::FromStr,
@@ -39,12 +41,14 @@ use std::{
 
 use crate::{Error, Result};
 
+mod opening;
 mod prune;
 mod restore;
 mod s3;
 mod segment;
 mod uploader;
 
+pub use opening::Opening;
 pub(crate) use restore::{Remote, fork, restore};
 pub use s3::{S3Bucket, S3Credentials};
 pub(crate) use segment::Entry;
@@ -86,6 +90,26 @@ pub trait ObjectStorage: Send + Sync {
     /// # Errors
     /// Reports transport or storage failures.
     fn list(&self, prefix: &str) -> io::Result<Vec<Listed>>;
+
+    /// Lists every object below the `prefix` directory whose key sorts after `after`. Storage that can start a listing
+    /// there never lists the objects before it.
+    /// # Errors
+    /// Reports transport or storage failures.
+    fn list_after(&self, prefix: &str, after: &str) -> io::Result<Vec<Listed>> {
+        let mut listed = self.list(prefix)?;
+        listed.retain(|object| object.key.as_str() > after);
+        Ok(listed)
+    }
+
+    /// The names of the directories directly below the `prefix` directory. Storage that can group a listing by
+    /// directory never lists the objects in them.
+    /// # Errors
+    /// Reports transport or storage failures.
+    fn directories(&self, prefix: &str) -> io::Result<BTreeSet<String>> {
+        let listed = self.list(prefix)?;
+        let below = listed.iter().filter_map(|object| object.key.strip_prefix(prefix)?.strip_prefix('/'));
+        Ok(below.filter_map(|key| Some(key.split_once('/')?.0.to_owned())).collect())
+    }
 
     /// Deletes `key`, succeeding when it is already absent.
     /// # Errors
@@ -152,6 +176,7 @@ pub struct Replication {
     upload_rate: Option<u64>,
     /// Log bytes not yet uploaded past which the store reports it [lags](ReplicationProgress::lagging).
     lag_limit: u64,
+    opening: Opening,
 }
 
 impl Replication {
@@ -172,6 +197,7 @@ impl Replication {
             part_bytes: 8 * 1024 * 1024,
             upload_rate: None,
             lag_limit: 256 * 1024 * 1024,
+            opening: Opening::default(),
         }
     }
 
@@ -219,6 +245,12 @@ impl Replication {
     /// Rejects invalid settings.
     pub fn s3(bucket: &S3Bucket, credentials: S3Credentials) -> Result<Self> {
         Ok(Self::new(Arc::new(s3::S3::new(bucket, credentials)?)))
+    }
+
+    /// Follows a store while it opens with this replication or a clone of it.
+    #[must_use]
+    pub fn opening(&self) -> Opening {
+        self.opening.clone()
     }
 
     pub(crate) fn storage(&self) -> &dyn ObjectStorage {

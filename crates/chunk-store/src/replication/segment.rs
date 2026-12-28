@@ -124,6 +124,16 @@ pub(crate) fn epoch_key(epoch: u64) -> String {
     format!("epochs/{epoch:020}")
 }
 
+/// The directory holding every snapshot of `epoch`.
+pub(crate) fn snapshots_key(epoch: u64) -> String {
+    format!("{}/snapshots", epoch_key(epoch))
+}
+
+/// The directory holding every segment of `epoch`.
+pub(crate) fn segments_key(epoch: u64) -> String {
+    format!("{}/segments", epoch_key(epoch))
+}
+
 pub(crate) fn segment_key(epoch: u64, first: u64, last: u64) -> String {
     format!("epochs/{epoch:020}/segments/{first:020}-{last:020}.log")
 }
