@@ -88,6 +88,11 @@ pub trait Host: Send + Sync {
     fn unresolved(&self, _id: &str) -> bool {
         false
     }
+    /// Whether a runtime may outlive the control that launched it and re-attach to the next one. Otherwise control
+    /// releases every runtime an earlier one launched as it opens, rather than wait for it.
+    fn survives(&self) -> bool {
+        true
+    }
     /// Hosts whose launch may still run a JVM this host does not own, such as one launched before control restarted.
     /// # Errors
     /// Reports launch records that cannot be listed.

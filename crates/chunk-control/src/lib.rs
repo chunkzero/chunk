@@ -282,7 +282,7 @@ impl Control {
         let mut surviving: BTreeSet<_> = authority.read()?.hosts.keys().cloned().collect();
         surviving.extend(host.unowned()?);
         surviving.retain(|id| !host.stopped(id));
-        Ok(Arc::new(Self {
+        let control = Arc::new(Self {
             recovery: recovery::Recovery::new(surviving),
             config,
             host,
@@ -297,7 +297,11 @@ impl Control {
             logins: std::sync::atomic::AtomicU64::new(0),
             backoff: pools::Backoff::default(),
             startup_caches: caches::StartupCaches::default(),
-        }))
+        });
+        if !control.host.survives() {
+            control.release_launched()?;
+        }
+        Ok(control)
     }
 
     fn state(&self) -> Result<Arc<State>> {

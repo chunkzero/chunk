@@ -2,7 +2,7 @@
 //! and sessions remain owned. Until every surviving JVM's deliveries are fenced and the sessions the log lost are
 //! finished, or its host confirms it stopped, new claims are refused as busy, so a player a JVM still serves without a
 //! claim in the log cannot gain a second owner. No timeout reopens admission: an unreachable JVM may still be serving
-//! players.
+//! players. A host whose JVMs end with control has none to wait for, so control releases them as it opens.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -210,6 +210,18 @@ impl Control {
             let request =
                 ShutdownNodeRequest { operation_id: operation.clone(), host_id: id.into(), timeout_seconds: 0 };
             retire_host(state, operation, request.encode_to_vec(), 0, true, |_| Ok(id.into()))
+        })
+    }
+
+    /// Releases every host an earlier control launched, whose JVM ended with it, so recovery waits only for the host to
+    /// confirm that. Waiting for it to re-attach would hold new claims until its launch fails or its drain ends.
+    pub(crate) fn release_launched(&self) -> Result<()> {
+        self.update(|state| {
+            let launched = state.hosts.iter().filter(|(_, host)| host.admitted).map(|(id, _)| id.clone());
+            for id in launched.collect::<Vec<_>>() {
+                crate::capacity::stop(state, &id, Some("its JVM ended with the control that launched it".into()));
+            }
+            Ok(())
         })
     }
 

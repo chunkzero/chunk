@@ -112,6 +112,11 @@ impl Launcher for ManagementLauncher {
         }
     }
 
+    /// Management releases every machine of a core once another attaches.
+    fn survives(&self) -> bool {
+        false
+    }
+
     async fn release(&self, id: &str) -> io::Result<bool> {
         let mut rejected = None;
         loop {

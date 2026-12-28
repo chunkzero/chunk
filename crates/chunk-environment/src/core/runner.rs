@@ -60,6 +60,11 @@ pub trait Launcher: Send + Sync {
     async fn launched(&self) -> io::Result<BTreeSet<String>> {
         Ok(BTreeSet::new())
     }
+    /// Whether a machine keeps running once the core that launched it ended, so its JVM may re-attach to the next one.
+    /// Otherwise core releases every machine an earlier core launched as it starts.
+    fn survives(&self) -> bool {
+        true
+    }
 }
 
 /// What a launcher needs to start a host's machine.
@@ -503,6 +508,10 @@ impl Host for RunnerHost {
         let Ok(hosts) = self.hosts() else { return true };
         let owned = hosts.runners.get(id).is_some_and(Runner::attached) || hosts.stopped.contains(id);
         !owned && control.launch(id).is_some()
+    }
+
+    fn survives(&self) -> bool {
+        self.config.launcher.survives()
     }
 
     fn unowned(&self) -> Result<BTreeSet<String>> {

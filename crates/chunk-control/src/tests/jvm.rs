@@ -191,6 +191,8 @@ pub(super) struct FakeHost {
     pub(super) starting: AtomicBool,
     /// Lost its process handles, as a host restarted with control does, until the JVM re-attaches.
     pub(super) forgotten: AtomicBool,
+    /// Runs JVMs that end with the control that launched them.
+    pub(super) ephemeral: AtomicBool,
     /// Runs once when a forgotten host is asked for its connection, after answering none.
     pub(super) missed: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Runs once when an adoption has published its process, before the adoption returns.
@@ -212,6 +214,7 @@ impl FakeHost {
             lingering: Mutex::default(),
             starting: AtomicBool::new(false),
             forgotten: AtomicBool::new(false),
+            ephemeral: AtomicBool::new(false),
             missed: Mutex::default(),
             adopted: Mutex::default(),
             deployments: Mutex::default(),
@@ -299,6 +302,10 @@ impl FakeHost {
 
 #[tonic::async_trait]
 impl Host for FakeHost {
+    fn survives(&self) -> bool {
+        !self.ephemeral.load(Ordering::Acquire)
+    }
+
     fn connection(&self, id: &str) -> Option<RuntimeConnection> {
         if self.forgotten.load(Ordering::Acquire) {
             let missed = self.missed.lock().unwrap().take();
