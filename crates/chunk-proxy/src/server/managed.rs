@@ -559,6 +559,16 @@ async fn reconnect(platform: &Platform, login: &Claim) -> io::Result<Reconnect> 
     }
 }
 
+/// Whether `error` says that core stopped or can't be reached, as while an upgrade replaces it. A call that timed out
+/// has waited long enough.
+fn restarting(error: &io::Error) -> bool {
+    let unreachable = |status: &tonic::Status| {
+        matches!(status.code(), tonic::Code::Unavailable | tonic::Code::Unknown | tonic::Code::Cancelled)
+    };
+    moves::rpc_error(error).is_some_and(unreachable)
+        || failure(error).is_some_and(|failure| matches!(failure.code(), Code::Unavailable | Code::Stopped))
+}
+
 fn login_claim(player: PlayerIdentity, connection_id: String) -> Claim {
     Claim { operation_id: uuid::Uuid::new_v4().to_string(), connection_id, player, ..Claim::default() }
 }
@@ -598,16 +608,6 @@ async fn activate(guard: &ClaimGuard) -> io::Result<bool> {
         }
         sleep(Duration::from_millis(250)).await;
     }
-}
-
-/// Whether `error` says that core stopped or can't be reached, as while an upgrade replaces it. A call that timed out
-/// has waited long enough.
-fn restarting(error: &io::Error) -> bool {
-    let unreachable = |status: &tonic::Status| {
-        matches!(status.code(), tonic::Code::Unavailable | tonic::Code::Unknown | tonic::Code::Cancelled)
-    };
-    moves::rpc_error(error).is_some_and(unreachable)
-        || failure(error).is_some_and(|failure| matches!(failure.code(), Code::Unavailable | Code::Stopped))
 }
 
 async fn withdraw(source: &ClaimGuard, handoff: bool) -> io::Result<()> {
