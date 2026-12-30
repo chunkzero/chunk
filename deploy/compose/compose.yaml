@@ -64,22 +64,46 @@ services:
       interval: 5s
       retries: 20
 
-  gateway:
-    image: ${CHUNK_IMAGE_REGISTRY:-ghcr.io/chunkzero}/chunk-gateway:${CHUNK_VERSION:?set it in .env}
+  # Owns the player port. Both gateways listen in its network, so an upgrade starts the new one before the old one's
+  # players have left.
+  player-port:
+    image: registry.k8s.io/pause:3.10
     restart: unless-stopped
-    depends_on:
-      management:
-        condition: service_healthy
-    environment:
-      CHUNK_MANAGEMENT_URL: http://management:8080
-      CHUNK_GATEWAY_TOKEN: ${CHUNK_GATEWAY_TOKEN:?set it in .env; see .env.example}
-      # Stable across restarts, so cores keep recognizing the gateway that holds their players.
-      CHUNK_GATEWAY_ID: gateway-1
-      CHUNK_BIND: 0.0.0.0:25565
     ports:
       # IPv4 only: Docker's userland proxy would hide IPv6 players' addresses behind the bridge.
       - ${CHUNK_PLAYER_BIND:-0.0.0.0}:${CHUNK_PLAYER_PORT:-25565}:25565
     networks: [chunk]
+
+  # One gateway serves, the one COMPOSE_PROFILES names; `chunk server upgrade` alternates between the two.
+  gateway-a: &gateway
+    profiles: [gateway-a]
+    image: ${CHUNK_IMAGE_REGISTRY:-ghcr.io/chunkzero}/chunk-gateway:${CHUNK_VERSION:?set it in .env}
+    restart: unless-stopped
+    network_mode: service:player-port
+    depends_on:
+      management:
+        condition: service_healthy
+      player-port:
+        condition: service_started
+    environment: &gateway-environment
+      CHUNK_MANAGEMENT_URL: http://management:8080
+      CHUNK_GATEWAY_TOKEN: ${CHUNK_GATEWAY_TOKEN:?set it in .env; see .env.example}
+      # Stable across restarts, so cores keep recognizing the gateway that holds their players.
+      CHUNK_GATEWAY_ID: gateway-a
+      CHUNK_BIND: 0.0.0.0:25565
+      CHUNK_HEALTH_BIND: 127.0.0.1:8081
+    healthcheck:
+      test: [CMD, /usr/local/bin/chunk-gateway, ready]
+      interval: 2s
+      retries: 30
+
+  gateway-b:
+    <<: *gateway
+    profiles: [gateway-b]
+    environment:
+      <<: *gateway-environment
+      CHUNK_GATEWAY_ID: gateway-b
+      CHUNK_HEALTH_BIND: 127.0.0.1:8082
 
   # Dumps the database once a day, UTC, keeping 14 days.
   backup:

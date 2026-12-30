@@ -67,7 +67,7 @@ services:
   management:
     environment:
       CHUNK_MACHINE_SUSPEND_AFTER_SECONDS: "{SUSPEND_AFTER_SECONDS}"
-  gateway:
+  gateway-a:
     environment:
       CHUNK_OFFLINE_LOGINS: "1"
 """
@@ -313,6 +313,7 @@ class Smoke:
             'CHUNK_GATEWAY_DOMAIN': 'localhost',
             'CHUNK_IMAGE_REGISTRY': 'localhost',
             'CHUNK_VERSION': TAG,
+            'COMPOSE_PROFILES': 'gateway-a',
         }
         self.env_file.write_text(''.join(f'{name}={value}\n' for name, value in settings.items()))
         self.override.write_text(OVERRIDE)

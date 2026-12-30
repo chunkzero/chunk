@@ -11,6 +11,8 @@ mod migration;
 mod nodes;
 mod platform;
 mod players;
+#[cfg(target_os = "linux")]
+mod server;
 
 /// Compiling a backend allocates and frees hundreds of megabytes, most of which glibc keeps. jemalloc's background
 /// threads return it. Only x86-64 has one page size: on Arm, jemalloc aborts when the kernel's pages are larger than the
@@ -59,6 +61,10 @@ enum Command {
     Migrate(migration::Options),
     #[command(flatten)]
     Platform(platform::Command),
+    /// Install or upgrade a self-hosted platform on this machine.
+    #[cfg(target_os = "linux")]
+    #[command(subcommand)]
+    Server(server::Command),
     /// Move players or drain runtimes.
     Players(players::Options),
     /// Inspect nodes and request shutdown.
@@ -110,6 +116,8 @@ async fn run(cli: Cli) -> io::Result<()> {
             tokio::task::spawn_blocking(move || migration::run(options)).await.map_err(io::Error::other)?
         }
         Command::Platform(command) => platform::run(command).await,
+        #[cfg(target_os = "linux")]
+        Command::Server(command) => server::run(command).await,
         Command::Players(options) => players::run(options).await,
         Command::Nodes(options) => nodes::run(options).await,
     }
