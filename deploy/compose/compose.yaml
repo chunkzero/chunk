@@ -19,7 +19,7 @@ services:
       retries: 20
 
   management:
-    image: ${CHUNK_MANAGEMENT_IMAGE:-chunk-management:0.1.0}
+    image: ${CHUNK_IMAGE_REGISTRY:-ghcr.io/chunkzero}/chunk-management:${CHUNK_VERSION:?set it in .env}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -32,8 +32,9 @@ services:
       CHUNK_PUBLIC_URL: ${CHUNK_PUBLIC_URL:-http://localhost:8080}
       CHUNK_GATEWAY_DOMAIN: ${CHUNK_GATEWAY_DOMAIN:-localhost}
       CHUNK_GATEWAY_PORT: ${CHUNK_PLAYER_PORT:-25565}
-      CHUNK_ENVIRONMENT_IMAGE: ${CHUNK_ENVIRONMENT_IMAGE:-chunk-environment:0.1.0}
-      CHUNK_JVM_IMAGE: ${CHUNK_JVM_IMAGE:-chunk-jvm:{java}}
+      CHUNK_ENVIRONMENT_IMAGE:
+        ${CHUNK_IMAGE_REGISTRY:-ghcr.io/chunkzero}/chunk-environment:${CHUNK_VERSION:?set it in .env}
+      CHUNK_JVM_IMAGE: ${CHUNK_IMAGE_REGISTRY:-ghcr.io/chunkzero}/chunk-jvm:${CHUNK_VERSION:?set it in .env}-java{java}
       # One cell runs every environment's core; its awake cores' memory limits share all but 256 MiB of it.
       CHUNK_CELL_MEMORY_MIB: ${CHUNK_CELL_MEMORY_MIB:-4096}
       # What each environment's core may use of the cell.
@@ -61,7 +62,7 @@ services:
       retries: 20
 
   gateway:
-    image: ${CHUNK_GATEWAY_IMAGE:-chunk-gateway:0.1.0}
+    image: ${CHUNK_IMAGE_REGISTRY:-ghcr.io/chunkzero}/chunk-gateway:${CHUNK_VERSION:?set it in .env}
     restart: unless-stopped
     depends_on:
       management:

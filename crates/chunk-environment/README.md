@@ -92,11 +92,12 @@ SIGTERM or SIGINT stops control and its JVMs, then the backend.
 
 ## Container image
 
-`just image` builds `chunk-environment:<workspace version>` from `Dockerfile` with Podman or Docker. The image runs as a
-non-root user, sets `CHUNK_STATE=/data` on a volume, and exposes core's port as management binds it, 7070. Its default
-command is `chunk-environment`, which management starts for core machines; see
-[`deploy/compose`](../../deploy/compose/README.md). With `/usr/local/bin/chunk-runner` as the command, the same image
-runs a [function runner](../chunk-runner/README.md) on port 25570.
+Each release publishes `ghcr.io/chunkzero/chunk-environment:<version>`; `just image` builds
+`localhost/chunk-environment:<workspace version>` from `Dockerfile` with Podman or Docker. The image runs as a non-root
+user, sets `CHUNK_STATE=/data` on a volume, and exposes core's port as management binds it, 7070. Its default command is
+`chunk-environment`, which management starts for core machines; see [`deploy/compose`](../../deploy/compose/README.md).
+With `/usr/local/bin/chunk-runner` as the command, the same image runs a [function runner](../chunk-runner/README.md) on
+port 25570.
 
 ## Testing
 

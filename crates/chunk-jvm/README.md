@@ -79,10 +79,11 @@ Any exit other than the JVM's prints one JSON line on stderr: `{"level":"error",
 
 ## Image
 
-`just jvm-image` builds `chunk-jvm:25` from `crates/chunk-jvm/Dockerfile`; `just jvm-image <java>` builds on another
-Java version. The image is `eclipse-temurin:<java>-jre` with the runner as its entrypoint, so the runner is PID 1. It
-runs as uid 65532 and keeps its cache in the `/var/cache/chunk` volume. Management picks the image for each release's
-Java version through `CHUNK_JVM_IMAGE`.
+Each release publishes `ghcr.io/chunkzero/chunk-jvm:<version>-java25`. `just jvm-image` builds
+`localhost/chunk-jvm:<workspace version>-java25` from `crates/chunk-jvm/Dockerfile`; `just jvm-image <java>` builds on
+another Java version. The image is `eclipse-temurin:<java>-jre` with the runner as its entrypoint, so the runner is
+PID 1. It runs as uid 65532 and keeps its cache in the `/var/cache/chunk` volume. Management picks the image for each
+release's Java version through `CHUNK_JVM_IMAGE`.
 
 ## Testing
 

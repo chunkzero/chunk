@@ -4,4 +4,8 @@
 !rust-toolchain.toml
 !crates/
 !proto/
+!LICENSE.md
+!licenses/crates/
+!licenses/referenced/
+!scripts/rust-notices.py
 **/target/

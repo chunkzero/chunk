@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Print the third-party notices for the shipped `chunk` binary, or refresh the upstream texts they vendor.
+"""Print the third-party notices for shipped binaries, or refresh the upstream texts they vendor.
 
-The notices carry every license, copyright and NOTICE file in the source of each crate `chunk` links, plus the
-license notices in its source file comments and the licenses of third-party code it embeds. Crates published without
-any license file use the upstream text vendored at licenses/crates/<name>-<version>.txt, and license texts that source
-notices or embedded code refer to are vendored under licenses/referenced. `--vendor` refreshes all vendored texts from
-upstream; printing works offline from the local Cargo registry.
+The notices cover the `chunk` CLI unless `--package` names others, which may link only crates the CLI links too. They
+carry every license, copyright and NOTICE file in the source of each crate the binaries link, plus the license notices
+in its source file comments and the licenses of third-party code it embeds. Crates published without any license file
+use the upstream text vendored at licenses/crates/<name>-<version>.txt, and license texts that source notices or
+embedded code refer to are vendored under licenses/referenced. `--vendor` refreshes all vendored texts from upstream;
+printing works offline from the local Cargo registry.
 """
 
 import argparse
@@ -23,6 +24,7 @@ import tomllib
 import urllib.request
 
 REPOSITORY = Path(__file__).resolve().parent.parent
+CLI = "chunk-cli"
 RELEASE_TARGETS = (
     "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-msvc",
 )
@@ -49,7 +51,7 @@ EXCLUDED = {
     # Vendored build tooling, tests and the openssl command, none of which libssl or libcrypto link.
     "openssl-src": ["openssl/external/*", "openssl/test/*", "openssl/apps/*", "openssl/demos/*"],
 }
-# Build dependencies whose sources a build script compiles into `chunk`.
+# Build dependencies whose sources a build script compiles into the binaries.
 LINKED_BUILD_CRATES = {"openssl-src"}
 RULE = "=" * 80
 
@@ -134,12 +136,12 @@ def cargo(*args):
                           text=True).stdout
 
 
-def shipped_crates(*targets):
-    """Registry packages compiled into `chunk` for any of the targets, excluding build and dev dependencies other than
-    LINKED_BUILD_CRATES."""
+def shipped_crates(binaries, *targets):
+    """Registry packages the binaries' packages compile in for any of the targets, excluding build and dev dependencies
+    other than LINKED_BUILD_CRATES."""
     def tree(edges):
-        output = cargo("tree", "-p", "chunk-cli", "-e", edges, *(f"--target={target}" for target in targets),
-                       "--prefix", "none", "-f", "{p}")
+        output = cargo("tree", *(f"--package={binary}" for binary in binaries), "-e", edges,
+                       *(f"--target={target}" for target in targets), "--prefix", "none", "-f", "{p}")
         return {match.groups() for match in map(re.compile(r"(\S+) v(\S+)").match, output.splitlines()) if match}
     linked = tree("normal") | {crate for crate in tree("normal,build") if crate[0] in LINKED_BUILD_CRATES}
     packages = json.loads(cargo("metadata", "--format-version", "1"))["packages"]
@@ -301,11 +303,11 @@ def vendored(package):
     return REPOSITORY / "licenses/crates" / f'{package["name"]}-{package["version"]}.txt'
 
 
-def notices(target):
+def notices(target, binaries):
     crates = []
     texts = {}
     headers = []
-    packages = shipped_crates(target)
+    packages = shipped_crates(binaries, target)
     for package in packages:
         name = f'{package["name"]} {package["version"]}'
         source = f'https://crates.io/crates/{package["name"]}/{package["version"]}'
@@ -329,11 +331,11 @@ def notices(target):
         if found or embedded:
             headers.append(notice_section(name, found, embedded))
     stale = set(EMBEDDED) - {f'{package["name"]} {package["version"]}' for package in packages}
-    if stale:
+    if stale and CLI in binaries:
         raise ValueError(f"EMBEDDED names crates chunk no longer links; recheck what they embed: {sorted(stale)}")
     sections = [
-        "Third-party notices for the chunk CLI.",
-        "The chunk binary statically links the Rust crates below. The source of each, including the Source Code "
+        f"Third-party notices for {', '.join(binaries)}.",
+        "The chunk binaries statically link the Rust crates below. The source of each, including the Source Code "
         "Form of the MPL-2.0 crates, is available from its crates.io page and upstream repository.",
         "Crates:\n" + "\n".join(crates),
     ]
@@ -395,7 +397,7 @@ def vendor_crates(upstream):
     A crate whose upstream has no license file either keeps a text assembled by hand from its upstream's own license
     statement, starting with "Assembled by hand", or is reported.
     """
-    packages = shipped_crates(*RELEASE_TARGETS)
+    packages = shipped_crates([CLI], *RELEASE_TARGETS)
     commits = {}
     for package in packages:
         info = Path(package["manifest_path"]).with_name(".cargo_vcs_info.json")
@@ -463,6 +465,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--vendor", action="store_true", help="refresh the vendored upstream texts from git")
     parser.add_argument("--target", help="Rust target triple of the shipped binary; defaults to the host")
+    parser.add_argument("--package", action="append", help=f"a shipped binary's package; defaults to {CLI}")
     args = parser.parse_args()
     if args.vendor:
         with tempfile.TemporaryDirectory(prefix="rust-notices-") as repository:
@@ -471,7 +474,7 @@ def main():
             vendor_referenced(upstream)
     else:
         host = re.search(r"^host: (\S+)$", subprocess.check_output(["rustc", "-vV"], text=True), re.MULTILINE)[1]
-        print(notices(args.target or host), end="")
+        print(notices(args.target or host, args.package or [CLI]), end="")
 
 
 if __name__ == "__main__":

@@ -15,6 +15,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     find crates proto -type f -exec touch {} + \
     && cargo build --release --locked -p chunk-proxy --bin chunk-gateway \
     && cp target/release/chunk-gateway /usr/local/bin/
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    python3 scripts/rust-notices.py --package chunk-proxy > THIRD_PARTY_LICENSES
 
 FROM gcr.io/distroless/cc-debian13:nonroot
 ARG VERSION
@@ -25,6 +28,7 @@ LABEL org.opencontainers.image.title="chunk-gateway" \
       org.opencontainers.image.licenses="FSL-1.1-MIT" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
+COPY --from=build /src/LICENSE.md /src/THIRD_PARTY_LICENSES /usr/share/licenses/chunk/
 COPY --from=build /usr/local/bin/chunk-gateway /usr/local/bin/chunk-gateway
 # The player port.
 EXPOSE 25565

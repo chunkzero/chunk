@@ -1,6 +1,6 @@
 # SDK distribution
 
-How the chunk SDK is packaged, installed and published. A release of the SDK has two parts that share one version:
+How the chunk SDK is packaged, installed and published. A release has three parts that share one version:
 
 - **The CLI archives**, `chunk-<version>-<os>-<arch>.tar.gz` with `.sha256` checksums for `linux-x64`, `linux-arm64`,
   `darwin-arm64` and `windows-x64`, attached to a GitHub release. Each holds the `chunk` executable, the native
@@ -11,6 +11,9 @@ How the chunk SDK is packaged, installed and published. A release of the SDK has
   `backend-client-kotlin`, `runtime`, `minestom`, `minestom-kotlin`, the Gradle plugin and its two plugin markers. Each
   library has `-sources.jar` and `-javadoc.jar` (Dokka HTML) artifacts. Projects resolve these through Gradle; the CLI
   archives contain no JARs.
+- **The container images** a self-hosted install runs, for x64 and ARM: `chunk-environment`, `chunk-gateway`,
+  `chunk-management` and `chunk-jvm` under `ghcr.io/chunkzero`, tagged `<version>`, or `<version>-java25` for
+  `chunk-jvm`. See [`deploy/compose`](../deploy/compose/README.md).
 
 Linux archives are built on Ubuntu 24.04 and need its glibc and OpenSSL 3; macOS and Windows archives link OpenSSL
 statically. Users need Java to run Gradle; the Minestom runtime needs Java 25, which the generated projects download
@@ -23,7 +26,7 @@ The Cargo workspace version is the upcoming release, e.g. `0.1.0` or `0.1.0-beta
 `gradle/libs.versions.toml` must equal it: packaging refuses to run otherwise, and the CLI refuses to create projects
 from a checkout of another version. Change both together, and bump them right after publishing a release.
 
-Every build gets one version, shared by the CLI, its archives, the JVM artifacts and the plugin version that
+Every build gets one version, shared by the CLI, its archives, the images, the JVM artifacts and the plugin version that
 `chunk create` pins:
 
 - a release is the workspace version itself, tagged `v<version>`;
@@ -86,21 +89,22 @@ The `Release` workflow ([`.github/workflows/release.yml`](../.github/workflows/r
 day `main` has changed. Run it manually from `main` with the `nightly` or `release` channel to publish one now. It:
 
 1. computes the version with [chunkzero/release-tools](https://github.com/chunkzero/release-tools), and only registers
-   it (step 6) when it's already published;
+   it (step 7) when it's already published;
 2. builds and packages the CLI on every platform, and stages the JVM artifacts on Linux x64;
 3. installs the Linux x64 archive in a clean Ubuntu 24.04 container that has only Java and the verification scripts,
    then creates, generates and builds a Java and a Kotlin project against the staged Maven files;
-4. publishes the staged Maven files to `default/nightlies` or `default/releases` through the Maven R2 CLI with
+4. builds each image natively on x64 and ARM, and joins the two under the version's tag;
+5. publishes the staged Maven files to `default/nightlies` or `default/releases` through the Maven R2 CLI with
    `scripts/publish-maven.py`, and checks the public endpoint serves the published POM;
-5. publishes the archives as a GitHub release, a prerelease for any version with a `-` suffix; and
-6. registers the release in the mise registry through an auto-merging pull request.
+6. publishes the archives as a GitHub release, a prerelease for any version with a `-` suffix; and
+7. registers the release in the mise registry through an auto-merging pull request.
 
-Maven goes first, so a published CLI never pins JVM artifacts that don't resolve. Publication uses the exact files that
-passed verification. Maven R2 makes a publication visible all at once and rejects different files at an existing
-version, so never reuse a version for different artifacts. Rerun failed jobs to retry with the same files; the run's
-artifacts are deleted once publishing succeeds. If the final Maven commit fails transiently, the CLI leaves the session
-open and prints its ID; `maven-r2 session status`, `commit` or `abort` with that ID, the same server and publishing
-credentials inspects, finishes or discards it within 24 hours.
+The images and Maven go first, so a published CLI always has images of its version, and never pins JVM artifacts that
+don't resolve. Publication uses the exact files that passed verification. Maven R2 makes a publication visible all at
+once and rejects different files at an existing version, so never reuse a version for different artifacts. Rerun failed
+jobs to retry with the same files; the run's artifacts are deleted once publishing succeeds. If the final Maven commit
+fails transiently, the CLI leaves the session open and prints its ID; `maven-r2 session status`, `commit` or `abort`
+with that ID, the same server and publishing credentials inspects, finishes or discards it within 24 hours.
 
 The `SDK distribution` workflow ([`.github/workflows/sdk.yml`](../.github/workflows/sdk.yml)) runs the same Linux
 packaging and verification on pull requests that change distribution inputs once they are ready for review.
