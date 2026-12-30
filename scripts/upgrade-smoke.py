@@ -3,7 +3,7 @@
 
 Takes two builds of the CLI, whose versions' images the engine holds as `localhost/chunk-*`; `just upgrade-smoke` makes
 both. It installs the old one, deploys examples/local, and upgrades to the new one while a player keeps calling the
-backend, whose longest wait it reports. Then one player moves between sessions and the other is moved with `--now`: both
+backend, whose longest wait it reports, and others keep joining. Then one player moves between sessions and the other is moved with `--now`: both
 must be transferred to the new gateway, into the session they belong in. It removes everything it created, and refuses to
 run beside another install.
 """
@@ -127,10 +127,24 @@ async def play(install, hostname, version):
                 await asyncio.sleep(0.05)
             return coins
 
+        async def keep_joining():
+            """Has a new player join, and leave again, until the upgrade is over."""
+            count = 0
+            while not done.is_set():
+                visitor = bot.Bot(f'Visitor{count}', (hostname, PORT), protocol)
+                try:
+                    await join(visitor)
+                finally:
+                    await visitor.close()
+                count += 1
+                await asyncio.sleep(0.2)
+            return count
+
         collecting = asyncio.create_task(collect())
         await asyncio.sleep(3)
         usual = sorted(waits)[len(waits) // 2]
         jvms = set(install.workload('jvm'))
+        joining = asyncio.create_task(keep_joining())
         step('upgrading')
         await asyncio.to_thread(install.server, install.new, 'upgrade')
 
@@ -140,14 +154,15 @@ async def play(install, hostname, version):
 
         deadline = time.monotonic() + 300
         while not await asyncio.to_thread(replaced):
-            if collecting.done():
-                await collecting
+            for task in (collecting, joining):
+                if task.done():
+                    await task
             if time.monotonic() > deadline:
                 raise TimeoutError('the cell and the function runner still run the old version')
             await asyncio.sleep(1)
         await asyncio.sleep(10)
         done.set()
-        coins = await collecting
+        coins, visitors = await asyncio.gather(collecting, joining)
         step(f'PASS: {coins} backend calls answered throughout; usually in {usual:.3f}s, the longest in {max(waits):.2f}s')
         if not jvms <= set(install.workload('jvm')):
             raise RuntimeError('the upgrade replaced the JVMs')
@@ -157,6 +172,8 @@ async def play(install, hostname, version):
             if player.error or player.transferred:
                 raise RuntimeError(f'{player.name} did not stay on its connection')
         step('PASS: both players kept their connections and JVMs')
+
+        step(f'PASS: {visitors} players joined during the upgrade')
 
         players.append(late)
         await join(late)
