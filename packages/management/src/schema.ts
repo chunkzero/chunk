@@ -523,6 +523,8 @@ export const metricPoints = pgTable(
     count: integer().notNull(),
     sum: doublePrecision().notNull(),
     max: doublePrecision().notNull(),
+    /** When its latest sample was taken, which a counter's rate is measured between. */
+    last_time: time().notNull(),
   },
   (t) => [primaryKey({ columns: [t.series_id, t.step, t.time] }), index("metric_points_age").on(t.step, t.time)],
 );

@@ -1,5 +1,5 @@
 {
-  "id": "423e1cc1-ac2e-4744-81ae-80f03fdcee6c",
+  "id": "50c0e2ee-862b-479f-8778-150de7796bae",
   "prevId": "e566c656-570e-4696-86a9-628a210c6879",
   "version": "7",
   "dialect": "postgresql",
@@ -1827,6 +1827,12 @@
         "max": {
           "name": "max",
           "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_time": {
+          "name": "last_time",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
         }

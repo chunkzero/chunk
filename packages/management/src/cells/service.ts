@@ -135,7 +135,12 @@ export function cellService(deps: Deps): Partial<ServiceImpl<typeof CellService>
         }
         return true;
       });
-      if (accepted) await recordSamples(db, { cellId }, usageSamples(request));
+      if (accepted) {
+        // Best effort: the report itself is stored already.
+        await recordSamples(db, { cellId }, usageSamples(request)).catch((error: unknown) =>
+          console.error(`recording cell ${cellId}'s metrics failed:`, error),
+        );
+      }
       return {};
     },
   };

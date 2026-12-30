@@ -77,6 +77,27 @@ describe.skipIf(!databaseUrl)("MetricsService", () => {
     expect(long.series.map(values)).toEqual([[3], [7]]);
   });
 
+  test("a counter reads the same rate however wide the spans are and wherever samples fall in them", async () => {
+    const { environmentId } = await createEnvironment(h);
+    const start = Math.floor(Date.now() / 1000) - 1800;
+    const samples = Array.from({ length: 60 }, (_, index) => ({
+      instance_id: "a",
+      name: "work_total",
+      labels: {},
+      time: new Date((start + index * 20) * 1000).toISOString(),
+      value: index * 20,
+    }));
+    await recordSamples(h.db, { environmentId }, samples);
+    for (const windowSeconds of [3600, 86_400, 30 * 86_400]) {
+      const { series } = await h
+        .client(MetricsService)
+        .readEnvironmentMetrics({ environmentId, windowSeconds, names: ["work_total"] });
+      const rates = values(series[0]);
+      expect(rates.length).toBeGreaterThan(0);
+      for (const rate of rates) expect(rate).toBeCloseTo(1);
+    }
+  });
+
   test("history past its keep goes, with the series it leaves empty", async () => {
     const { environmentId } = await createEnvironment(h);
     const point = (name: string, time: Date) => ({

@@ -142,6 +142,8 @@ export function deploymentService(deps: Deps): Partial<ServiceImpl<typeof Deploy
 }
 
 const maxSourceLength = 200;
+/** By code points, as Postgres refuses half a surrogate pair. */
+const cut = (text: string) => [...text].slice(0, maxSourceLength).join("");
 
 /** The source as stored. It only labels the deployment, so a long branch or subject is cut rather than refused. */
 function sourceOf(source: DeploymentSource | undefined) {
@@ -149,8 +151,8 @@ function sourceOf(source: DeploymentSource | undefined) {
   if (!/^[0-9a-f]{40,64}$/.test(source.commit)) throw invalid("source.commit must be a full commit hash");
   return {
     commit: source.commit,
-    branch: source.branch.slice(0, maxSourceLength),
-    subject: source.subject.slice(0, maxSourceLength),
+    branch: cut(source.branch),
+    subject: cut(source.subject),
     modified: source.modified,
   };
 }

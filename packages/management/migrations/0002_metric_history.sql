@@ -5,6 +5,7 @@ CREATE TABLE "metric_points" (
 	"count" integer NOT NULL,
 	"sum" double precision NOT NULL,
 	"max" double precision NOT NULL,
+	"last_time" timestamp with time zone NOT NULL,
 	CONSTRAINT "metric_points_series_id_step_time_pk" PRIMARY KEY("series_id","step","time")
 );
 --> statement-breakpoint
