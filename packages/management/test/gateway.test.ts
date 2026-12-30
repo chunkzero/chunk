@@ -13,6 +13,7 @@ import { EnvironmentService } from "../src/gen/chunk/management/v1/environment_p
 import { GatewayService, WakeOutcome, WakeReason } from "../src/gen/chunk/management/v1/gateway_pb.ts";
 import { LogService } from "../src/gen/chunk/management/v1/logs_pb.ts";
 import { EnvironmentState, ProjectService } from "../src/gen/chunk/management/v1/projects_pb.ts";
+import { pruneLogs } from "../src/logs/store.ts";
 import { fakeProvider } from "./fake-provider.ts";
 import {
   codeOf,
@@ -238,6 +239,18 @@ describe.skipIf(!databaseUrl)("GatewayService and LogService", () => {
     await report(1n);
     expect(await wakes()).toEqual([1, 0]);
     env.close();
+  });
+
+  test("log entries older than 30 days go, however many there are", async () => {
+    const { environmentId } = await createEnvironment(h);
+    await h.sql`
+      insert into log_entries (environment_id, instance_id, sequence, time, source, severity, message, app_id, deployment_id)
+      select ${environmentId}, 'a', day, now() - make_interval(days => day), 1, 2, 'day ' || day, '', ''
+      from generate_series(27, 36) day`;
+    await pruneLogs(h.db, 3);
+    const left = await h.sql<{ message: string }[]>`
+      select message from log_entries where environment_id = ${environmentId} order by sequence`;
+    expect(left.map((entry) => entry.message)).toEqual(["day 27", "day 28", "day 29"]);
   });
 
   test("ReadLogs sends the newest stored entries oldest first, then follows", async () => {
