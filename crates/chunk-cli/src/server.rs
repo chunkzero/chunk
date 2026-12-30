@@ -1,10 +1,7 @@
 //! Installs and upgrades a self-hosted platform on this machine: the Compose bundle in `deploy/compose`, at this CLI's
 //! own version.
 
-use std::{
-    fs, io,
-    path::PathBuf,
-};
+use std::{fs, io, path::PathBuf};
 
 use clap::{Args, Subcommand};
 use semver::Version;
