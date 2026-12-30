@@ -151,6 +151,10 @@ networks:
   chunk:
     # Fixed, so the machines management creates join the same network.
     name: chunk
+    # Explicit, since Docker before 29.0.4 lets an upgraded cell keep its address only then.
+    ipam:
+      config:
+        - subnet: ${CHUNK_NETWORK_SUBNET:-10.213.64.0/20}
 
 volumes:
   postgres:

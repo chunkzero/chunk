@@ -65,10 +65,11 @@ chunk server upgrade
 ```
 
 It downloads the new images, dumps the database to `before-<version>.dump` in the [backups](#backups), and replaces
-management, which migrates the database. Then it starts the new version's gateway beside the old one, on the same port.
-New players join through the new gateway. The old one keeps its players until they next move between sessions, then
-sends their client to the new one, where they arrive in the session they were moving to. After 12 hours it warns whoever
-is left and sends them over too, then exits.
+management, which migrates the database. Management then replaces the [cell](#cells) and the function runner. Games keep
+running on their JVMs, but their backends pause for a second or two. After management, the command starts the new
+version's gateway beside the old one, on the same port. New players join through the new gateway. The old one keeps its
+players until they next move between sessions, then sends their client to the new one, where they arrive in the session
+they were moving to. After 12 hours it warns whoever is left and sends them over too, then exits.
 
 `chunk server upgrade --now` moves everyone at once. A second upgrade while players are still on the old gateway needs
 it, since only two gateways fit. If an upgrade fails partway, run it again: it continues where it stopped. Upgrades only
@@ -90,13 +91,10 @@ release takes room until its players have left. `docker compose up -d` then rest
 with the new limits.
 
 Without log storage that volume is the only copy of every environment's data, and environments never leave the cell.
-Changing `CHUNK_VERSION` then doesn't replace the cell on its own: once no environment is awake, remove the cell's
-container, but not its volume (`docker rm -f chunk-cell-...`), and management creates it again on the new image with the
-same volume. With log storage, changing the version drains the cell: management creates a cell on the new image,
-sleeping environments move to it at once, awake ones at their next sleep, and an hour later (`CHUNK_CELL_DRAIN_SECONDS`)
-the rest are restarted there; then the old cell and its volume are removed. Its local copies also make room for
-themselves: when the cores' data passes 90% of `CHUNK_CELL_DISK_MIB` (32 GiB), the least recently used sleepers' copies
-are dropped and restored from the bucket at their next wake.
+With log storage, a cell drained on the dashboard moves its environments to another one: sleeping ones at once, awake
+ones at their next sleep, and the rest after an hour (`CHUNK_CELL_DRAIN_SECONDS`), by restarting them. Its local copies
+also make room for themselves: when the cores' data passes 90% of `CHUNK_CELL_DISK_MIB` (32 GiB), the least recently
+used sleepers' copies are dropped and restored from the bucket at their next wake.
 
 The dashboard's Machines page shows the cell, its cores and its CPU, memory and disk over time, and can drain it.
 
