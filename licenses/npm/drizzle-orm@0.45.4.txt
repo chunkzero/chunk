@@ -1,4 +1,4 @@
-Source: https://github.com/drizzle-team/drizzle-orm at 15454dbe49d827c6081f3d0231e2e7985e517295 (0.45.3), LICENSE
+Source: https://github.com/drizzle-team/drizzle-orm at eab8bedbb65d5429c54e612ddbd88aa23091d398 (0.45.4), LICENSE
 
                                  Apache License
                            Version 2.0, January 2004

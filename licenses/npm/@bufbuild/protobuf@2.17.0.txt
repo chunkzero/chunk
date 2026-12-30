@@ -1,4 +1,4 @@
-Source: https://github.com/bufbuild/protobuf-es at f72f5295c853b7be8c0828f350e4f2803c8afdde (v2.15.0), LICENSE
+Source: https://github.com/bufbuild/protobuf-es at 01a8c3b7c95d17758c641b2b9e8ee2f14a3ee9d7 (v2.17.0), LICENSE
 
                                  Apache License
                            Version 2.0, January 2004
@@ -202,7 +202,7 @@ Source: https://github.com/bufbuild/protobuf-es at f72f5295c853b7be8c0828f350e4f
    See the License for the specific language governing permissions and
    limitations under the License.
 
-Source: https://github.com/bufbuild/protobuf-es at f72f5295c853b7be8c0828f350e4f2803c8afdde (v2.15.0), license header of packages/protobuf/src/wire/varint.ts
+Source: https://github.com/bufbuild/protobuf-es at 01a8c3b7c95d17758c641b2b9e8ee2f14a3ee9d7 (v2.17.0), license header of packages/protobuf/src/wire/varint.ts
 
 Copyright 2008 Google Inc.  All rights reserved.
 
