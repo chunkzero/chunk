@@ -75,7 +75,7 @@ the rest are restarted there; then the old cell and its volume are removed. Its 
 themselves: when the cores' data passes 90% of `CHUNK_CELL_DISK_MIB` (32 GiB), the least recently used sleepers' copies
 are dropped and restored from the bucket at their next wake.
 
-The dashboard's Cells page, linked from the projects list, shows the cell, its cores and their usage, and can drain it.
+The dashboard's Machines page shows the cell, its cores and its CPU, memory and disk over time, and can drain it.
 
 ## Reaching management
 

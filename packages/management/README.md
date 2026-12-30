@@ -212,7 +212,7 @@ cells. Draining cells come on top until they are destroyed. A draining cell take
 sleeping cores leave it at once and wake cold elsewhere, its awake cores leave at their next sleep, and at its deadline,
 `CHUNK_CELL_DRAIN_SECONDS` after the reconciler first sees it draining, the rest are stopped and started on another
 cell. Once no environment is on it and its processes are gone, the cell and its volume are destroyed. A cell drains when
-the operator asks (`CellAdminService.DrainCell`, or Drain on the dashboard's Cells page), when it is the emptiest of
+the operator asks (`CellAdminService.DrainCell`, or Drain on the dashboard's Machines page), when it is the emptiest of
 several idle cells and the rest keep their headroom without it, and when it runs another image than
 `CHUNK_ENVIRONMENT_IMAGE`, so changing the image replaces every cell. Without a log store nothing can leave a cell: a
 draining cell keeps its environments, which still wake there, and goes only once none is left, and an image change
