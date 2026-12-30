@@ -66,7 +66,7 @@ pub(super) fn control(failure: &chunk_control::Error) -> Error {
 
 /// Maps a failed control operation: a reused operation ID with another request mismatches, a JVM that differs from its
 /// host's launch or names another host's player is denied, a request control rejects or refuses is invalid, and a
-/// failure that may pass is unavailable.
+/// failure that may pass, such as control still taking its JVMs back, is unavailable.
 pub(super) fn operation(failure: &chunk_control::Error) -> Error {
     use chunk_control::Error as Control;
     let code = match failure {
@@ -80,7 +80,7 @@ pub(super) fn operation(failure: &chunk_control::Error) -> Error {
         Control::Invalid(super::super::runner::LAUNCH_MISMATCH | chunk_control::NOT_HOSTED) => Code::Denied,
         Control::Invalid(chunk_control::DRAINING) => Code::Unavailable,
         Control::Invalid(_) | Control::Refused(_) => Code::Invalid,
-        Control::Capacity | Control::Busy => Code::Overloaded,
+        Control::Capacity => Code::Overloaded,
         Control::Stopped => Code::Stopped,
         _ => Code::Unavailable,
     };

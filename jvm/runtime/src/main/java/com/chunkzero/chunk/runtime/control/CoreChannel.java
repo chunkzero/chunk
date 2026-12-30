@@ -1,19 +1,29 @@
 package com.chunkzero.chunk.runtime.control;
 
+import io.grpc.ConnectivityState;
 import io.grpc.ManagedChannel;
 import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder;
+import io.grpc.netty.shaded.io.netty.channel.ChannelOption;
 
 import org.jetbrains.annotations.ApiStatus;
 
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
-/** Channels to core's sync protocol, which carry messages of up to 16 MiB. */
+/**
+ * Channels to core's sync protocol, which carry messages of up to 16 MiB. While core is away, as
+ * when an upgrade replaces it, a channel tries to connect several times a second, since games wait
+ * for it.
+ */
 @ApiStatus.Internal
 public final class CoreChannel {
     public static final int MESSAGE_BYTES = 16 * 1024 * 1024;
+
+    private static final int CONNECT_MILLIS = 500;
+    private static final long RECONNECT_MILLIS = 250;
 
     private CoreChannel() {}
 
@@ -36,13 +46,33 @@ public final class CoreChannel {
             throw new IllegalArgumentException(
                     "The core endpoint must be a private IP HTTP address");
         }
-        return NettyChannelBuilder.forAddress(new InetSocketAddress(address, uri.getPort()))
-                .overrideAuthority(uri.getRawAuthority())
-                .usePlaintext()
-                .maxInboundMessageSize(MESSAGE_BYTES)
-                .keepAliveTime(30, TimeUnit.SECONDS)
-                .keepAliveTimeout(10, TimeUnit.SECONDS)
-                .build();
+        var channel =
+                NettyChannelBuilder.forAddress(new InetSocketAddress(address, uri.getPort()))
+                        .overrideAuthority(uri.getRawAuthority())
+                        .usePlaintext()
+                        .maxInboundMessageSize(MESSAGE_BYTES)
+                        .keepAliveTime(30, TimeUnit.SECONDS)
+                        .keepAliveTimeout(10, TimeUnit.SECONDS)
+                        .withOption(ChannelOption.CONNECT_TIMEOUT_MILLIS, CONNECT_MILLIS)
+                        .build();
+        reconnect(channel);
+        return channel;
+    }
+
+    /** Cuts gRPC's growing backoff short for as long as {@code channel} is open. */
+    private static void reconnect(ManagedChannel channel) {
+        var state = channel.getState(false);
+        if (state == ConnectivityState.SHUTDOWN) return;
+        if (state != ConnectivityState.TRANSIENT_FAILURE) {
+            channel.notifyWhenStateChanged(state, () -> reconnect(channel));
+            return;
+        }
+        CompletableFuture.delayedExecutor(RECONNECT_MILLIS, TimeUnit.MILLISECONDS)
+                .execute(
+                        () -> {
+                            channel.resetConnectBackoff();
+                            reconnect(channel);
+                        });
     }
 
     /**

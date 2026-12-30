@@ -209,7 +209,7 @@ final class GroupSubscription implements AutoCloseable {
                         true, Optional.ofNullable(snapshot), Optional.of(status.toString())));
         if (!reconnect) return;
         try {
-            retry = owner.scheduler.schedule(this::connect, 500, TimeUnit.MILLISECONDS);
+            retry = owner.scheduler.schedule(this::connect, 250, TimeUnit.MILLISECONDS);
         } catch (RuntimeException error) {
             shut();
         }

@@ -36,7 +36,7 @@ import java.util.concurrent.TimeUnit;
 @ApiStatus.Internal
 public final class SessionBackend implements AutoCloseable {
     /** Waits before each repeat of a move whose call may not have reached core. */
-    private static final long[] RETRY_MILLIS = {100, 250, 500, 1000};
+    private static final long[] RETRY_MILLIS = {100, 250, 500, 1000, 1000, 1000, 1000};
 
     private final ManagedChannel channel;
     private final String credential;
