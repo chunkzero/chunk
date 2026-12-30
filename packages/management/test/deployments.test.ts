@@ -223,8 +223,21 @@ describe.skipIf(!databaseUrl)("DeploymentService", () => {
     // The environment reports serving r2, then r3; part 2's ReportStatus does this.
     const r2 = (await deploy(staging, "r2")).deployment?.id ?? "";
     await activateDeployment(h.db, r2);
-    const r3 = (await deploy(staging, "r3", later)).deployment?.id ?? "";
+    const source = { commit: "0123456789".repeat(4), branch: "main", subject: "feat: arena", modified: true };
+    const withSource = (commit: string) =>
+      deployments.deploy({
+        requestId: crypto.randomUUID(),
+        environmentId: staging,
+        releaseId: "r3",
+        assetRevisionId: later,
+        source: { ...source, commit },
+      });
+    expect(await codeOf(withSource("0123abc"))).toBe(Code.InvalidArgument);
+    const r3 = (await withSource(source.commit)).deployment?.id ?? "";
     await activateDeployment(h.db, r3);
+    const activated = (await deployments.getDeployment({ deploymentId: r3 })).deployment;
+    expect(activated).toMatchObject({ source, creator: "Operator" });
+    expect(activated?.activateTime).toBeDefined();
     expect((await deployments.getDeployment({ deploymentId: r2 })).deployment?.state).toBe(DeploymentState.SUPERSEDED);
     expect((await deployments.listApps({ environmentId: staging })).apps).toEqual([
       expect.objectContaining({ id: "lobby", sessions: ["default"] }),
@@ -237,6 +250,8 @@ describe.skipIf(!databaseUrl)("DeploymentService", () => {
     });
     expect(promoted.deployment).toMatchObject({ releaseId: "r3", assetRevisionId: later });
     expect(promoted.deployment?.trigger).toBe(DeploymentTrigger.PROMOTE);
+    expect(promoted.deployment).toMatchObject({ source, creator: "Operator" });
+    expect(promoted.deployment?.activateTime).toBeUndefined();
 
     const rollback = { requestId: crypto.randomUUID(), environmentId: staging, deploymentId: "" };
     const rolledBack = await deployments.rollback(rollback);
@@ -247,5 +262,9 @@ describe.skipIf(!databaseUrl)("DeploymentService", () => {
     const newestFirst = await deployments.listDeployments({ environmentId: staging, pageSize: 2 });
     expect(newestFirst.deployments[0]?.id).toBe(rolledBack.deployment?.id ?? "");
     expect(newestFirst.nextPageToken).not.toBe("");
+
+    // Back to r3, by name, which carries what it was built from.
+    const again = await deployments.rollback({ ...rollback, requestId: crypto.randomUUID(), deploymentId: r3 });
+    expect(again.deployment).toMatchObject({ releaseId: "r3", source, creator: "Operator" });
   });
 });

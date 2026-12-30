@@ -163,6 +163,8 @@ async fn the_agent_converges_to_the_desired_cores() {
         })
         .await;
     assert_eq!(report.enforcement(), CellEnforcement::Polling);
+    let machine = report.machine.expect("the agent measures its machine");
+    assert!(machine.cpus > 0 && machine.memory_total_bytes > 0, "{machine:?}");
     assert!(!cell.state("stale").exists(), "a core the cell doesn't hold keeps no state");
     assert!(cell.state("asleep").exists(), "a sleeping core keeps its state");
     assert!(cell.state("one").exists() && cell.state("two").exists());

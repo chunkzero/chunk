@@ -116,6 +116,21 @@ message ReportCoresRequest {
   CellEnforcement enforcement = 4;
   // Why the agent polls instead of using cgroups; empty with cgroups.
   string enforcement_message = 5;
+  // Unset when the agent couldn't measure its machine.
+  MachineUsage machine = 6;
+}
+
+// The use of the whole machine, by the cell and anything beside it.
+message MachineUsage {
+  uint32 cpus = 1;
+  // CPU time not idle, summed over the CPUs since the machine started.
+  uint64 cpu_busy_micros = 2;
+  uint64 memory_total_bytes = 3;
+  // What new processes could take without swapping.
+  uint64 memory_available_bytes = 4;
+  // The filesystem holding the cores' state directories.
+  uint64 disk_total_bytes = 5;
+  uint64 disk_available_bytes = 6;
 }
 
 message CoreReport {

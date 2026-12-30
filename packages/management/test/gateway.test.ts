@@ -277,6 +277,42 @@ describe.skipIf(!databaseUrl)("GatewayService and LogService", () => {
     env.close();
   });
 
+  test("min_severity reads and follows only entries at least that severe", async () => {
+    const env = await running();
+    let sequence = 0n;
+    const ship = (...severities: LogSeverity[]) =>
+      env.client.reportLogs({
+        entries: severities.map((severity) => ({
+          time: { seconds: BigInt(Math.floor(Date.now() / 1000)) },
+          source: LogSource.CORE,
+          severity,
+          message: `line ${++sequence}`,
+          instanceId: "core-a",
+          sequence,
+        })),
+      });
+    await ship(LogSeverity.ERROR, LogSeverity.DEBUG, LogSeverity.INFO, LogSeverity.WARN);
+    const logs = h.client(LogService);
+    const read = async (minSeverity: LogSeverity) =>
+      (await Array.fromAsync(logs.readLogs({ environmentId: env.environmentId, minSeverity })))
+        .flatMap((response) => response.entries)
+        .map((entry) => entry.message);
+    expect(await read(LogSeverity.INFO)).toEqual(["line 1", "line 3", "line 4"]);
+    expect(await read(LogSeverity.ERROR)).toEqual(["line 1"]);
+
+    const abort = new AbortController();
+    const stream = logs.readLogs(
+      { environmentId: env.environmentId, minSeverity: LogSeverity.WARN, follow: true },
+      { signal: abort.signal },
+    );
+    const following = stream[Symbol.asyncIterator]();
+    expect((await next(following)).entries.map((entry) => entry.message)).toEqual(["line 1", "line 4"]);
+    await ship(LogSeverity.INFO, LogSeverity.ERROR);
+    expect((await next(following)).entries.map((entry) => entry.message)).toEqual(["line 6"]);
+    abort.abort();
+    env.close();
+  });
+
   test("following with start_time skips entries that arrive late with earlier times", async () => {
     const env = await running();
     const now = BigInt(Math.floor(Date.now() / 1000));

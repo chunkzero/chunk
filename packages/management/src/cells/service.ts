@@ -7,10 +7,12 @@ import { eq } from "drizzle-orm";
 import { notify } from "../changes.ts";
 import type { Deps } from "../deps.ts";
 import type { CellService } from "../gen/chunk/management/v1/cell_pb.ts";
+import { recordSamples } from "../metrics/store.ts";
 import { cellOf } from "../rpc/caller.ts";
 import { endIfShuttingDown, invalid, notFound, streamSignal } from "../rpc/validate.ts";
 import { cellCores, cells, environments } from "../schema.ts";
 import { desiredCores } from "./desired.ts";
+import { usageSamples } from "./usage.ts";
 
 const keepaliveMs = 30_000;
 const maxCores = 10_000;
@@ -102,14 +104,14 @@ export function cellService(deps: Deps): Partial<ServiceImpl<typeof CellService>
           ];
         }),
       );
-      await db.transaction(async (tx) => {
+      const accepted = await db.transaction(async (tx) => {
         const [cell] = await tx
           .select({ instance_id: cells.instance_id })
           .from(cells)
           .where(eq(cells.id, cellId))
           .for("update");
         if (!cell) throw notFound("cell");
-        if (cell.instance_id !== request.instanceId) return;
+        if (cell.instance_id !== request.instanceId) return false;
         const previous = await tx
           .delete(cellCores)
           .where(eq(cellCores.cell_id, cellId))
@@ -131,7 +133,9 @@ export function cellService(deps: Deps): Partial<ServiceImpl<typeof CellService>
           if (before.get(environmentId) === reported.get(environmentId)?.state) continue;
           await notify(tx, { kind: "environment", environmentId });
         }
+        return true;
       });
+      if (accepted) await recordSamples(db, { cellId }, usageSamples(request));
       return {};
     },
   };

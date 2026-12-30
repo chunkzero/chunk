@@ -134,6 +134,13 @@ export function subjectOf(context: HandlerContext): string {
   return subject;
 }
 
+/** Fails unless the caller reaches every project, as only operators see what the whole install shares. */
+export function requireInstallWide(caller: Caller): void {
+  if (caller.projectId !== undefined || caller.owners !== undefined) {
+    throw new ConnectError("only a caller that reaches every project can see cells", Code.PermissionDenied);
+  }
+}
+
 /** Whether the caller may reach projects of `ownerId`. */
 export function reachesOwner(caller: Caller, ownerId: string): boolean {
   return caller.owners?.some((owner) => owner.id === ownerId) ?? true;

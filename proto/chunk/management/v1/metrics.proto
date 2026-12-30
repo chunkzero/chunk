@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+package chunk.management.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// The recent history of environments' and cells' metrics, for dashboards.
+// Environments report theirs through EnvironmentService.ReportMetrics; cells'
+// come from CellService.ReportCores.
+service MetricsService {
+  rpc ReadEnvironmentMetrics(ReadEnvironmentMetricsRequest) returns (ReadEnvironmentMetricsResponse);
+  // For operators, as CellAdminService is; others get PERMISSION_DENIED.
+  rpc ReadCellMetrics(ReadCellMetricsRequest) returns (ReadCellMetricsResponse);
+}
+
+// One metric with one set of labels. Instances of the reporting process that
+// followed each other are joined into one series.
+message MetricSeries {
+  // A name ending in `_total` is a counter, read as its rate.
+  string name = 1;
+  map<string, string> labels = 2;
+  // Oldest first. A span nothing was reported in has no point.
+  repeated MetricPoint points = 3;
+}
+
+message MetricPoint {
+  // The start of the span the point covers.
+  google.protobuf.Timestamp time = 1;
+  // A gauge's mean over the span, or a counter's increase per second.
+  double value = 2;
+  // A gauge's highest value in the span; for a counter, the same as value.
+  double peak = 3;
+}
+
+message ReadEnvironmentMetricsRequest {
+  string environment_id = 1;
+  // How far back to read, up to 30 days; 0 means one hour.
+  uint32 window_seconds = 2;
+  // The metrics to read, by name.
+  repeated string names = 3;
+}
+
+message ReadEnvironmentMetricsResponse {
+  // The span each point covers, which grows with the window.
+  uint32 step_seconds = 1;
+  // By name, then labels.
+  repeated MetricSeries series = 2;
+}
+
+message ReadCellMetricsRequest {
+  string cell_id = 1;
+  // As for an environment.
+  uint32 window_seconds = 2;
+  repeated string names = 3;
+}
+
+message ReadCellMetricsResponse {
+  uint32 step_seconds = 1;
+  repeated MetricSeries series = 2;
+}
