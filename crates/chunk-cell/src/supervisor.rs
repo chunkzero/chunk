@@ -368,6 +368,7 @@ impl Supervisor {
             cores,
             enforcement: enforcement.into(),
             enforcement_message,
+            machine: usage::machine(&self.cores),
         };
         self.reports.send_if_modified(|current| {
             let changed = without_usage(current) != without_usage(&report);
@@ -424,7 +425,7 @@ fn over_limit(slot: &Slot, running: &Running, polling: bool) -> Option<Limit> {
 }
 
 fn without_usage(report: &ReportCoresRequest) -> ReportCoresRequest {
-    let mut report = report.clone();
+    let mut report = ReportCoresRequest { machine: None, ..report.clone() };
     for core in &mut report.cores {
         core.resident_bytes = 0;
         core.cpu_micros = 0;

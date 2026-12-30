@@ -6,6 +6,7 @@ import { notify } from "../changes.ts";
 import type { Db } from "../db.ts";
 import type { Deps } from "../deps.ts";
 import type { EnvironmentService } from "../gen/chunk/management/v1/environment_pb.ts";
+import { recordSamples } from "../metrics/store.ts";
 import { environmentOf } from "../rpc/caller.ts";
 import { invalid } from "../rpc/validate.ts";
 import { environments } from "../schema.ts";
@@ -115,33 +116,18 @@ export function reportServices({ db }: Deps): Reports {
 
     async reportMetrics(request, context) {
       const environmentId = environmentOf(context);
-      // Postgres cannot update one row twice in a statement, so keep each series' latest sample of the batch.
-      const latest = new Map<
-        string,
-        { instance_id: string; name: string; labels: object; time: string; value: number }
-      >();
-      for (const sample of batch(request.samples, "samples")) {
+      const samples = batch(request.samples, "samples").map((sample) => {
         if (!sample.name) throw invalid("samples[].name is required");
-        const labels = Object.fromEntries(Object.entries(sample.labels).sort(([a], [b]) => a.localeCompare(b)));
-        const row = {
+        if (!Number.isFinite(sample.value)) throw invalid("samples[].value must be finite");
+        return {
           instance_id: sample.instanceId,
           name: sample.name,
-          labels,
+          labels: sample.labels,
           time: time(sample.time, "samples[].time"),
           value: sample.value,
         };
-        const key = JSON.stringify([row.instance_id, row.name, labels]);
-        const previous = latest.get(key);
-        if (!previous || previous.time <= row.time) latest.set(key, row);
-      }
-      await db.execute(sql`
-        insert into metric_samples (environment_id, instance_id, name, labels, time, value)
-        select ${environmentId}, instance_id, name, labels, time, value
-        from jsonb_to_recordset(${JSON.stringify([...latest.values()])}::text::jsonb)
-          as s(instance_id text, name text, labels jsonb, time timestamptz, value double precision)
-        on conflict (environment_id, instance_id, name, labels) do update
-          set time = excluded.time, value = excluded.value
-          where metric_samples.time <= excluded.time`);
+      });
+      await recordSamples(db, { environmentId }, samples);
       return {};
     },
   };

@@ -12,6 +12,7 @@ import { connect, migrate } from "./db.ts";
 import type { Deps } from "./deps.ts";
 import { startReconciler } from "./environments/reconciler.ts";
 import { type LogStoreIssuer, logStoreIssuer } from "./logstore/issuer.ts";
+import { startPruner } from "./metrics/pruner.ts";
 import { dockerProvider, socketPathFrom } from "./providers/docker.ts";
 import type { Provider } from "./providers/provider.ts";
 import { localReleaseStore } from "./releases/local-store.ts";
@@ -70,6 +71,7 @@ export async function start(config: Config, extensions: Extensions = {}) {
   let server: ReturnType<typeof Bun.serve> | undefined;
   let stopExtensions: (() => Promise<void>) | undefined;
   let reconciler: { stop(): Promise<void> } | undefined;
+  let pruner: { stop(): Promise<void> } | undefined;
   const stop = () => {
     // Streams never end on their own, and stopping the server waits for every open request.
     shutdown.abort();
@@ -77,6 +79,7 @@ export async function start(config: Config, extensions: Extensions = {}) {
       () => server?.stop(),
       () => stopExtensions?.(),
       () => reconciler?.stop(),
+      () => pruner?.stop(),
       () => db.$client.close({ timeout: 5 }),
     ]);
   };
@@ -129,6 +132,7 @@ export async function start(config: Config, extensions: Extensions = {}) {
       const cellsMax = machines.cellsMax ?? (custom ? Number.MAX_SAFE_INTEGER : 1);
       reconciler = startReconciler(deps, { ...machines, cellsMax, provider }, config.databaseUrl);
     }
+    pruner = startPruner(db);
     stopExtensions = await extensions.start?.(deps);
     server = Bun.serve({
       hostname: config.host,

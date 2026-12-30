@@ -17,6 +17,7 @@ mod domains;
 mod keychain;
 mod resources;
 mod secrets;
+mod source;
 
 use auth::{Auth, Login};
 use config::Target;

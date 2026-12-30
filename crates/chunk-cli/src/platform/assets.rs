@@ -494,7 +494,7 @@ async fn deploy_revision(
         )));
     }
     let active = GetDeploymentRequest { deployment_id: environment.active_deployment_id.clone() };
-    let release = client.get_deployment(&active).await.map_err(api_error)?.deployment.unwrap_or_default().release_id;
+    let active = client.get_deployment(&active).await.map_err(api_error)?.deployment.unwrap_or_default();
     let revision = match revision {
         Some(revision) => revision,
         None => head_id(client, &project.id).await?,
@@ -502,7 +502,8 @@ async fn deploy_revision(
     if revision.is_empty() {
         return Err(io::Error::other("The project has no assets yet; `chunk assets push` publishes them."));
     }
-    let deployment = deploy::deploy(client, &environment, &release, &revision, stop_previous).await?;
+    let deployment =
+        deploy::deploy(client, &environment, &active.release_id, &revision, stop_previous, active.source).await?;
     chunk_service::run(|stop: CancellationToken| deploy::follow_until_stopped(client, &environment, deployment, stop))
         .await
 }

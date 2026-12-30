@@ -61,14 +61,14 @@ Clients call `POST $CHUNK_PUBLIC_URL/chunk.management.v1.<Service>/<Method>` wit
 the Connect protocol (`application/json` or `application/proto`) or gRPC-Web. Bun serves HTTP/1.1 only, so plain gRPC
 clients don't work. `GET /healthz` answers `ok`.
 
-| Service                                                                                               | Callers                                                              |
-| ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| `ProjectService`, `DeploymentService`, `AssetService`, `SecretService`, `DomainService`, `LogService` | The operator's tokens                                                |
-| `AuthService`                                                                                         | The operator's tokens; `StartLogin` and `PollLogin` need none        |
-| `EnvironmentService`                                                                                  | Each environment's core, with the token management gives its machine |
-| `GatewayService`                                                                                      | Gateways, with `CHUNK_GATEWAY_TOKEN`                                 |
-| `CellService`                                                                                         | Each cell's `chunk-cell` agent, with the token management gives it   |
-| `CellAdminService`                                                                                    | The operator's tokens that reach every project                       |
+| Service                                                                                                                 | Callers                                                              |
+| ----------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `ProjectService`, `DeploymentService`, `AssetService`, `SecretService`, `DomainService`, `LogService`, `MetricsService` | The operator's tokens                                                |
+| `AuthService`                                                                                                           | The operator's tokens; `StartLogin` and `PollLogin` need none        |
+| `EnvironmentService`                                                                                                    | Each environment's core, with the token management gives its machine |
+| `GatewayService`                                                                                                        | Gateways, with `CHUNK_GATEWAY_TOKEN`                                 |
+| `CellService`                                                                                                           | Each cell's `chunk-cell` agent, with the token management gives it   |
+| `CellAdminService`, `MetricsService.ReadCellMetrics`                                                                    | The operator's tokens that reach every project                       |
 
 The operator signs in to the dashboard with a token. More tokens, optionally limited to one project or given an expiry,
 come from `AuthService.CreateToken`, or from a device-style login: `StartLogin` returns a URL whose `/login` page the
@@ -91,6 +91,18 @@ pack the release's `release.json` declares, or the call fails with `FAILED_PRECO
 forks carry the revision along with the release. `Deploy`, `Promote`, `Rollback` and JVM capacity requests refuse a
 release with `FAILED_PRECONDITION` when there is no JVM image for it: `CHUNK_JVM_IMAGE` is unset, or `release.json` has
 no integer `java_version` from 1 to 1000. A release of only Blood apps names no Java and runs in the image for Java 25.
+
+A deployment records who asked for it, by display name, and the commit its release was built from when `Deploy` gets a
+`source`, which `Promote`, `Rollback` and forks carry on.
+
+## Logs and metrics
+
+`LogService.ReadLogs` reads an environment's stored log entries and can follow new ones, filtered by deployment, app,
+start time or minimum severity.
+
+`MetricsService` reads the history of what environments' cores report, and of what cell agents report about their
+machines and cores (operators that reach every project only). Management keeps it in Postgres in 30-second steps for 6
+hours and in 5-minute steps for 30 days.
 
 ## Assets
 

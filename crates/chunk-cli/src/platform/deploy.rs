@@ -11,14 +11,14 @@ use std::{
 use chunk_management::{
     Client, Code,
     v1::{
-        CompleteReleaseUploadRequest, DeployRequest, Deployment, DeploymentState, Environment, GetDeploymentRequest,
-        PromoteRequest, RollbackRequest, UploadReleaseRequest,
+        CompleteReleaseUploadRequest, DeployRequest, Deployment, DeploymentSource, DeploymentState, Environment,
+        GetDeploymentRequest, PromoteRequest, RollbackRequest, UploadReleaseRequest,
     },
 };
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
-use super::{EnvironmentArgs, Session, api_error, assets, resources::request_id, secrets};
+use super::{EnvironmentArgs, Session, api_error, assets, resources::request_id, secrets, source};
 use crate::building::{self, BuildMode, Platform, progress::Progress};
 
 #[derive(clap::Args)]
@@ -67,6 +67,8 @@ pub(super) async fn run(options: Options) -> io::Result<()> {
             frozen: false,
             platform: options.platform,
         })?;
+        // Read before the build, which may write files into the checkout.
+        let checkout = source::read(&local.root);
         cliclack::log::info("Building application release…")?;
         let built = building::execute(&local, BuildMode::Release, stop.clone(), Progress::downloads()).await?;
         let client = &session.client;
@@ -77,7 +79,7 @@ pub(super) async fn run(options: Options) -> io::Result<()> {
             deployment = async {
                 upload(client, &project.id, &release, archive).await?;
                 assets::upload_revision(client, &project.id, &built.assets, &built.asset_store).await?;
-                deploy(client, &environment, &release, &built.assets.id(), options.stop_previous).await
+                deploy(client, &environment, &release, &built.assets.id(), options.stop_previous, checkout).await
             } => deployment?,
             () = stop.cancelled() => return Err(io::Error::new(io::ErrorKind::Interrupted, "deploy stopped")),
         };
@@ -192,6 +194,7 @@ pub(super) async fn deploy(
     release_id: &str,
     asset_revision_id: &str,
     stop_previous: bool,
+    source: Option<DeploymentSource>,
 ) -> io::Result<Deployment> {
     let request = DeployRequest {
         request_id: request_id(),
@@ -199,6 +202,7 @@ pub(super) async fn deploy(
         release_id: release_id.into(),
         stop_previous,
         asset_revision_id: asset_revision_id.into(),
+        source,
     };
     let response = retry(|| client.deploy(&request)).await?;
     response.deployment.ok_or_else(|| io::Error::other("Deploy returned no deployment"))
