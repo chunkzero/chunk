@@ -43,6 +43,7 @@ def step(message):
 class Install:
     def __init__(self, engine, old, new, directory):
         self.engine, self.old, self.new, self.directory = engine, old, new, directory
+        self.recorders = {}
         self.env = os.environ | {'CHUNK_API_URL': API, 'CHUNK_PROJECT': 'smoke'}
 
     def run(self, *argv, check=True, timeout=900):
@@ -68,6 +69,20 @@ class Install:
         found = self.containers('label=com.docker.compose.project=chunk')
         return {name: image for name, image in found.items() if 'gateway' in name}
 
+    def record(self):
+        """Follows the containers' events and the old cell's logs, which are gone with it, into files for `logs`."""
+        [cell] = self.workload('cell')
+        commands = {
+            'events': ('events', '--filter', 'type=container', '--format',
+                       '{{.TimeNano}} {{.Action}} {{.Actor.Attributes.name}}' if self.engine == 'docker' else '{{.}}'),
+            'old cell': ('logs', '--follow', '--timestamps', '--since', '0s', cell),
+        }
+        for name, command in commands.items():
+            path = self.directory / f'{name}.log'
+            with path.open('w') as output:
+                self.recorders[path] = subprocess.Popen([self.engine, *command], stdout=output,
+                                                        stderr=subprocess.STDOUT)
+
     def deploy(self):
         settings = (self.directory / '.env').read_text()
         self.env['CHUNK_TOKEN'] = re.search(r'^CHUNK_OPERATOR_TOKEN=(.+)$', settings, re.MULTILINE)[1]
@@ -75,6 +90,13 @@ class Install:
         self.run(self.old, 'environments', 'create', 'staging')
         self.run(self.old, 'deploy', ROOT / 'examples/local', '--env', 'staging', timeout=1800)
         return re.search(r'env-[0-9a-f]{24}\.localhost', self.run(self.old, 'environments'))[0]
+
+    def recorded(self):
+        for path, recorder in self.recorders.items():
+            recorder.terminate()
+            recorder.wait()
+            lines = [line for line in path.read_text().splitlines() if 'exec_' not in line]
+            print(f'--- {path.stem}', *lines, sep='\n', flush=True)
 
     def logs(self):
         for name in self.containers('network=chunk', state=None) | self.gateways():
@@ -146,6 +168,7 @@ async def play(install, hostname, version):
         usual = sorted(waits)[len(waits) // 2]
         jvms = set(install.workload('jvm'))
         joining = asyncio.create_task(keep_joining())
+        install.record()
         step('upgrading')
         await asyncio.to_thread(install.server, install.new, 'upgrade')
 
@@ -223,6 +246,7 @@ def main():
             install.logs()
             raise
         finally:
+            install.recorded()
             step('removing the install')
             install.remove()
 
