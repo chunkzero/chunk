@@ -30,6 +30,7 @@ LABEL org.opencontainers.image.title="chunk-management" \
       org.opencontainers.image.licenses="FSL-1.1-MIT" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
+COPY LICENSE.md /usr/share/licenses/chunk/
 WORKDIR /app
 COPY --from=build /out /app
 COPY --from=build --chown=65532:65532 /data /data

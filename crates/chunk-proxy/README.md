@@ -12,7 +12,7 @@ of `chunk.minecraft.v1` (profile, resource packs, commands) that service carries
 
 ## The `chunk-gateway` process
 
-`chunk-gateway` (image `chunk-gateway`, built with `just gateway-image`) follows management's
+`chunk-gateway` (image `ghcr.io/chunkzero/chunk-gateway`, or built with `just gateway-image`) follows management's
 `GatewayService.WatchRoutes` and keeps serving the last routes it had while management is unreachable. It answers pings
 for sleeping environments from the status management stored, unless the environment asks to be woken by pings, and
 otherwise wakes one through `GatewayService.Wake` only once a login has authenticated with Mojang. Every ten seconds it

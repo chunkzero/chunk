@@ -22,6 +22,10 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && cargo build --release --locked -p chunk-environment -p chunk-runner -p chunk-cell \
     && cp target/release/chunk-environment target/release/chunk-runner target/release/chunk-cell /usr/local/bin/ \
     && mkdir /data
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    python3 scripts/rust-notices.py --package chunk-environment --package chunk-runner --package chunk-cell \
+    > THIRD_PARTY_LICENSES
 
 FROM gcr.io/distroless/cc-debian13:nonroot
 ARG VERSION
@@ -32,6 +36,7 @@ LABEL org.opencontainers.image.title="chunk-environment" \
       org.opencontainers.image.licenses="FSL-1.1-MIT" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
+COPY --from=build /src/LICENSE.md /src/THIRD_PARTY_LICENSES /usr/share/licenses/chunk/
 COPY --from=build /usr/local/bin/chunk-environment /usr/local/bin/chunk-runner /usr/local/bin/chunk-cell \
     /usr/local/bin/
 COPY --from=build --chown=65532:65532 /data /data

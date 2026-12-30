@@ -16,7 +16,8 @@ CHUNK_OPERATOR_TOKEN=chunk_$(head -c 32 /dev/urandom | base64 | tr -d '/+=') \
 bun src/main.ts
 ```
 
-`just management-image` builds the `chunk-management:<workspace version>` image, dashboard included.
+Each release publishes the `ghcr.io/chunkzero/chunk-management:<version>` image, dashboard included;
+`just management-image` builds `localhost/chunk-management:<workspace version>`.
 
 | Variable                               | Default                       | Meaning                                                                                                  |
 | -------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------- |

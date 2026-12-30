@@ -19,25 +19,23 @@ the bundle declares.
 ## Running
 
 You need Docker or Podman with a compose provider (`podman compose` runs `docker-compose` or `podman-compose` from the
-`PATH`), and the toolchain from the root README's [Getting started](../../README.md#getting-started). For rootless
-Podman, enable its socket: `systemctl --user enable --now podman.socket`.
+`PATH`). For rootless Podman, enable its socket: `systemctl --user enable --now podman.socket`.
 
-From the repository root, build the images:
-
-```sh
-just image && just jvm-image 25 && just gateway-image && just management-image
-```
-
-Then, in this directory, create `.env` and start the stack:
+In this directory, create `.env` and start the stack:
 
 ```sh
-cp .env.example .env && chmod 600 .env  # then fill in the secrets and the engine socket, as its comments show
+cp .env.example .env && chmod 600 .env  # then fill in the version, the secrets and the engine socket
 docker compose up -d                    # or: podman compose up -d
 ```
 
 Keep `.env` for the life of the install: `CHUNK_SECRET_KEY` encrypts stored secrets. [`.env.example`](.env.example) also
-lists the optional settings, such as the player port, the gateway domain, where management is published, and the images.
-The `chunk` network has a fixed name, so one engine runs one install.
+lists the optional settings, such as the player port, the gateway domain, and where management is published. The `chunk`
+network has a fixed name, so one engine runs one install.
+
+Every [release](https://github.com/chunkzero/chunk/releases), nightlies included, publishes its images for x64 and ARM
+to `ghcr.io/chunkzero` under its version. To run a checkout instead, build them from the repository root with
+`just image && just gateway-image && just management-image && just jvm-image`, and set `CHUNK_IMAGE_REGISTRY=localhost`
+and `CHUNK_VERSION` to the workspace version in `Cargo.toml`.
 
 Other management settings go in a `compose.override.yaml` next to `compose.yaml`, which Compose reads automatically. For
 example, to let idle environments sleep until a player logs in:
@@ -67,9 +65,9 @@ release takes room until its players have left. `docker compose up -d` then rest
 with the new limits.
 
 Without log storage that volume is the only copy of every environment's data, and environments never leave the cell.
-Changing `CHUNK_ENVIRONMENT_IMAGE` then doesn't replace the cell on its own: once no environment is awake, remove the
-cell's container, but not its volume (`docker rm -f chunk-cell-...`), and management creates it again on the new image
-with the same volume. With log storage, changing the image drains the cell: management creates a cell on the new image,
+Changing `CHUNK_VERSION` then doesn't replace the cell on its own: once no environment is awake, remove the cell's
+container, but not its volume (`docker rm -f chunk-cell-...`), and management creates it again on the new image with the
+same volume. With log storage, changing the version drains the cell: management creates a cell on the new image,
 sleeping environments move to it at once, awake ones at their next sleep, and an hour later (`CHUNK_CELL_DRAIN_SECONDS`)
 the rest are restarted there; then the old cell and its volume are removed. Its local copies also make room for
 themselves: when the cores' data passes 90% of `CHUNK_CELL_DISK_MIB` (32 GiB), the least recently used sleepers' copies
@@ -88,11 +86,11 @@ To reach management from elsewhere, put a TLS reverse proxy in front, and set `C
 
 ## Deploying
 
-Back in the repository root, build the CLI and put it on your `PATH`, then log in, create a project and an environment,
-and deploy a project to it, here the [local example](../../examples/local/README.md):
+[Install the CLI](../../docs/distribution.md#install), at the version the install runs, then log in, create a project
+and an environment, and deploy a project to it, here the [local example](../../examples/local/README.md) from the
+repository root:
 
 ```sh
-just toolchain && export PATH="$PWD/target/debug:$PATH"
 chunk auth login --url http://localhost:8080  # CHUNK_PUBLIC_URL
 chunk projects create my-server
 chunk environments create prod
