@@ -30,6 +30,7 @@ services:
   gateway-a: &offline
     environment:
       CHUNK_OFFLINE_LOGINS: "1"
+      RUST_LOG: info,chunk_proxy=debug
   gateway-b: *offline
 """
 WORKLOADS = ('cell', 'runner', 'jvm')
