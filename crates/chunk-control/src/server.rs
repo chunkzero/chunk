@@ -139,8 +139,11 @@ pub async fn run(config: Config, ready: oneshot::Sender<Ready>, stop: Cancellati
     result.and(stopped).and(control.close().map_err(io::Error::other))
 }
 
+/// How long a control that hands its hosts over waits for accepted operations, such as claims waiting for capacity.
+const HAND_OVER_WAIT: Duration = Duration::from_secs(1);
+
 /// Once `closing` is cancelled, stops admitting operations, awaits accepted ones, stops the capacity executor and
-/// then every host, and only then cancels `transport`.
+/// then every host, unless control is handing them over, and only then cancels `transport`.
 async fn stop_hosts(
     control: &Control,
     operations: &Operations,
@@ -153,7 +156,12 @@ async fn stop_hosts(
     // Otherwise new operations could keep the tracker from ever emptying.
     control.stop_admitting();
     operations.close();
-    operations.wait().await;
+    if control.handing_over() {
+        // Callers repeat what this cuts off with the next control, under the same operation IDs.
+        let _ = tokio::time::timeout(HAND_OVER_WAIT, operations.wait()).await;
+    } else {
+        operations.wait().await;
+    }
     // Accepted operations may wait on capacity, so the executor stops after them and before hosts stop.
     executor.cancel();
     let executed = capacity.await.map_err(io::Error::other);

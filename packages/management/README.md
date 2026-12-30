@@ -185,8 +185,8 @@ gets it as `CHUNK_FUNCTION_RUNNER`, with `CHUNK_FUNCTION_RUNNER_CREDENTIAL`, whi
 environment from the runner key. Management derives that key from `CHUNK_SECRET_KEY` and hands it to runners as
 `CHUNK_RUNNER_KEY`, so changing the secret key changes it too. The Docker provider runs one runner for the install,
 `chunk-runner-<install ID>` on the machine network, created when the first cell needs it, restarted by the engine,
-recreated by the reconciler if it disappears, and kept while management runs; cores reach it by name. It has 4 GiB of
-memory and no CPU limit, and the reconciler's sweep leaves it alone.
+recreated by the reconciler if it disappears or its image or environment changes, and kept while management runs; cores
+reach it by name. It has 4 GiB of memory and no CPU limit, and the reconciler's sweep leaves it alone.
 
 Every container and named volume the provider creates carries `chunk.install`, `chunk.environment`, `chunk.request` and
 `chunk.workload` labels (the function runner only `chunk.install` and `chunk.workload`) (anonymous volumes an image
@@ -198,7 +198,10 @@ for new capacity. A released request never gets a running machine.
 
 When core reports that it may be suspended, the reconciler suspends the environment's JVM machines (the Docker provider
 pauses them) and takes core out of its cell's running set, so the agent stops it. An accepted `GatewayService.Wake` or a
-due wake alarm starts core again as a new process, which releases the JVM machines of the one before.
+due wake alarm starts core again as a new process. A core that starts with the epoch of the one before, on the same
+store, takes over its capacity requests; once running, it keeps the JVMs whose machines still run and ends the sessions
+of the others at once. A core restored from the log store has a new epoch, and management releases the JVM machines of
+the one before.
 
 Several management processes may share a database; the one holding the reconciler's advisory lock leads, and a new
 leader fences the old one's writes. The leader works on up to `CHUNK_RECONCILE_CONCURRENCY` environments at once, one
@@ -213,10 +216,31 @@ sleeping cores leave it at once and wake cold elsewhere, its awake cores leave a
 `CHUNK_CELL_DRAIN_SECONDS` after the reconciler first sees it draining, the rest are stopped and started on another
 cell. Once no environment is on it and its processes are gone, the cell and its volume are destroyed. A cell drains when
 the operator asks (`CellAdminService.DrainCell`, or Drain on the dashboard's Machines page), when it is the emptiest of
-several idle cells and the rest keep their headroom without it, and when it runs another image than
-`CHUNK_ENVIRONMENT_IMAGE`, so changing the image replaces every cell. Without a log store nothing can leave a cell: a
-draining cell keeps its environments, which still wake there, and goes only once none is left, and an image change
-doesn't drain cells.
+several idle cells and the rest keep their headroom without it, and, with a provider that can't replace machines, when
+it runs another image than `CHUNK_ENVIRONMENT_IMAGE`. Without a log store nothing can leave a cell: a draining cell
+keeps its environments, which still wake there, and goes only once none is left, and an image change doesn't drain
+cells.
+
+**Changing the environment image.** With the Docker provider, or another with `replace`, management replaces each cell
+that runs another image than `CHUNK_ENVIRONMENT_IMAGE` in place, with or without a log store. It pulls the image and
+creates the new container before it stops the old one, then starts the new one under the same name, address and volume.
+The old cores hand over: they stop without stopping their JVMs, and the new cores take those JVMs and the gateways'
+players back over. Players stay connected and sessions keep running; calls to the backend and logins wait or fail until
+the new core serves. Cells go one at a time, and the next only once the last one's agent has attached, so an image that
+doesn't start affects one cell. A pass cut short is finished by the next one. The function runner is replaced before the
+cells, the new one starting beside the old.
+
+- Images are compared by the reference as configured, so pushing a new image to the same tag changes nothing.
+- JVMs and gateways keep the image they run: JVMs take a changed `CHUNK_JVM_IMAGE` when they next start, and the
+  operator replaces gateways.
+- Docker keeps a container's address across the replacement from 29.0.4 on, or on a network created with an explicit
+  subnet; Podman always does. Otherwise the cell gets a new address: management releases the JVMs that used the old one,
+  and their players are disconnected.
+
+**Versions.** The protocol between management, cores, gateways and JVMs carries no version. The rule is that each side
+accepts the others one release older: update management first, then the environment image, then gateways and the JVM
+image. A release that changes `chunk.sync.v1` or `chunk.management.v1` keeps accepting what the release before it sends,
+and new fields have to work when absent.
 
 **Disk.** When the state directories a cell's agent reports add up to more than 90% of `CHUNK_CELL_DISK_MIB`, the
 reconciler takes sleeping cores off the cell, least recently stopped first, until they fit again; the agent deletes
@@ -226,9 +250,10 @@ their local stores, and their next wake restores from the log store. Without a l
 ahead, and a draining one is destroyed with whatever it still runs.
 
 **Providers.** The package exports `start(config, extensions)` from `src/index.ts`. An install can plug in its own
-provider (`Provider` in `src/providers/provider.ts`, including `ensureRunner`, which places function runners), extra
-Connect services and migrations, its own authentication, and its own log store credential issuer through `Extensions`,
-instead of the Docker/Podman provider `src/main.ts` uses.
+provider (`Provider` in `src/providers/provider.ts`, including `ensureRunner`, which places function runners, and the
+optional `replace`, which swaps a machine for a new one under the same name with the same volumes), extra Connect
+services and migrations, its own authentication, and its own log store credential issuer through `Extensions`, instead
+of the Docker/Podman provider `src/main.ts` uses.
 
 ## Log storage
 

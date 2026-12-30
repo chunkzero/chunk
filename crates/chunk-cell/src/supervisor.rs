@@ -125,7 +125,7 @@ impl Supervisor {
         }
     }
 
-    /// Follows `desired` until `stop`, then stops every core and waits for each to exit. Nothing starts, stops or is
+    /// Follows `desired` until `stop`, then has every core hand over its JVMs and waits for each to exit. Nothing starts, stops or is
     /// deleted before the first desired set arrives.
     pub(crate) async fn run(
         mut self,
@@ -177,9 +177,15 @@ impl Supervisor {
             if let Some(running) = &slot.process {
                 let keep = desired.is_some_and(|core| core.running && **core == *running.core);
                 let problem = if keep { over_limit(slot, running, self.polling.is_some()) } else { None };
+                // Under another start, management counts the core as stopped since, and its JVMs with it.
+                let replaced = desired.is_some_and(|core| core.running && core.start == running.core.start);
                 let running = slot.process.as_mut().expect("running");
                 if !keep {
-                    running.stop(CoreExitReason::Stopped, now);
+                    if replaced {
+                        running.hand_over(now);
+                    } else {
+                        running.stop(CoreExitReason::Stopped, now);
+                    }
                 }
                 match problem {
                     Some(Limit::Memory) => running.kill(CoreExitReason::Memory, now, cgroups),
@@ -377,7 +383,7 @@ impl Supervisor {
         });
     }
 
-    /// Asks every core to stop and waits for each to exit, killing those that don't in time.
+    /// Asks every core to hand over to the one the cell's next agent starts and waits for each to exit, killing those that don't in time.
     async fn shutdown(&mut self) {
         let mut tick = tokio::time::interval(self.timing.tick);
         loop {
@@ -386,7 +392,7 @@ impl Supervisor {
             for (environment, slot) in &mut self.slots {
                 if let Some(process) = &mut slot.process {
                     running = true;
-                    process.stop(CoreExitReason::Stopped, now);
+                    process.hand_over(now);
                     let cgroups = self.cgroups.as_deref().map(|cgroups| (cgroups, environment.as_str()));
                     process.escalate(now, self.timing.grace, cgroups);
                 }

@@ -6,6 +6,7 @@ import { chooseCell } from "../src/cells/placement.ts";
 import { chooseDrain, chooseEvictions } from "../src/cells/scaling.ts";
 import { cellTokenContext, coreTokenContext } from "../src/cells/store.ts";
 import { loadConfig } from "../src/config.ts";
+import type { Deps } from "../src/deps.ts";
 import { reconcile, type ReconcilerOptions, takeLeadership } from "../src/environments/reconciler.ts";
 import { runnerCredential } from "../src/environments/runner.ts";
 import { AuthService } from "../src/gen/chunk/management/v1/auth_pb.ts";
@@ -19,6 +20,7 @@ import {
 import { CapacityState, EnvironmentService, Workload } from "../src/gen/chunk/management/v1/environment_pb.ts";
 import { ProjectService } from "../src/gen/chunk/management/v1/projects_pb.ts";
 import type { LogStoreIssuer } from "../src/logstore/issuer.ts";
+import { ProviderTimeoutError } from "../src/providers/bounded.ts";
 import { fakeProvider } from "./fake-provider.ts";
 import {
   codeOf,
@@ -113,11 +115,11 @@ async function deployedIn(h: Harness, pass: () => Promise<void>) {
   const revision = async () =>
     (await h.sql<{ revision: bigint }[]>`select revision from environments where id = ${environmentId}`)[0]?.revision ??
     0n;
-  /** A new core process attaches, as one does each time its cell starts it. */
-  const attach = async () => {
+  /** A new core process attaches, as one does each time its cell starts it; under a higher epoch, it restored. */
+  const attach = async (epoch = 1n) => {
     const abort = new AbortController();
     aborts.push(abort);
-    const stream = client.attach({ instanceId: crypto.randomUUID(), core: true, epoch: 1n }, { signal: abort.signal });
+    const stream = client.attach({ instanceId: crypto.randomUUID(), core: true, epoch }, { signal: abort.signal });
     ({ lease } = await next(stream[Symbol.asyncIterator]()));
     sequence = 0n;
     return lease;
@@ -357,7 +359,7 @@ describe.skipIf(!databaseUrl)("cells", () => {
       CapacityState.RELEASED,
     );
 
-    // #355: a core restored in place, as after its process restarted, supersedes the instance before it, whose machine
+    // #355: a core restored under a new epoch supersedes the instance before it, whose machine
     // is torn down before the new instance's capacity is created.
     await e1.attach();
     await e1.client.ensureCapacity(capacity(e1.lease(), "first"));
@@ -365,7 +367,7 @@ describe.skipIf(!databaseUrl)("cells", () => {
     const firstName = machineOf(e1.environmentId, "first");
     expect(machines.get(firstName)?.machine.state).toBe("running");
     expect(machines.get(firstName)?.spec.env.CHUNK_CORE_ENDPOINT).toBe("http://10.0.1.5:7072");
-    await e1.attach();
+    await e1.attach(2n);
     await e1.client.ensureCapacity(capacity(e1.lease(), "restored"));
     const calls: string[] = [];
     // A slow removal, which new capacity waits for.
@@ -388,7 +390,7 @@ describe.skipIf(!databaseUrl)("cells", () => {
     expect(calls.indexOf(`destroy ${firstName}`)).toBeLessThan(calls.indexOf(`create ${restoredName}`));
 
     // A removal that fails holds the new capacity back until a later pass removes the old machine.
-    await e1.attach();
+    await e1.attach(3n);
     await e1.client.ensureCapacity(capacity(e1.lease(), "again"));
     hooks.destroy = (name) => {
       if (name === restoredName) throw new Error("host unreachable");
@@ -574,5 +576,118 @@ describe.skipIf(!databaseUrl)("draining cells", () => {
     await h.sql`update cells set instance_id = 'agent', report_time = now() - interval '5 minutes' where id = ${cellId}`;
     await pass();
     expect(await h.sql`select 1 from cells where id = ${cellId}`).toHaveLength(1);
+  });
+});
+
+describe.skipIf(!databaseUrl)("replacing cells", () => {
+  let h: Harness;
+  const { provider, machines, hooks, boots, runners, replaced } = fakeProvider({ replaces: true });
+  let options: ReconcilerOptions;
+  let epoch = 0n;
+  beforeAll(async () => {
+    h = await startHarness();
+    epoch = await takeLeadership(h.db);
+    options = {
+      provider,
+      image: "chunk/environment:1",
+      jvmImage: "chunk-jvm:{java}",
+      managementUrl: h.url,
+      // Room for one core of 256 MiB.
+      cellMemoryMib: 512,
+      cellsMax: 2,
+      cellDiskMib: 32_768,
+      cellHeadroomPercent: 0,
+      cellDrainSeconds: 3600,
+      corePort: 7070,
+      ...reconcilerLimits,
+    };
+  });
+  afterAll(() => h.close());
+
+  const cellRows = () =>
+    h.sql<
+      {
+        id: string;
+        image: string;
+        state: string;
+        machine_id: string;
+        machine_name: string;
+        instance_id: string;
+        token: Uint8Array;
+      }[]
+    >`select id, image, state, machine_id, machine_name, instance_id, token from cells order by seq`;
+
+  /** Cell `cellId`'s agent attaches from `address` as `instanceId`. */
+  async function attachAgent(cellId: string, instanceId: string, address: string) {
+    const [row] = (await cellRows()).filter(({ id }) => id === cellId);
+    const token = new TextDecoder().decode(
+      await h.keys.cipher.open(row?.token ?? new Uint8Array(), cellTokenContext(cellId)),
+    );
+    const abort = new AbortController();
+    const stream = h
+      .client(CellService, token)
+      .attach({ instanceId, version: "1", privateAddress: address }, { signal: abort.signal });
+    await next(stream[Symbol.asyncIterator]());
+    abort.abort();
+  }
+
+  test("cells on another image are replaced in place one at a time, with or without a log store", async () => {
+    let deps: Deps = h.deps;
+    const pass = () => reconcile(deps, options, epoch);
+    const a = await deployedIn(h, pass);
+    const b = await deployedIn(h, pass);
+    const [first, second] = await cellRows();
+    if (!first || !second) throw new Error("each core takes a cell");
+    await attachAgent(first.id, "a-1", "10.0.1.1");
+    await attachAgent(second.id, "b-1", "10.0.1.2");
+    await pass();
+    expect(replaced).toEqual([]);
+
+    // The provider gives up midway, as when the image is still being fetched.
+    options = { ...options, image: "chunk/environment:2" };
+    hooks.replace = () => Promise.reject(new ProviderTimeoutError("slow"));
+    await pass();
+    expect((await cellRows()).map(({ image }) => image)).toEqual(["chunk/environment:1", "chunk/environment:1"]);
+    hooks.replace = undefined;
+
+    await pass();
+    expect(replaced).toEqual([first.machine_name]);
+    expect(runners.get(first.machine_name)?.image).toBe("chunk/environment:2");
+    let [row, other] = await cellRows();
+    expect(row).toMatchObject({ image: "chunk/environment:2", state: "active", instance_id: "" });
+    expect(row?.machine_id).toBe(machines.get(first.machine_name)?.machine.id ?? "");
+    expect(other).toMatchObject({ image: "chunk/environment:1", instance_id: "b-1" });
+    expect((await a.core())?.cell_id).toBe(first.id);
+    expect((await a.core())?.core_running).toBe(true);
+
+    // The next one waits until the first's new agent attached.
+    await pass();
+    expect(replaced).toHaveLength(1);
+    await attachAgent(first.id, "a-2", "10.0.1.1");
+    deps = { ...h.deps, logStore };
+    await pass();
+    expect(replaced).toEqual([first.machine_name, second.machine_name]);
+    [row, other] = await cellRows();
+    expect([row?.state, other?.state]).toEqual(["active", "active"]);
+    expect((await b.core())?.cell_id).toBe(second.id);
+    // Neither old machine was ever started again.
+    expect([boots.get(first.machine_name), boots.get(second.machine_name)]).toEqual([1, 1]);
+    a.close();
+    b.close();
+  });
+
+  test("a cell whose address changed releases its environments' JVM machines, which can't reach it", async () => {
+    const [first] = await cellRows();
+    const [environment] = await h.sql<{ id: string }[]>`select id from environments where cell_id = ${first?.id ?? ""}`;
+    await h.sql`
+      insert into capacity_requests (environment_id, request_id, workload, machine_profile, release_id, app_id,
+        memory_mib, state, credential, credential_digest, owner_instance_id)
+      values (${environment?.id ?? ""}, 'cap', 1, 'default', 'r1', 'lobby', 512, ${CapacityState.READY}, '', '', 'core')`;
+    const state = async () =>
+      (await h.sql<{ state: number }[]>`select state from capacity_requests where request_id = 'cap'`)[0]?.state;
+    await attachAgent(first?.id ?? "", "a-3", "10.0.1.1");
+    expect(await state()).toBe(CapacityState.READY);
+    await attachAgent(first?.id ?? "", "a-4", "10.0.1.9");
+    expect(await state()).toBe(CapacityState.RELEASING);
   });
 });

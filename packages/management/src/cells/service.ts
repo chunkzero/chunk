@@ -2,15 +2,16 @@ import { isIP } from "node:net";
 
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import type { ServiceImpl } from "@connectrpc/connect";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 
 import { notify } from "../changes.ts";
 import type { Deps } from "../deps.ts";
+import { releasable, releasedState } from "../environments/store.ts";
 import type { CellService } from "../gen/chunk/management/v1/cell_pb.ts";
 import { recordSamples } from "../metrics/store.ts";
 import { cellOf } from "../rpc/caller.ts";
 import { endIfShuttingDown, invalid, notFound, streamSignal } from "../rpc/validate.ts";
-import { cellCores, cells, environments } from "../schema.ts";
+import { capacityRequests, cellCores, cells, environments } from "../schema.ts";
 import { desiredCores } from "./desired.ts";
 import { usageSamples } from "./usage.ts";
 
@@ -55,7 +56,15 @@ export function cellService(deps: Deps): Partial<ServiceImpl<typeof CellService>
             .select({ id: environments.id })
             .from(environments)
             .where(eq(environments.cell_id, cellId));
-          for (const { id } of hosted) await notify(tx, { kind: "environment", environmentId: id });
+          const ids = hosted.map(({ id }) => id);
+          // Running JVMs know only the address before, so their cores can't take them over.
+          if (cell.address && ids.length > 0) {
+            await tx
+              .update(capacityRequests)
+              .set({ state: releasedState })
+              .where(and(inArray(capacityRequests.environment_id, ids), inArray(capacityRequests.state, releasable)));
+          }
+          for (const id of ids) await notify(tx, { kind: "environment", environmentId: id });
         });
         let sentRevision: bigint | undefined;
         let sentAt = 0;

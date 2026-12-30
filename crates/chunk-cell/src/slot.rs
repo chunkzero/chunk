@@ -47,10 +47,20 @@ pub(crate) struct Stop {
 }
 
 impl Running {
-    /// Asks the core to exit, unless that already happened.
+    /// Asks the core to stop its JVMs and exit, unless it was already asked to exit.
     pub(crate) fn stop(&mut self, reason: CoreExitReason, now: Instant) {
+        self.ask(Signal::TERM, reason, now);
+    }
+
+    /// Asks the core to exit but leave its JVMs to the next process on its state directory, unless it was already asked
+    /// to exit.
+    pub(crate) fn hand_over(&mut self, now: Instant) {
+        self.ask(Signal::USR1, CoreExitReason::Stopped, now);
+    }
+
+    fn ask(&mut self, signal: Signal, reason: CoreExitReason, now: Instant) {
         if self.stop.is_none() {
-            self.process.signal(Signal::TERM);
+            self.process.signal(signal);
             self.stop = Some(Stop { since: now, reason, killed: false });
         }
     }

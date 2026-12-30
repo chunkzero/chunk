@@ -76,13 +76,13 @@ impl Control {
         let _guard = operation.lock().await;
         let draining = || self.draining.load(std::sync::atomic::Ordering::Acquire);
         if draining() {
-            return Err(Error::Invalid("control draining"));
+            return Err(Error::Invalid(crate::DRAINING));
         }
         self.admit()?;
         let unavailable = self.unavailable()?;
         self.update(|state| {
             if draining() {
-                return Err(Error::Invalid("control draining"));
+                return Err(Error::Invalid(crate::DRAINING));
             }
             reserve(state, &seats, &unavailable)
         })?;

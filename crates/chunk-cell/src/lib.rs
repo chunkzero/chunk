@@ -98,7 +98,8 @@ impl Config {
     }
 }
 
-/// Runs the cell until `stop`, then stops every core, waiting for each to exit.
+/// Runs the cell until `stop`, then waits for every core to exit. The cores leave their JVMs running for those the next
+/// agent on this state starts, since a cell is only stopped to be replaced or once management moved its cores away.
 /// # Errors
 /// Reports a state directory the agent can't use.
 pub async fn run(config: Config, stop: CancellationToken) -> io::Result<()> {

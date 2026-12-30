@@ -78,6 +78,7 @@ pub(super) fn operation(failure: &chunk_control::Error) -> Error {
             | chunk_control::OPERATOR_CALL_CHANGED,
         ) => Code::OperationMismatch,
         Control::Invalid(super::super::runner::LAUNCH_MISMATCH | chunk_control::NOT_HOSTED) => Code::Denied,
+        Control::Invalid(chunk_control::DRAINING) => Code::Unavailable,
         Control::Invalid(_) | Control::Refused(_) => Code::Invalid,
         Control::Capacity | Control::Busy => Code::Overloaded,
         Control::Stopped => Code::Stopped,

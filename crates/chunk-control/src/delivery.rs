@@ -168,6 +168,17 @@ impl Control {
         self.draining.store(true, std::sync::atomic::Ordering::Release);
     }
 
+    /// Leaves every runtime process running, for the control that opens this one's state next to adopt: from now on,
+    /// [`Self::shutdown`] and stopping the server stop none.
+    pub fn hand_over(&self) {
+        self.handing_over.store(true, std::sync::atomic::Ordering::Release);
+        self.stop_admitting();
+    }
+
+    pub(crate) fn handing_over(&self) -> bool {
+        self.handing_over.load(std::sync::atomic::Ordering::Acquire)
+    }
+
     /// Stops the owned runtime processes directly, without recording it, since the environment store may have
     /// stopped; each JVM is asked on its topic first. Dropping control alone preserves them for recovery.
     /// # Errors
@@ -181,6 +192,9 @@ impl Control {
         // If the barrier fails, such as after a failed disk write, JVMs are still fenced and stopped from the last
         // published state and the launch records, and the error is reported.
         let mut result = self.authority.writer().map(drop);
+        if self.handing_over() {
+            return result;
+        }
         let mut stopped = BTreeSet::new();
         // Repeats until a pass finds no host it hasn't stopped, so hosts that a placement or recovery transition
         // recorded during a pass are stopped too.

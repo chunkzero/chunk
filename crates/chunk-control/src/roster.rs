@@ -76,7 +76,7 @@ impl Control {
         let unavailable = self.unavailable()?;
         let reserved = self.update(|state| {
             if self.draining.load(std::sync::atomic::Ordering::Acquire) {
-                return Err(Error::Invalid("control draining"));
+                return Err(Error::Invalid(crate::DRAINING));
             }
             if let Some(roster) = state.rosters.get(&request.operation_id) {
                 return retried(state, roster, request);
