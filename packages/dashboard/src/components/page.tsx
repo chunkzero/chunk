@@ -1,54 +1,64 @@
 import * as stylex from "@stylexjs/stylex";
 import type { ReactNode } from "react";
 
-import { colors, fontSizes, lineHeights, radii, space } from "../tokens.stylex.ts";
+import { colors, radii, space } from "../tokens.stylex.ts";
+import { text } from "./styles.ts";
 
-const fadeIn = stylex.keyframes({ from: { opacity: 0 } });
+const wide = "@media (min-width: 48rem)";
 
 const styles = stylex.create({
   page: {
-    flex: 1,
     display: "flex",
     flexDirection: "column",
     gap: space.s6,
     width: "100%",
-    maxWidth: "72rem",
+    maxWidth: "84rem",
     marginInline: "auto",
-    paddingInline: space.s6,
-    paddingBlock: space.s8,
-    animationName: fadeIn,
-    animationDuration: "200ms",
+    paddingInline: { default: space.s4, [wide]: space.s8 },
+    paddingBlock: { default: space.s5, [wide]: space.s8 },
   },
+  header: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: space.s3, minHeight: space.s8 },
+  title: { flex: 1 },
+  actions: { display: "flex", alignItems: "center", gap: space.s2 },
   empty: {
     display: "flex",
+    flexDirection: "column",
     alignItems: "center",
     justifyContent: "center",
-    minHeight: "13.2rem",
+    gap: space.s2,
+    minHeight: "12rem",
     padding: space.s8,
     borderWidth: "1px",
     borderStyle: "dashed",
-    borderColor: colors.border,
+    borderColor: colors.input,
     borderRadius: radii.lg,
     textAlign: "center",
-    fontSize: fontSizes.sm,
-    lineHeight: lineHeights.sm,
-    color: colors.mutedForeground,
   },
-  error: { fontSize: fontSizes.sm, lineHeight: lineHeights.sm, color: colors.destructive },
 });
 
 export function Page({ children }: { children: ReactNode }) {
   return <main {...stylex.props(styles.page)}>{children}</main>;
 }
 
+/** A page's title, with what sits beside it and its actions. */
+export function PageHeader({ title, actions, children }: { title: string; actions?: ReactNode; children?: ReactNode }) {
+  return (
+    <header {...stylex.props(styles.header)}>
+      <h1 {...stylex.props(text.title, text.truncate, !children && styles.title)}>{title}</h1>
+      {children && <div {...stylex.props(styles.title)}>{children}</div>}
+      {actions && <div {...stylex.props(styles.actions)}>{actions}</div>}
+    </header>
+  );
+}
+
 export function EmptyState({ children }: { children: ReactNode }) {
-  return <div {...stylex.props(styles.empty)}>{children}</div>;
+  return <div {...stylex.props(styles.empty, text.body, text.muted)}>{children}</div>;
 }
 
 export function ErrorText({ error, style }: { error: string | undefined; style?: stylex.StyleXStyles }) {
   if (!error) return null;
   return (
-    <p role="alert" {...stylex.props(styles.error, style)}>
+    <p role="alert" {...stylex.props(text.body, text.danger, style)}>
       {error}
     </p>
   );

@@ -45,7 +45,7 @@ export const fieldStyles = stylex.create({
 });
 
 const styles = stylex.create({
-  input: { height: "2.475rem", minHeight: "2.75rem", paddingInline: "1rem" },
+  input: { height: "2.25rem" },
 });
 
 export function Input({
