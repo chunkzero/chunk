@@ -1,9 +1,9 @@
 # Self-hosting with Compose
 
-`compose.yaml` runs chunk on one Docker or Podman host: Postgres, [management](../../packages/management/README.md) with
-its dashboard, and the [gateway](../../crates/chunk-proxy/README.md) that players connect to, which serves every
-environment. Management starts each environment's machines itself, through the engine's socket, on the `chunk` network
-the bundle declares.
+`compose.yaml` runs chunk on one Docker or Podman host: Postgres with daily [backups](#backups),
+[management](../../packages/management/README.md) with its dashboard, and the
+[gateway](../../crates/chunk-proxy/README.md) that players connect to, which serves every environment. Management starts
+each environment's machines itself, through the engine's socket, on the `chunk` network the bundle declares.
 
 ## Security
 
@@ -81,8 +81,37 @@ The dashboard is at `CHUNK_PUBLIC_URL`, `http://localhost:8080` by default; sign
 The [`chunk` CLI](../../crates/chunk-cli/README.md) logs in through it. Scripts can call the `chunk.management.v1` API
 over Connect JSON with the operator token as a bearer token.
 
-To reach management from elsewhere, put a TLS reverse proxy in front, and set `CHUNK_PUBLIC_URL` to its URL and
-`CHUNK_MANAGEMENT_PUBLISH` to where the proxy reaches it.
+To use chunk from another machine, management needs a public URL: the CLI uploads releases to it, and players download
+resource packs from it. Point a domain at the host, set these in `.env`, and run `docker compose up -d`:
+
+```sh
+COMPOSE_PROFILES=https
+CHUNK_DOMAIN=chunk.example.com
+CHUNK_PUBLIC_URL=https://chunk.example.com
+```
+
+[Caddy](https://caddyserver.com) then serves management there, and obtains and renews the certificate. It needs ports 80
+and 443, reachable from the internet, which rootless engines can't publish by default. To use your own reverse proxy
+instead, set `CHUNK_PUBLIC_URL` to its URL and `CHUNK_MANAGEMENT_PUBLISH` to where the proxy reaches management.
+
+## Backups
+
+The `backup` service dumps Postgres once a day to the `backups` volume and keeps 14 days. With a release or log bucket
+configured, management copies each dump there under `backups/` and keeps it 30 days. Keep a copy of `.env` elsewhere
+too: a dump's secrets can be read only with its `CHUNK_SECRET_KEY`.
+
+**Dumps hold projects, deployments, logs and settings, not the games' own data.** Each environment's data is on the
+cell's volume, and log storage is what copies it off the host, continuously. Release archives are on the `management`
+volume unless a release bucket holds them. Without buckets, back up those volumes too.
+
+To restore a dump into a running install:
+
+```sh
+docker compose exec backup ls /backups
+docker compose stop management
+docker compose exec backup pg_restore --clean --if-exists --single-transaction -d chunk /backups/chunk-2026-12-29.dump
+docker compose start management
+```
 
 ## Deploying
 

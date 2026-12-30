@@ -1,3 +1,4 @@
+import type { Backups } from "./backups.ts";
 import { cellReserveMib } from "./environments/machines.ts";
 import type { ProviderTimeouts } from "./providers/bounded.ts";
 import type { ArchiveLimits } from "./releases/archive.ts";
@@ -24,6 +25,8 @@ export interface Config {
   gatewayToken: string | undefined;
   /** Where environments replicate their logs; unset turns replication off. */
   logStore: LogStore | undefined;
+  /** Database backups to copy to the release store's bucket, or else the log store's; unset copies none. */
+  backups: Backups | undefined;
   coreLimits: CoreLimits;
   /** How environments get machines; unset leaves every environment unprovisioned. */
   machines: Machines | undefined;
@@ -119,6 +122,10 @@ export function loadConfig(env: Env = process.env): Config {
     memoryMib: positive(env, "CHUNK_CORE_MEMORY_MIB", 512),
     diskMib: positive(env, "CHUNK_CORE_DISK_MIB", 8192),
   };
+  const releaseStore = releaseStoreOf(env);
+  const logStore = logStoreOf(env);
+  const backupDir = env.CHUNK_BACKUP_DIR;
+  const bucket = releaseStore ?? logStore;
   const publicUrl = (env.CHUNK_PUBLIC_URL ?? `http://localhost:${port}`).replace(/\/+$/, "");
   return {
     databaseUrl: required(env, "DATABASE_URL"),
@@ -128,14 +135,15 @@ export function loadConfig(env: Env = process.env): Config {
     host: env.HOST ?? "0.0.0.0",
     port,
     dataDir: env.CHUNK_DATA_DIR ?? "data",
-    releaseStore: releaseStoreOf(env),
+    releaseStore,
+    backups: backupDir && bucket ? { directory: backupDir, bucket } : undefined,
     archiveLimits: {
       maxExpandedBytes: positive(env, "CHUNK_MAX_RELEASE_EXPANDED_BYTES", 8 * 1024 ** 3),
       maxEntries: positive(env, "CHUNK_MAX_RELEASE_ENTRIES", 100_000),
     },
     gateways: gatewaysOf(env),
     gatewayToken: token(env, "CHUNK_GATEWAY_TOKEN"),
-    logStore: logStoreOf(env),
+    logStore,
     coreLimits,
     machines: machinesOf(env, publicUrl, coreLimits),
     dashboardDir: env.CHUNK_DASHBOARD_DIR || undefined,
