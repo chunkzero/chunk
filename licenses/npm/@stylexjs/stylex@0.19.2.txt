@@ -1,4 +1,4 @@
-Source: https://github.com/facebook/stylex at 1fcb9a51cbecad2c82255e0f4b45cc072fa1a95a (0.19.1), LICENSE
+Source: https://github.com/facebook/stylex at d7e6174c5384c64b87bc5fde1f57eedd7c11c5aa (0.19.2), LICENSE
 
 MIT License
 

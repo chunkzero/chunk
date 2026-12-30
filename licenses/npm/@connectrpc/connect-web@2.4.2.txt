@@ -1,4 +1,4 @@
-Source: https://github.com/connectrpc/connect-es at 378bb8fde1209afc3ab6a9b0aa97c00d0db58c24 (v2.2.0), LICENSE
+Source: https://github.com/connectrpc/connect-es at 86c5fdddd90b07ed49c1cc2fd8ca60973caddbd3 (v2.4.2), LICENSE
 
                                  Apache License
                            Version 2.0, January 2004
