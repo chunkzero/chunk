@@ -95,6 +95,7 @@ class Bot:
         self.teleports = 0
         self.error = None
         self.closing = False
+        self.transferred = False
         self.task = None
         self.writer = None
 
@@ -114,10 +115,10 @@ class Bot:
     def settings(self):
         self.send('settings', string('en_us') + b'\x02\x00\x01\x7f\x01\x00\x01\x00')
 
-    async def connect(self):
+    async def connect(self, transferred=False):
         host, port = self.address
         self.reader, self.writer = await asyncio.open_connection('127.0.0.1', port)
-        handshake = b'\0' + varint(PROTOCOL) + string(host) + struct.pack('>H', port) + b'\x02'
+        handshake = b'\0' + varint(PROTOCOL) + string(host) + struct.pack('>H', port) + (b'\x03' if transferred else b'\x02')
         self.writer.write(varint(len(handshake)) + handshake)
         self.send('login_start', string(self.name) + self.identity.bytes)
         self.log('connect', uuid=str(self.identity))
@@ -182,6 +183,10 @@ class Bot:
                         self.log('play', generation=self.plays)
                     elif name == 'code_of_conduct':
                         self.send('accept_code_of_conduct')
+                elif name == 'transfer':
+                    self.transferred = True
+                    self.log('transfer')
+                    return
                 elif name == 'start_configuration':
                     self.send('configuration_acknowledged')
                     self.state = 'configuration'
@@ -216,16 +221,16 @@ class Bot:
             await asyncio.sleep(0.05)
         self.log('PASS', check=label)
 
-    async def message(self, text, since=0):
-        await self.wait(lambda: any(text in item for item in self.messages[since:]), text)
+    async def message(self, text, since=0, timeout=60):
+        await self.wait(lambda: any(text in item for item in self.messages[since:]), text, timeout)
 
-    async def command(self, command, response):
+    async def command(self, command, response, timeout=60):
         if self.state != 'play' or self.error:
             raise RuntimeError(f'{self.name}: /{command} outside healthy play')
         start = len(self.messages)
         self.log('command', text='/' + command)
         self.send('chat_command', string(command))
-        await self.message(response, start)
+        await self.message(response, start, timeout)
 
     async def close(self):
         self.closing = True

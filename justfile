@@ -122,6 +122,22 @@ compose-check:
 managed-smoke *args: toolchain
     python3 scripts/managed-smoke.py {{ args }}
 
+# Upgrade a throwaway install from one build to another under offline bots, who must stay connected.
+upgrade-smoke: image gateway-image management-image jvm-image toolchain
+    #!/usr/bin/env bash
+    set -euo pipefail
+    engine=$(command -v podman || command -v docker)
+    version=$(just _version)
+    for build in 1 2; do
+        for image in environment gateway management; do
+            "$engine" tag "localhost/chunk-$image:$version" "localhost/chunk-$image:$version-smoke.$build"
+        done
+        "$engine" tag "localhost/chunk-jvm:$version-java25" "localhost/chunk-jvm:$version-smoke.$build-java25"
+        CHUNK_RELEASE_VERSION="$version-smoke.$build" cargo build -p chunk-cli
+        cp target/debug/chunk "target/debug/chunk-smoke-$build"
+    done
+    python3 scripts/upgrade-smoke.py target/debug/chunk-smoke-{1,2}
+
 # Run a managed core whose JVM runs in the chunk-jvm image under podman, from a release of the local example.
 jvm-e2e: toolchain (jvm-image "25")
     rm -rf target/jvm-e2e
