@@ -35,6 +35,8 @@ const stopTimeoutSeconds = 10;
 const replaceTimeoutSeconds = 30;
 /** How long a new function runner must have run before it takes over from the old one. */
 const runnerSettleMs = 1000;
+/** How long cores then have to compile their functions on it before anything else that players wait for is replaced. */
+const runnerWarmMs = 2000;
 /** Room for the runner's default 64 instances at its 48 MiB module memory limit, plus its module cache. */
 const runnerMemoryMib = 4096;
 
@@ -302,6 +304,7 @@ export function dockerProvider({ socketPath, network, installId }: DockerProvide
       await removeContainer(current.Id);
     }
     await rename(id, spec.name);
+    if (current) await new Promise((resolve) => setTimeout(resolve, runnerWarmMs));
     return status(id);
   };
 
