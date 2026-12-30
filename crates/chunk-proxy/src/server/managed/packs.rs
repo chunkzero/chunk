@@ -35,9 +35,19 @@ const DOWNLOADED: i32 = 4;
 /// The packs a client loaded, with the SHA-1 each loaded with, in the order it stacks them: later packs override
 /// earlier ones.
 #[derive(Default)]
-pub(super) struct Packs(Vec<([u8; 16], String)>);
+pub(super) struct Packs {
+    loaded: Vec<([u8; 16], String)>,
+    /// The client may still hold packs of the server that transferred it here.
+    unknown: bool,
+}
 
 impl Packs {
+    /// The packs of a client that just logged in. One `transferred` from another server keeps that server's packs, which
+    /// are removed with the first ones sent.
+    pub fn new(transferred: bool) -> Self {
+        Self { loaded: Vec::new(), unknown: transferred }
+    }
+
     /// Brings a client in configuration to `wanted`, in its order: keeps the longest prefix of the stack it holds that
     /// `wanted` begins with, removes the rest, and sends the remaining wanted packs in order, waiting for each sent pack's
     /// final status while keeping the client alive. A required pack the client doesn't load disconnects it, as does
@@ -59,13 +69,16 @@ impl Packs {
                 Ok((id, pack))
             })
             .collect::<io::Result<Vec<_>>>()?;
+        if std::mem::take(&mut self.unknown) {
+            queue(transport, &RemoveResourcePack { uuid: None })?;
+        }
         let kept = self
-            .0
+            .loaded
             .iter()
             .zip(&wanted)
             .take_while(|((id, sha1), (wanted, pack))| id == wanted && *sha1 == pack.sha1)
             .count();
-        for (id, _) in self.0.drain(kept..) {
+        for (id, _) in self.loaded.drain(kept..) {
             queue(transport, &RemoveResourcePack { uuid: Some(Uuid(id)) })?;
         }
         let sent = &wanted[kept..];
@@ -142,7 +155,8 @@ impl Packs {
                 }
             }
         }
-        self.0.extend(sent.iter().filter(|(id, _)| loaded.contains(id)).map(|(id, pack)| (*id, pack.sha1.clone())));
+        self.loaded
+            .extend(sent.iter().filter(|(id, _)| loaded.contains(id)).map(|(id, pack)| (*id, pack.sha1.clone())));
         Ok(())
     }
 }

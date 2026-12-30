@@ -2,8 +2,11 @@ mod fake;
 
 use std::{io, net::SocketAddr, num::NonZeroUsize, sync::Arc, time::Duration};
 
+use chunk_proto::sync::v1::WithdrawArguments;
 use chunk_protocol::{
-    McString, VarInt, decode_packet,
+    McString, Packet, VarInt,
+    commands::SystemMessage,
+    decode_packet,
     versions::v26_4::{Handshake, LoginDisconnect, PlayKeepAlive, PlayTransfer, StatusRequest, StatusResponse},
 };
 use tokio::{net::TcpStream, task::JoinHandle};
@@ -25,13 +28,23 @@ struct Gateway {
 
 impl Gateway {
     async fn start(routes: RouteTable) -> Self {
+        Self::start_with(routes, Duration::from_secs(3600)).await
+    }
+
+    async fn start_with(routes: RouteTable, drain_cutoff: Duration) -> Self {
+        Self::bind("127.0.0.1:0".parse().unwrap(), routes, drain_cutoff).await
+    }
+
+    async fn bind(address: SocketAddr, routes: RouteTable, drain_cutoff: Duration) -> Self {
         let config = Config {
+            share_port: true,
+            drain_cutoff,
             routes: Arc::new(StaticRoutes::new(routes)),
             offline_logins: true,
             compression_threshold: None,
             ..Config::default()
         };
-        let proxy = Proxy::bind("127.0.0.1:0".parse().unwrap(), config).await.unwrap();
+        let proxy = Proxy::bind(address, config).await.unwrap();
         let (address, drain, stop) = (proxy.local_addr().unwrap(), proxy.drain(), CancellationToken::new());
         let stopped = stop.clone();
         let running = tokio::spawn(proxy.run(async move {
@@ -73,6 +86,11 @@ impl Gateway {
 
     async fn stop(self) {
         self.stop.cancel();
+        self.stopped().await;
+    }
+
+    /// Waits until the gateway stops on its own.
+    async fn stopped(self) {
         tokio::time::timeout(Duration::from_secs(30), self.running).await.unwrap().unwrap().unwrap();
     }
 }
@@ -195,18 +213,93 @@ async fn an_environment_at_its_connection_limit_refuses_logins_while_others_take
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_drain_hands_each_player_off_to_the_hostname_they_joined() {
+async fn a_player_who_moves_on_a_draining_gateway_lands_in_the_destination_through_another() {
+    let a = Environment::start("a").await;
+    let old = Gateway::start(RouteTable::new([("a.example".into(), a.route(None))])).await;
+    let route = a.route_through("replacement", None);
+    let new = Gateway::start(RouteTable::new([("a.example".into(), route)])).await;
+    let (mut alex, mut jvm) = Client::join(old.address, "a.example", "Alex", &a).await;
+
+    // The player keeps playing on the draining gateway, which takes no more connections.
+    old.drain.start();
+    refused(old.address).await;
+    jvm.write_packet(&PlayKeepAlive { keep_alive_id: 7 }).await.unwrap();
+    assert_eq!(alex.read::<PlayKeepAlive>().await.keep_alive_id, 7);
+    assert!(a.seen(|seen| seen.withdrawals.is_empty()));
+
+    a.queue_move("move");
+    let transfer = alex.read::<PlayTransfer>().await;
+    assert_eq!((transfer.host.as_str(), transfer.port.0), ("a.example", i32::from(old.address.port())));
+    let handoff = WithdrawArguments { handoff: true, destination: "move".into() };
+    assert_eq!(a.seen(|seen| seen.withdrawals.clone()), [handoff]);
+    // With its last player gone, the old gateway stops, and core hears it leave.
+    old.stopped().await;
+    assert!(a.seen(|seen| seen.actives.iter().any(|active| active.leaving)));
+
+    let (_alex, _jvm) = Client::join(new.address, "a.example", "Alex", &a).await;
+    assert_eq!(a.seen(|seen| seen.reconnects.clone()), ["", "destination"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_player_who_stays_is_warned_and_handed_off_at_the_cutoff() {
+    let a = Environment::start("a").await;
+    let routes = RouteTable::new([("a.example".into(), a.route(None))]);
+    // The last notice comes 30 seconds before the cutoff.
+    let gateway = Gateway::start_with(routes, Duration::from_secs(32)).await;
+    let (mut alex, _jvm) = Client::join(gateway.address, "a.example", "Alex", &a).await;
+
+    gateway.drain.start();
+    let started = tokio::time::Instant::now();
+    alex.read_frame_of(SystemMessage::ID, Duration::from_secs(10)).await;
+    assert!(a.seen(|seen| seen.withdrawals.is_empty()));
+    alex.read_frame_of(PlayTransfer::ID, Duration::from_secs(40)).await;
+    assert!(started.elapsed() >= Duration::from_secs(32));
+    let handoff = WithdrawArguments { handoff: true, destination: String::new() };
+    assert_eq!(a.seen(|seen| seen.withdrawals.clone()), [handoff]);
+    gateway.stopped().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_draining_gateway_told_to_hands_everyone_off_at_once() {
     let a = Environment::start("a").await;
     let gateway = Gateway::start(RouteTable::new([("a.example".into(), a.route(None))])).await;
     let (mut alex, _alex_jvm) = Client::join(gateway.address, "a.example", "Alex", &a).await;
 
     gateway.drain.start();
+    refused(gateway.address).await;
+    gateway.drain.hand_off_now();
     let transfer = alex.read::<PlayTransfer>().await;
     assert_eq!((transfer.host.as_str(), transfer.port.0), ("a.example", i32::from(gateway.address.port())));
-    assert_eq!(a.seen(|seen| seen.withdrawals.iter().map(|(_, handoff)| *handoff).collect::<Vec<_>>()), [true]);
+    let handoff = WithdrawArguments { handoff: true, destination: String::new() };
+    assert_eq!(a.seen(|seen| seen.withdrawals.clone()), [handoff]);
+    gateway.stopped().await;
+}
 
-    // With every player handed off, the gateway stops, and core hears it leave.
-    tokio::time::timeout(Duration::from_secs(10), gateway.running).await.unwrap().unwrap().unwrap();
-    let last = a.seen(|seen| seen.actives.last().copied()).unwrap();
-    assert!(last.leaving, "{last:?}");
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn gateways_sharing_a_port_leave_it_to_the_one_not_draining() {
+    let (old_core, new_core) = (Environment::start("old").await, Environment::start("new").await);
+    let old = Gateway::start(RouteTable::any(old_core.route(None))).await;
+    let new = Gateway::bind(old.address, RouteTable::any(new_core.route(None)), Duration::from_secs(3600)).await;
+    assert_eq!(new.address, old.address);
+    // Connections already waiting when the drain starts are still served, by either.
+    let mut waiting = Vec::new();
+    for _ in 0..16 {
+        waiting.push(new.status("play.example").await);
+    }
+    old.drain.start();
+    for mut status in waiting {
+        decode_packet::<StatusResponse>(&status.read_frame(65536).await.unwrap()).unwrap();
+    }
+    old.stopped().await;
+    for _ in 0..16 {
+        assert_eq!(new.motd("play.example").await, "new");
+    }
+    new.stop().await;
+}
+
+/// Waits until nothing listens at `address`.
+async fn refused(address: SocketAddr) {
+    let closed = async { while TcpStream::connect(address).await.is_ok() {} };
+    tokio::time::timeout(Duration::from_secs(5), closed).await.unwrap();
 }

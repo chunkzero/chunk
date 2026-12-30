@@ -62,8 +62,9 @@ pub(super) async fn call(
         Method::Claim => claim(service, gateway, operation, decode(arguments)?).await?.encode_to_vec(),
         Method::Activate => activate(service, gateway, operation).await?.encode_to_vec(),
         Method::Withdraw => {
-            let WithdrawArguments { handoff } = decode(arguments)?;
-            let ending = if handoff { Ending::Handoff } else { Ending::Withdraw };
+            let WithdrawArguments { handoff, destination } = decode(arguments)?;
+            let destination = (!destination.is_empty()).then_some(destination);
+            let ending = if handoff { Ending::Handoff(destination) } else { Ending::Withdraw };
             withdraw(service, gateway, operation, ending).await?.encode_to_vec()
         }
         Method::AbandonMove => {
@@ -135,8 +136,8 @@ async fn activate(service: &SyncService, gateway: &str, operation: &str) -> Resu
 /// How a gateway ends a claim or queued move.
 enum Ending {
     Withdraw,
-    /// Withdraws the claim for a handoff to another gateway.
-    Handoff,
+    /// Withdraws the claim for a handoff to another gateway, keeping the named move's destination for the player.
+    Handoff(Option<String>),
     /// Records why its move was abandoned and leaves the withdrawal to control.
     Abandon(String),
 }
@@ -155,7 +156,7 @@ async fn withdraw(
     let withdrawn = service.operations.admit(async move {
         match ending {
             Ending::Withdraw => control.cancel(stored.request).await,
-            Ending::Handoff => control.hand_off(stored.request).await,
+            Ending::Handoff(destination) => control.hand_off(stored.request, destination.as_deref()).await,
             Ending::Abandon(reason) => control.abandon_move(stored.request, reason).await,
         }
     });

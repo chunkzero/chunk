@@ -50,6 +50,12 @@ unknown. The gateway withdraws the source claim before activating the destinatio
 `Control::move_roster` moves a group into one session: it reserves every slot and queues every member's move in one
 commit, or changes nothing, and admits the members together once all have asked to activate.
 
+**Handoffs.** A draining gateway withdraws a player's claim with `handoff`, and their next login within two minutes
+returns to that session, if its type takes reconnects. When the player is moving, the withdrawal also names the
+destination: control withdraws both claims, so the player owns none, and keeps their place in the destination for 30
+seconds. Their next login within that time goes there, through any gateway; after it, the place is free and a login is
+routed normally. A roster member handed off this way counts as having asked to activate.
+
 **Nodes and drains.** The operator's `nodes` topic reports each host as starting, online, unhealthy, unreachable,
 draining, stopping or stopped, with the JVM's last health report. Health is checked every five seconds: a stalled tick
 loop blocks new placement, and three failed checks in a row stop the JVM. `chunk:drain` takes a host, or a player's

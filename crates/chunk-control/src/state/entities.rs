@@ -359,7 +359,8 @@ pub(crate) enum Withdrawal {
     /// A newer login of its player took them over, so its gateway disconnects them.
     Displaced,
     /// Its gateway handed the player off to another gateway, so they may return to its session within the reconnect
-    /// grace.
+    /// grace. On a move's destination, which was never activated, it holds the place for the player's next login for
+    /// [`crate::draining::DESTINATION_HOLD`].
     Handoff,
 }
 
@@ -442,6 +443,11 @@ impl Claim {
             None => !self.activated && self.phase != Phase::Released,
         };
         waiting.then(|| self.deadline_ms())
+    }
+
+    /// Whether the claim was a move's destination when its gateway handed the player off.
+    pub fn handed_destination(&self) -> bool {
+        self.withdrawal == Some(Withdrawal::Handoff) && !self.activated
     }
 
     /// Whether the claim is still waiting to be admitted past its deadline at `now_ms`.

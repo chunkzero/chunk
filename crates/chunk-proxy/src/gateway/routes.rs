@@ -1,14 +1,6 @@
 //! Routes streamed from management's `GatewayService.WatchRoutes`, and wakes through its `Wake`.
 
-use std::{
-    collections::HashMap,
-    convert::Infallible,
-    io,
-    net::IpAddr,
-    num::NonZeroUsize,
-    sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
-};
+use std::{collections::HashMap, convert::Infallible, io, net::IpAddr, num::NonZeroUsize, time::Duration};
 
 use chunk_management::{
     Client,
@@ -36,19 +28,26 @@ pub struct ManagementRoutes {
     defaults: Limits,
     table: watch::Sender<RouteTable>,
     /// Whether management has sent the table at least once.
-    loaded: AtomicBool,
+    loaded: watch::Sender<bool>,
 }
 
 impl ManagementRoutes {
     /// Routes for gateway `gateway` from `client`, once [`Self::watch`] runs.
     #[must_use]
     pub fn new(client: Client, gateway: String, defaults: Limits) -> Self {
-        Self { client, gateway, defaults, table: watch::Sender::default(), loaded: AtomicBool::new(false) }
+        Self { client, gateway, defaults, table: watch::Sender::default(), loaded: watch::Sender::new(false) }
     }
 
     /// Whether management has sent the table at least once; it stays true while management is unreachable.
+    #[must_use]
     pub fn loaded(&self) -> bool {
-        self.loaded.load(Ordering::Acquire)
+        *self.loaded.borrow()
+    }
+
+    /// Resolves once management has sent the table.
+    pub async fn load(&self) {
+        // The sender outlives this borrow, so waiting can't fail.
+        let _ = self.loaded.subscribe().wait_for(|loaded| *loaded).await;
     }
 
     /// Follows `WatchRoutes` for as long as it runs, reconnecting with backoff.
@@ -87,7 +86,7 @@ impl ManagementRoutes {
             }
             self.apply(&mut routes, update);
             self.table.send_replace(RouteTable::new(routes.clone()));
-            self.loaded.store(true, Ordering::Release);
+            self.loaded.send_replace(true);
         }
     }
 

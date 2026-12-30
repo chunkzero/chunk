@@ -4,6 +4,7 @@
 mod health;
 mod routes;
 
+pub use health::check;
 pub use routes::ManagementRoutes;
 
 use std::{
@@ -18,9 +19,8 @@ use std::{
 use chunk_management::{Client, v1};
 use chunk_service::{optional, required};
 use tokio::{net::TcpListener, time::MissedTickBehavior};
-use tokio_util::sync::CancellationToken;
 
-use crate::{Limits, MAX_CONNECTION_TIMEOUT_SECONDS, Proxy, Reports, TrustedProxies};
+use crate::{Drain, Limits, MAX_CONNECTION_TIMEOUT_SECONDS, Proxy, Reports, TrustedProxies};
 
 /// How often the statuses answered are reported.
 const REPORT_EVERY: Duration = Duration::from_secs(10);
@@ -49,7 +49,8 @@ impl Config {
     /// balancers that send PROXY protocol v2 headers), `CHUNK_OFFLINE_LOGINS` (`1` admits unauthenticated players under
     /// any name; insecure, for tests only), and each environment's default limits: `CHUNK_ENVIRONMENT_CONNECTIONS`,
     /// `CHUNK_ENVIRONMENT_AUTHENTICATING`, `CHUNK_ENVIRONMENT_LOGIN_RATE` (logins per second), and
-    /// `CHUNK_ENVIRONMENT_EGRESS_RATE` and `CHUNK_PLAYER_EGRESS_RATE` (bytes per second).
+    /// `CHUNK_ENVIRONMENT_EGRESS_RATE` and `CHUNK_PLAYER_EGRESS_RATE` (bytes per second), and
+    /// `CHUNK_DRAIN_CUTOFF_SECONDS` (default 12 hours).
     /// # Errors
     /// Reports missing or invalid variables.
     pub fn from_env() -> io::Result<Self> {
@@ -65,6 +66,10 @@ impl Config {
             proxy.trusted_proxies = trusted;
         }
         proxy.offline_logins = optional::<String>("CHUNK_OFFLINE_LOGINS")?.as_deref() == Some("1");
+        proxy.share_port = true;
+        if let Some(seconds) = optional::<u32>("CHUNK_DRAIN_CUTOFF_SECONDS")? {
+            proxy.drain_cutoff = Duration::from_secs(seconds.into());
+        }
         let id = match optional::<String>("CHUNK_GATEWAY_ID")? {
             Some(id) => id,
             None => optional("HOSTNAME")?.ok_or_else(|| io::Error::other("CHUNK_GATEWAY_ID is required"))?,
@@ -151,11 +156,17 @@ impl Gateway {
         self.health.as_ref().map(TcpListener::local_addr).transpose()
     }
 
-    /// Follows management's routes and serves players until `stop`, then drains: `/ready` fails, new logins are
-    /// refused, and players are handed off to other gateways until none remain or the drain's deadline passes.
+    /// A handle that starts this gateway's drain.
+    #[must_use]
+    pub fn drain(&self) -> Drain {
+        self.proxy.drain()
+    }
+
+    /// Follows management's routes and serves players, whose connections wait until the first routes load, until a drain
+    /// ends: `/ready` fails once it starts, and players leave for other gateways.
     /// # Errors
     /// None: accept failures are retried, and a failed connection closes only itself.
-    pub async fn run(self, stop: CancellationToken) -> io::Result<()> {
+    pub async fn run(self) -> io::Result<()> {
         let Self { proxy, health, routes, management } = self;
         let drain = proxy.drain();
         let mut background = tokio::task::JoinSet::new();
@@ -168,12 +179,10 @@ impl Gateway {
             let (routes, drain) = (routes.clone(), drain.clone());
             background.spawn(health::serve(listener, Arc::new(move || routes.loaded() && drain.ready())));
         }
-        background.spawn(async move {
-            stop.cancelled().await;
-            tracing::info!("draining");
-            drain.start();
-            std::future::pending::<Infallible>().await
-        });
+        tokio::select! {
+            () = routes.load() => {}
+            () = drain.started() => {}
+        }
         let served = proxy.run(std::future::pending()).await;
         background.shutdown().await;
         served
