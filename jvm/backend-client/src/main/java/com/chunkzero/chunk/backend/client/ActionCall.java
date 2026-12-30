@@ -29,7 +29,7 @@ final class ActionCall<R> {
     static final Duration LIMIT = Duration.ofSeconds(65);
 
     /** Waits before each repeat; later repeats wait as long as the last. */
-    private static final long[] RETRY_MILLIS = {100, 250};
+    private static final long[] RETRY_MILLIS = {100};
 
     /** The waits while core is overloaded, which repeats add to. */
     private static final long[] OVERLOADED_MILLIS = {100, 250, 500, 1000};

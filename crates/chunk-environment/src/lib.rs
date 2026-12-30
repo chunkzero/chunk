@@ -23,6 +23,8 @@ use tokio_util::sync::CancellationToken;
 const STARTUP: Duration = Duration::from_secs(30);
 /// How long a stopped managed core spends shipping its last log lines and usage.
 const FINAL_SHIPMENT: Duration = Duration::from_secs(5);
+/// The same when the next core waits for this one to exit; at most the last second or so of lines is lost.
+const HAND_OVER_SHIPMENT: Duration = Duration::from_millis(500);
 
 pub struct Config {
     pub core: Box<CoreConfig>,
@@ -177,7 +179,7 @@ async fn run_core(
     // telemetry counts awake time, through the final flush.
     let closing = async { if hands_over { core.hand_over().await } else { core.stop(|| {}).await } };
     let result = telemetry.counting(managed::renewing(renewer, closing)).await;
-    telemetry.finish(FINAL_SHIPMENT).await;
+    telemetry.finish(if hands_over { HAND_OVER_SHIPMENT } else { FINAL_SHIPMENT }).await;
     failure.and(result)
 }
 

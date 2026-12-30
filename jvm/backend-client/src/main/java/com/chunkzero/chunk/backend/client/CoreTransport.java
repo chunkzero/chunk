@@ -45,7 +45,9 @@ final class CoreTransport implements Transport {
         stub =
                 CoreGrpc.newStub(channel)
                         .withInterceptors(MetadataUtils.newAttachHeadersInterceptor(metadata))
-                        .withMaxInboundMessageSize(MESSAGE_BYTES);
+                        .withMaxInboundMessageSize(MESSAGE_BYTES)
+                        // Calls made while core is away go out once it's back.
+                        .withWaitForReady();
         this.deployment = deployment;
     }
 

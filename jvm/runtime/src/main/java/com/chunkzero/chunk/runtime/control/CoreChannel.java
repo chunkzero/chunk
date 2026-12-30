@@ -23,7 +23,7 @@ public final class CoreChannel {
     public static final int MESSAGE_BYTES = 16 * 1024 * 1024;
 
     private static final int CONNECT_MILLIS = 500;
-    private static final long RECONNECT_MILLIS = 250;
+    private static final long RECONNECT_MILLIS = 100;
 
     private CoreChannel() {}
 

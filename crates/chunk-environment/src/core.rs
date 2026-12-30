@@ -611,7 +611,10 @@ impl Core {
             control.hand_over();
         }
         (self.recovery, self.runner) = (None, None);
-        self.stop(|| {}).await
+        let started = std::time::Instant::now();
+        let stopped = self.stop(|| {}).await;
+        tracing::info!(elapsed = ?started.elapsed(), "core stopped, leaving its JVMs to the next one");
+        stopped
     }
 
     /// Stops control as [`Self::stop_control`] does, then the backend.

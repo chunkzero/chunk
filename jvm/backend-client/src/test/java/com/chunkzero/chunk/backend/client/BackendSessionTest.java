@@ -125,13 +125,6 @@ class BackendSessionTest {
                         new PlayerId("spoof"),
                         new BackendTypes.Shared.Profile.RecordArgs.State.Ready());
         var operation = OperationId.create();
-        assertThrows(
-                ExecutionException.class,
-                () ->
-                        client.shared()
-                                .profile()
-                                .record_(arguments, operation)
-                                .get(2, TimeUnit.SECONDS));
         var result =
                 client.shared().profile().record_(arguments, operation).get(2, TimeUnit.SECONDS);
         assertTrue(result.ok());
@@ -161,6 +154,17 @@ class BackendSessionTest {
     }
 
     @Test
+    void callsMadeWhileCoreIsAwayFinishOnceItReturns() throws Exception {
+        int port = server.getPort();
+        server.shutdownNow().awaitTermination(2, TimeUnit.SECONDS);
+        var read = session.query(new QueryRef<Void, Long>("shared/read", NULL, INTEGER), null);
+        Thread.sleep(300);
+        assertFalse(read.isDone());
+        server = ServerBuilder.forPort(port).addService(fixture).build().start();
+        assertEquals(3L, read.get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
     void emptyArgumentOverloadsRetainTypedPayloadsRetryIdsAndFullWatchState() throws Exception {
         var profile = new BackendClient(session).shared().profile();
         assertEquals(3L, profile.total().get(2, TimeUnit.SECONDS));
@@ -168,11 +172,6 @@ class BackendSessionTest {
         assertEquals("{}", fixture.calls.getFirst().getArguments().toStringUtf8());
 
         var operation = OperationId.create();
-        var error =
-                assertThrows(
-                        ExecutionException.class,
-                        () -> profile.reward(operation).get(2, TimeUnit.SECONDS));
-        assertEquals(Status.Code.UNAVAILABLE, Status.fromThrowable(error.getCause()).getCode());
         var recovered =
                 profile.reward(new BackendTypes.Shared.Profile.RewardArgs(), operation)
                         .get(2, TimeUnit.SECONDS);
@@ -275,9 +274,9 @@ class BackendSessionTest {
         var result = session.query(reference, null);
         var response = fixture.partial.poll(2, TimeUnit.SECONDS);
         assertNotNull(response);
-        response.onError(Status.UNAVAILABLE.asRuntimeException());
+        response.onError(Status.INTERNAL.asRuntimeException());
         var error = assertThrows(ExecutionException.class, () -> result.get(2, TimeUnit.SECONDS));
-        assertEquals(Status.Code.UNAVAILABLE, Status.fromThrowable(error.getCause()).getCode());
+        assertEquals(Status.Code.INTERNAL, Status.fromThrowable(error.getCause()).getCode());
 
         var pending = session.query(reference, null);
         assertNotNull(fixture.partial.poll(2, TimeUnit.SECONDS));

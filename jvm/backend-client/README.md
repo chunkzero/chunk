@@ -29,8 +29,9 @@ AutoCloseable watch = backend.shared().players().watchStats(state -> { ... });
   argument-free overloads.
 - Mutations take an `OperationId`. Keep it with the request and reuse it with the same arguments to retry after an
   unknown outcome. The backend applies an operation once while it retains the outcome, 24 hours by default, so retry
-  within that window. Calls never retry by themselves, and cancelling the future or losing the reply does not mean the
-  mutation failed.
+  within that window. Cancelling the future or losing the reply does not mean the mutation failed.
+- While core can't be reached, as for the second or so an upgrade replaces it, queries and mutations wait, and are
+  repeated under the same operation, until their 5-second deadline.
 - Errors complete the future with a `StatusRuntimeException` carrying the matching gRPC code.
 - `forPlayer(playerId)` returns a child `BackendSession` that names that player as the caller. Closing a session cancels
   its calls, watches and player children; closing a child affects only the child.

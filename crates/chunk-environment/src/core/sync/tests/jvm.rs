@@ -388,8 +388,8 @@ async fn a_jvm_that_outlived_core_re_attaches_by_registering() {
     let mut unadopted = fixture.follow_jvm(JVM, &host).await;
     assert_eq!(next(&mut unadopted).await.error.map(|error| error.code()), Some(Code::Denied));
     let report = JvmReport { complete: true, ..JvmReport::default() };
-    assert_eq!(code(&fixture.jvm_call(JVM, "chunk:report", "", &report).await), Code::Denied);
-    assert_eq!(code(&fixture.jvm_call(JVM, "chunk:prepare", "", &()).await), Code::Denied);
+    assert_eq!(code(&fixture.jvm_call(JVM, "chunk:report", "", &report).await), Code::Unavailable);
+    assert_eq!(code(&fixture.jvm_call(JVM, "chunk:prepare", "", &()).await), Code::Unavailable);
 
     assert_eq!(fixture.register().await.host, host);
     let mut updates = fixture.follow_jvm(JVM, &host).await;

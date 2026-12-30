@@ -52,7 +52,7 @@ import java.util.function.Supplier;
 public final class CoreLink implements AutoCloseable {
     private static final System.Logger LOG = System.getLogger(CoreLink.class.getName());
     private static final long HEALTH_NANOS = TimeUnit.SECONDS.toNanos(3);
-    private static final long RETRY_MILLIS = 250;
+    private static final long RETRY_MILLIS = 100;
 
     private final ManagedChannel channel;
     private final CoreGrpc.CoreBlockingStub calls;
@@ -90,8 +90,11 @@ public final class CoreLink implements AutoCloseable {
                 "Bearer " + credential);
         var authorization = MetadataUtils.newAttachHeadersInterceptor(metadata);
         channel = CoreChannel.open(endpoint);
-        calls = CoreGrpc.newBlockingStub(channel).withInterceptors(authorization);
-        topics = CoreGrpc.newStub(channel).withInterceptors(authorization);
+        calls =
+                CoreGrpc.newBlockingStub(channel)
+                        .withInterceptors(authorization)
+                        .withWaitForReady();
+        topics = CoreGrpc.newStub(channel).withInterceptors(authorization).withWaitForReady();
     }
 
     /**

@@ -22,6 +22,11 @@ pub(super) fn denied(message: impl Into<String>) -> Error {
     error(Code::Denied, message)
 }
 
+/// Refuses a JVM that outlived the core before this one until it registers, which it does at once.
+pub(super) fn unadopted() -> Error {
+    error(Code::Unavailable, "the JVM must register again first")
+}
+
 pub(super) fn backend(failure: &chunk_backend::Error) -> Error {
     use chunk_backend::Error as Backend;
     let code = match failure {
