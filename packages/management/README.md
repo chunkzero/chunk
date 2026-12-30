@@ -98,7 +98,7 @@ A deployment records who asked for it, by display name, and the commit its relea
 ## Logs and metrics
 
 `LogService.ReadLogs` reads an environment's stored log entries and can follow new ones, filtered by deployment, app,
-start time or minimum severity.
+start time or minimum severity. Management deletes entries older than 30 days.
 
 `MetricsService` reads the history of what environments' cores report, and of what cell agents report about their
 machines and cores (operators that reach every project only). Management keeps it in Postgres in 30-second steps for 6

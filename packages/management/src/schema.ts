@@ -487,6 +487,8 @@ export const logEntries = pgTable(
     index("log_entries_problems")
       .on(t.environment_id, t.seq)
       .where(sql`${t.severity} >= 3`),
+    // Entries arrive in about the order of their times, so this stays tiny.
+    index("log_entries_time").using("brin", t.time),
   ],
 );
 
