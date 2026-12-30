@@ -30,6 +30,7 @@ Each release publishes the `ghcr.io/chunkzero/chunk-management:<version>` image,
 | `CHUNK_DASHBOARD_DIR`                  | unset                         | The dashboard's build (`pnpm build:dashboard` writes `packages/dashboard/dist`), served at `/`.          |
 | `CHUNK_MAX_RELEASE_EXPANDED_BYTES`     | `8589934592`                  | How far a release archive may expand while it is verified.                                               |
 | `CHUNK_MAX_RELEASE_ENTRIES`            | `100000`                      | How many entries a release archive may hold.                                                             |
+| `CHUNK_BACKUP_DIR`                     | unset                         | Where database backups (`*.dump`) appear; see [Backups](#backups).                                       |
 | `CHUNK_GATEWAY_DOMAIN`                 | unset                         | New environments get the hostname `env-<24 hex digits>.<domain>`; point `*.<domain>` at the gateways.    |
 | `CHUNK_GATEWAY_PORT`                   | `25565`                       | The gateways' player port, used in custom domains' SRV records and environments' join addresses.         |
 | `CHUNK_GATEWAY_TOKEN`                  | unset                         | The token gateways call `GatewayService` with, at least 32 characters, recorded on start.                |
@@ -155,6 +156,13 @@ The connection settings fall back to the log store's, so one bucket can hold bot
 | `CHUNK_RELEASE_STORE_PREFIX`            | `releases/`                  | The prefix uploads and archives go under.                                                   |
 | `CHUNK_RELEASE_STORE_ACCESS_KEY_ID`     | the log store's              | Credentials that read, write and delete below the prefix; required without the log store's. |
 | `CHUNK_RELEASE_STORE_SECRET_ACCESS_KEY` | the log store's              | The secret for the access key.                                                              |
+
+## Backups
+
+Management takes no backups itself. When something else writes database dumps to `CHUNK_BACKUP_DIR` as `*.dump`, as
+[`deploy/compose`](../../deploy/compose/README.md#backups) does every night, management copies each to the release
+store's bucket, or else the log store's, under `backups/<install ID>/`, checking every hour. Its credentials then need
+to list, write and delete there. Copies older than 30 days are deleted when a newer one arrives.
 
 ## Machines
 
