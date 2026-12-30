@@ -63,6 +63,8 @@ export function Logs() {
 
   const stream = useLogStream(environment, severity.min, follow);
   const entries = useDeferredValue(stream.entries);
+  // Lines that arrived are drawn a moment later.
+  const loading = stream.loading || entries !== stream.entries;
   const needle = useDeferredValue(query.trim().toLowerCase());
   const matches = useMemo(
     () => (entry: LogEntry) =>
@@ -121,7 +123,7 @@ export function Logs() {
           <Note action={<Button size="sm" variant="outline" onClick={clear} children="Clear search and source" />}>
             None of the {entries.length.toLocaleString("en")} loaded lines match.
           </Note>
-        ) : stream.loading ? (
+        ) : loading ? (
           <Note>Loading logs…</Note>
         ) : stream.error !== undefined ? (
           <Note>The logs could not be loaded.</Note>
