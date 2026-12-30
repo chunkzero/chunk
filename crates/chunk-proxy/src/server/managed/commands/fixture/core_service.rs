@@ -227,6 +227,11 @@ impl core_server::Core for Service {
     async fn call(&self, request: Request<CallRequest>) -> Result<Response<CallResponse>, Status> {
         super::auth(&request, "gateway")?;
         let call = request.into_inner();
+        if self.placement.lock().unwrap().stopping.remove(&call.method) {
+            let error = sync::Error { code: Code::Unavailable.into(), message: "control draining".into() };
+            let outcome = Some(call_response::Outcome::Error(error));
+            return Ok(Response::new(CallResponse { position: None, outcome }));
+        }
         if call.stream.is_empty() {
             let outcome = match self.unfenced(&call).await {
                 Ok(result) => call_response::Outcome::Result(result),
