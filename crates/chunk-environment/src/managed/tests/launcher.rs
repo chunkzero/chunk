@@ -359,6 +359,7 @@ async fn shutdown_leaves_unconfirmed_releases_to_management_once_bounded_and_act
     recorded(&harness, "remote-2").await;
     // remote-1 stays releasing, and remote-2's release waits for a lease that never comes.
     harness.management.requested("remote-1", false);
+    harness.management.requested("remote-2", false);
     harness.management.capacity.lock().unwrap().stale = Some("remote-2".into());
     let (stop, running) = harness.start_bounded(Duration::from_secs(2));
     harness.expect(1, "dep_a", DeploymentState::InProgress).await;

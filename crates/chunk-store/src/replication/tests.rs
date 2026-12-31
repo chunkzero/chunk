@@ -15,6 +15,8 @@ use crate::{
     tests::{commit, job, operation, request, schema, target, write, write_to},
 };
 
+mod restoring;
+
 #[derive(Default)]
 pub(crate) struct Memory(Mutex<BTreeMap<String, (Vec<u8>, SystemTime)>>);
 
@@ -784,6 +786,33 @@ fn s3_round_trip() {
     assert!(store.outcome(&Operation { id: "s3".into(), fingerprint: [7; 32] }).unwrap().is_some());
     drop(store);
     assert_eq!(dump(&restored), dump(&path));
+}
+
+/// Run like [`s3_round_trip`].
+#[test]
+#[ignore = "needs an S3-compatible server"]
+fn s3_downloads_in_ranges_and_lists_only_what_it_is_asked_for() {
+    let mut bucket = s3::S3Bucket::from_env().expect("CHUNK_REPLICATION_BUCKET");
+    let unique = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos();
+    bucket.prefix = Some(format!("{}/ranges-{unique}", bucket.prefix.unwrap_or_default()));
+    let storage = s3::S3::new(&bucket, s3::S3Credentials::from_env().unwrap()).unwrap();
+    // Within the first range, exactly on a range's end, and past one.
+    for size in [1, 4 << 20, (11 << 20) + 3] {
+        let bytes: Vec<u8> = (0..size).map(|index| u8::try_from(index % 251).unwrap()).collect();
+        storage.put("large", bytes.clone()).unwrap();
+        let mut downloaded = Vec::new();
+        storage.get_into("large", &mut downloaded).unwrap();
+        assert!(downloaded == bytes, "{size}");
+    }
+    for key in ["epochs/1/segments/1", "epochs/1/segments/2", "epochs/1/segments/3", "epochs/2/claim"] {
+        storage.put(key, vec![0]).unwrap();
+    }
+    assert_eq!(storage.directories("epochs").unwrap(), ["1".to_owned(), "2".to_owned()].into());
+    let after = storage.list_after("epochs/1/segments", "epochs/1/segments/1").unwrap();
+    assert_eq!(
+        after.iter().map(|object| object.key.as_str()).collect::<Vec<_>>(),
+        ["epochs/1/segments/2", "epochs/1/segments/3"]
+    );
 }
 
 /// Run like [`s3_round_trip`].

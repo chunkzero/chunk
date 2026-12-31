@@ -130,7 +130,7 @@ export function env(ctx) { return JSON.stringify(ctx.env); }
 export function pure(ctx) { return typeof ctx.fetch+':'+JSON.stringify(ctx.env); }
 export function echo(ctx,args) { console.log('echoed', args.url); return 'echoed'; }
 export function logs(ctx) { console.log({body:JSON.stringify({token:ctx.env.TOKEN})}); return ctx.runQuery('echo',{url:ctx.env.TOKEN}); }
-export function later(ctx,args) { return ctx.scheduler.runAt(Date.now()+200,'env',null); }
+export function later(ctx,args) { return ctx.scheduler.runAt(Date.now()+2000,'env',null); }
 export function late(ctx) { ctx.sleep(500); console.log('logged late'); return 'late'; }
 ",
         ),
@@ -307,6 +307,7 @@ async fn restored_jobs_read_the_secrets_installed_at_startup() {
     first.deploy(deployment("allowed")).await.unwrap();
     let scheduled = first.mutate("later".into(), call("allowed", "later", json!(null))).await.unwrap();
     let id: String = serde_json::from_str(&scheduled.json).unwrap();
+    // Closed well before the job is due, so only the restored backend runs it.
     drop(first);
     let restored = open(secrets("restored-secret"));
     let job = tokio::time::timeout(Duration::from_secs(20), async {

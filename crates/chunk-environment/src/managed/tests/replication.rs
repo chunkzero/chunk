@@ -79,22 +79,31 @@ async fn core_replicates_where_management_grants_and_a_fresh_core_restores_from_
 
 /// Object storage in memory, standing in for the buckets management grants.
 #[derive(Default)]
-struct Memory(Mutex<BTreeMap<String, Vec<u8>>>);
+struct Memory {
+    objects: Mutex<BTreeMap<String, Vec<u8>>>,
+    /// How long each read or listing takes.
+    latency: Mutex<Duration>,
+}
 
 impl Memory {
+    fn wait(&self) {
+        let latency = *self.latency.lock().unwrap();
+        std::thread::sleep(latency);
+    }
+
     fn keys(&self) -> Vec<String> {
-        self.0.lock().unwrap().keys().cloned().collect()
+        self.objects.lock().unwrap().keys().cloned().collect()
     }
 }
 
 impl chunk_store::ObjectStorage for Memory {
     fn put(&self, key: &str, bytes: Vec<u8>) -> std::io::Result<()> {
-        self.0.lock().unwrap().insert(key.into(), bytes);
+        self.objects.lock().unwrap().insert(key.into(), bytes);
         Ok(())
     }
 
     fn create(&self, key: &str, bytes: Vec<u8>) -> std::io::Result<bool> {
-        let mut objects = self.0.lock().unwrap();
+        let mut objects = self.objects.lock().unwrap();
         if objects.contains_key(key) {
             return Ok(false);
         }
@@ -103,12 +112,14 @@ impl chunk_store::ObjectStorage for Memory {
     }
 
     fn get(&self, key: &str) -> std::io::Result<Vec<u8>> {
-        let objects = self.0.lock().unwrap();
+        self.wait();
+        let objects = self.objects.lock().unwrap();
         objects.get(key).cloned().ok_or_else(|| std::io::ErrorKind::NotFound.into())
     }
 
     fn list(&self, prefix: &str) -> std::io::Result<Vec<chunk_store::Listed>> {
-        let objects = self.0.lock().unwrap();
+        self.wait();
+        let objects = self.objects.lock().unwrap();
         let below = objects.iter().filter(|(key, _)| key.starts_with(&format!("{prefix}/")));
         let listed = below.map(|(key, bytes)| chunk_store::Listed {
             key: key.clone(),
@@ -119,7 +130,7 @@ impl chunk_store::ObjectStorage for Memory {
     }
 
     fn delete(&self, key: &str) -> std::io::Result<()> {
-        self.0.lock().unwrap().remove(key);
+        self.objects.lock().unwrap().remove(key);
         Ok(())
     }
 }
@@ -129,14 +140,13 @@ async fn a_fork_s_core_forks_the_named_log_and_reports_its_newest_deployment_wit
     let harness = Harness::new().await;
     // The source replicated two deployments that the fork's control never ran.
     let (source, target) = (Arc::new(Memory::default()), Arc::new(Memory::default()));
-    let replicated = |storage: &Arc<Memory>| chunk_store::Replication::new(storage.clone());
     let state = harness.directory.path().join("source");
     let source_core = CoreConfig {
         environment: "env_source".into(),
         control_record: state.join("control.json"),
         assets: state.join("assets"),
         state,
-        replication: Some(replicated(&source)),
+        replication: Some(replication(&source)),
         ..harness.core()
     };
     let core = Core::start(source_core, || {}).await.unwrap();
@@ -165,8 +175,8 @@ async fn a_fork_s_core_forks_the_named_log_and_reports_its_newest_deployment_wit
     assert_eq!((fork.environment.as_str(), fork.snapshot), ("env_source", None));
 
     // The registered configuration starts core, with the granted buckets in memory.
-    fork.replication = replicated(&source);
-    config.replication = Some(replicated(&target));
+    fork.replication = replication(&source);
+    config.replication = Some(replication(&target));
     let core = Core::start(config, || {}).await.unwrap();
     assert!(target.keys().iter().any(|key| key.contains("/snapshots/")), "{:?}", target.keys());
     let lease = watch::Sender::new(Lease::Waiting);
@@ -185,6 +195,55 @@ async fn a_fork_s_core_forks_the_named_log_and_reports_its_newest_deployment_wit
     assert_eq!(*harness.management.restored.lock().unwrap(), ["dep_abandoned_1"]);
     assert_eq!(core.control().unwrap().current_release().unwrap(), None);
     core.stop(|| {}).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_restore_outlasts_the_startup_limit_while_it_advances_and_ends_when_core_is_stopped() {
+    let harness = Harness::new().await;
+    let storage = Arc::new(Memory::default());
+    let replicated = || CoreConfig { replication: Some(replication(&storage)), ..harness.core() };
+    let core = Core::start(replicated(), || {}).await.unwrap();
+    harness.abandon_in(&core, 1).await;
+    core.stop(|| {}).await.unwrap();
+    let database = harness.state().join("backend").join("environment.sqlite");
+    fs::remove_dir_all(harness.state()).unwrap();
+    let limit = Duration::from_millis(500);
+    *storage.latency.lock().unwrap() = limit / 2;
+
+    harness.deploy("dep_a", harness.valid());
+    // Stopped while it restores, core ends cleanly without having written its log.
+    let stop = CancellationToken::new();
+    let running = tokio::spawn(crate::run_core(
+        replicated(),
+        harness.management_config(),
+        (stop.clone(), CancellationToken::new()),
+        limit,
+    ));
+    let begun = async {
+        while !database.exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), begun).await.expect("core opened its log");
+    stop.cancel();
+    tokio::time::timeout(Duration::from_secs(10), running).await.unwrap().unwrap().unwrap();
+    assert_eq!(fs::metadata(&database).unwrap().len(), 0);
+
+    // Restoring takes several limits, though none passes without a transfer.
+    let replication = replication(&storage);
+    let opening = replication.opening();
+    let started = std::time::Instant::now();
+    let open = tokio::task::spawn_blocking(move || {
+        chunk_store::SqliteStore::open_replicated(database, "env_test", replication).map(drop)
+    });
+    crate::while_advancing(limit, &opening, open).await.expect("the restore advanced").unwrap().unwrap();
+    assert!(started.elapsed() > 2 * limit);
+    // One that transfers nothing does run out.
+    assert!(crate::while_advancing(limit, &opening, std::future::pending::<()>()).await.is_err());
+}
+
+fn replication(storage: &Arc<Memory>) -> chunk_store::Replication {
+    chunk_store::Replication::new(storage.clone())
 }
 
 /// Waits until `log_store` signs with `token`.

@@ -289,13 +289,6 @@ fn subscription_reruns_get_a_turn_under_continuous_foreground_queries() {
     actor.evaluated(evaluated(&mut incoming));
     let _group = subscribed.blocking_recv().unwrap().unwrap();
 
-    // Keep two fresh foreground requests queued at every scheduling decision.
-    let mut replies = std::collections::VecDeque::new();
-    for _ in 0..2 {
-        let (reply, response) = request();
-        actor.query(call.clone(), reply);
-        replies.push_back(response);
-    }
     let (reply, committed) = request();
     actor.request(Command::Mutate {
         operation: "change-p".into(),
@@ -312,6 +305,14 @@ fn subscription_reruns_get_a_turn_under_continuous_foreground_queries() {
     let Event::Committed { operation, result } = incoming.blocking_recv().unwrap() else {
         panic!("expected commit");
     };
+    // Keep two fresh foreground requests queued at every scheduling decision once the commit causes a rerun. Queued
+    // any earlier, they would also wait for the mutation, which can take longer than overload allows.
+    let mut replies = std::collections::VecDeque::new();
+    for _ in 0..2 {
+        let (reply, response) = request();
+        actor.query(call.clone(), reply);
+        replies.push_back(response);
+    }
     actor.outstanding -= 1;
     actor.committed(&operation, result);
     assert_eq!(committed.blocking_recv().unwrap().unwrap().json.as_ref(), "1");

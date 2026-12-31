@@ -1,10 +1,12 @@
 use std::{
+    collections::BTreeSet,
     fs::{self, File},
+    io::{self, Write},
     path::Path,
 };
 
 use super::{
-    ForkSource, ObjectStorage, SnapshotId,
+    ForkSource, Listed, ObjectStorage, Opening, SnapshotId,
     segment::{self, Object},
 };
 use crate::{
@@ -15,15 +17,45 @@ use crate::{
 /// Restores that keep finding storage changed after their claim give up after this many attempts.
 const RESTORE_ATTEMPTS: usize = 8;
 
-/// The objects already in storage, listed once when a replicated store opens.
+/// Segments a restore downloads at once: at most this many, and about this many bytes, which it holds in memory.
+const FETCHES: usize = 32;
+const FETCH_BYTES: u64 = 8 * 1024 * 1024;
+
+/// What a store opening needs to know of the objects in storage: every epoch claimed, and of the newest epoch with a
+/// snapshot, its snapshots and the segments a restore replays.
 pub(crate) struct Remote {
     objects: Vec<Object>,
 }
 
 impl Remote {
-    pub fn load(storage: &dyn ObjectStorage) -> Result<Self> {
-        let listed = storage.list("epochs")?;
-        Ok(Self { objects: listed.iter().filter_map(|listed| Object::parse(&listed.key, listed.size)).collect() })
+    pub fn load(storage: &dyn ObjectStorage, opening: &Opening) -> Result<Self> {
+        let epochs: BTreeSet<u64> =
+            storage.directories("epochs")?.iter().filter_map(|name| name.parse().ok()).collect();
+        opening.step();
+        let mut objects: Vec<_> = epochs.iter().map(|epoch| Object::Claim { epoch: *epoch }).collect();
+        for epoch in epochs.into_iter().rev() {
+            let snapshots = parse(&storage.list(&segment::snapshots_key(epoch))?);
+            opening.step();
+            let mut bases: Vec<_> = snapshots
+                .iter()
+                .filter_map(
+                    |object| if let Object::Snapshot { sequence, .. } = object { Some(*sequence) } else { None },
+                )
+                .collect();
+            if bases.is_empty() {
+                continue;
+            }
+            bases.sort_unstable();
+            // From the snapshot before the latest, as earlier versions stored segments reaching back before a snapshot
+            // whose upload they had to repeat.
+            let from = bases.iter().rev().nth(1).unwrap_or(&0);
+            let after = format!("{}/{:020}", segment::segments_key(epoch), from + 1);
+            objects.extend(snapshots);
+            objects.extend(parse(&storage.list_after(&segment::segments_key(epoch), &after)?));
+            opening.step();
+            break;
+        }
+        Ok(Self { objects })
     }
 
     pub fn latest_epoch(&self) -> Option<u64> {
@@ -39,9 +71,10 @@ impl Remote {
     }
 
     /// `snapshot` alone, as a history without later segments, if it is stored.
-    pub fn at(&self, snapshot: SnapshotId) -> Option<Self> {
+    pub fn at(storage: &dyn ObjectStorage, snapshot: SnapshotId) -> Result<Option<Self>> {
         let object = Object::Snapshot { epoch: snapshot.epoch, sequence: snapshot.sequence };
-        self.objects.contains(&object).then(|| Self { objects: vec![object] })
+        let stored = parse(&storage.list(&segment::snapshots_key(snapshot.epoch))?);
+        Ok(stored.contains(&object).then(|| Self { objects: vec![object] }))
     }
 
     /// The latest snapshot sequence of `epoch`.
@@ -68,12 +101,38 @@ impl Remote {
             .fold((0, 0), |(count, bytes), (_, _, size)| (count + 1, bytes + size))
     }
 
-    fn segments(&self, epoch: u64) -> impl Iterator<Item = (u64, u64, u64)> {
+    /// The segments that continue `epoch` after `base`, in order.
+    fn after(&self, epoch: u64, base: u64) -> Result<Vec<Segment>> {
+        let mut segments: Vec<_> = self.segments(epoch).collect();
+        segments.sort_unstable();
+        let mut reached = base;
+        let mut following = Vec::new();
+        for (first, last, size) in segments {
+            if last <= reached {
+                continue;
+            }
+            if first > reached + 1 {
+                return Err(Error::Corrupt("replicated log has a gap"));
+            }
+            reached = last;
+            following.push((first, last, size));
+        }
+        Ok(following)
+    }
+
+    fn segments(&self, epoch: u64) -> impl Iterator<Item = Segment> {
         self.objects.iter().filter_map(move |object| match object {
             Object::Segment { epoch: owner, first, last, size } if *owner == epoch => Some((*first, *last, *size)),
             _ => None,
         })
     }
+}
+
+/// A segment's first and last sequence and its bytes.
+type Segment = (u64, u64, u64);
+
+fn parse(listed: &[Listed]) -> Vec<Object> {
+    listed.iter().filter_map(|listed| Object::parse(&listed.key, listed.size)).collect()
 }
 
 /// Builds `path` from the newest epoch's latest snapshot and its later segments,
@@ -83,18 +142,20 @@ impl Remote {
 /// The claim is only kept if a listing after it shows the same history the
 /// restore replayed and no newer claim; otherwise the restore starts over, so it
 /// never continues from a history a writer extended or another restore replaced.
-pub(crate) fn restore(path: &Path, environment: &str, storage: &dyn ObjectStorage) -> Result<()> {
+///
+/// Fails with [`Error::Interrupted`] once `opening` is cancelled.
+pub(crate) fn restore(path: &Path, environment: &str, storage: &dyn ObjectStorage, opening: &Opening) -> Result<()> {
     install(path, |temporary| {
         for _ in 0..RESTORE_ATTEMPTS {
-            let remote = Remote::load(storage)?;
+            let remote = Remote::load(storage, opening)?;
             let _ = fs::remove_file(temporary);
-            let replica = rebuild(temporary, environment, storage, &remote)?;
+            let replica = rebuild(temporary, environment, (storage, opening), &remote)?;
             let token = replica.token()?;
             let claimed = remote.latest_epoch().unwrap_or(0) + 1;
             if !storage.create(&segment::claim_key(claimed), token.clone().into_bytes())? {
                 continue;
             }
-            let current = Remote::load(storage)?;
+            let current = Remote::load(storage, opening)?;
             if current.latest_epoch() == Some(claimed) && current.source() == remote.source() {
                 return replica.finish(claimed, &token, environment);
             }
@@ -114,22 +175,24 @@ pub(crate) fn fork(
     environment: &str,
     target: &dyn ObjectStorage,
     keep_jobs: bool,
+    opening: &Opening,
 ) -> Result<()> {
-    let existing = Remote::load(target)?;
+    let existing = Remote::load(target, opening)?;
     if existing.source().is_some() {
         return Err(Error::Invalid("fork target storage already holds a snapshot"));
     }
     let storage = source.replication.storage();
-    let remote = Remote::load(storage)?;
     let remote = match source.snapshot {
-        Some(snapshot) => remote.at(snapshot).ok_or(Error::Invalid("fork snapshot is not in the source storage"))?,
-        None => remote,
+        Some(snapshot) => {
+            Remote::at(storage, snapshot)?.ok_or(Error::Invalid("fork snapshot is not in the source storage"))?
+        }
+        None => Remote::load(storage, opening)?,
     };
     if remote.source().is_none() {
         return Err(Error::Invalid("fork source has no snapshot"));
     }
     install(path, |temporary| {
-        let replica = rebuild(temporary, &source.environment, storage, &remote)?;
+        let replica = rebuild(temporary, &source.environment, (storage, opening), &remote)?;
         // Cleaned before the file is installed, so no interruption leaves source work behind.
         replica.discard_inherited(keep_jobs)?;
         let token = replica.token()?;
@@ -137,7 +200,7 @@ pub(crate) fn fork(
         if !target.create(&segment::claim_key(claimed), token.clone().into_bytes())? {
             return Err(Error::StaleReplica);
         }
-        let current = Remote::load(target)?;
+        let current = Remote::load(target, opening)?;
         if current.latest_epoch() != Some(claimed) || current.source().is_some() {
             return Err(Error::StaleReplica);
         }
@@ -146,8 +209,13 @@ pub(crate) fn fork(
 }
 
 /// Writes the replayed history of `remote` into the new private file `temporary`.
-fn rebuild(temporary: &Path, environment: &str, storage: &dyn ObjectStorage, remote: &Remote) -> Result<Replica> {
-    let mut file = super::create_private(temporary)?;
+fn rebuild(
+    temporary: &Path,
+    environment: &str,
+    (storage, opening): (&dyn ObjectStorage, &Opening),
+    remote: &Remote,
+) -> Result<Replica> {
+    let file = super::create_private(temporary)?;
     let Some((epoch, _)) = remote.source() else {
         // A new environment, or one whose database was lost before its first upload.
         drop(file);
@@ -155,25 +223,68 @@ fn rebuild(temporary: &Path, environment: &str, storage: &dyn ObjectStorage, rem
         return Replica::open(temporary, environment, 1, 0);
     };
     let base = remote.base(epoch).unwrap_or(0);
-    storage.get_into(&segment::snapshot_key(epoch, base), &mut file)?;
-    drop(file);
+    let mut download = Download { file, opening };
+    storage
+        .get_into(&segment::snapshot_key(epoch, base), &mut download)
+        .map_err(|error| if opening.interrupted() { Error::Interrupted } else { error.into() })?;
+    drop(download);
     let mut replica = Replica::open(temporary, environment, epoch, base)?;
-    let mut segments: Vec<_> = remote.segments(epoch).collect();
-    segments.sort_unstable();
-    for (first, last, _) in segments {
-        if last <= replica.sequence() {
-            continue;
-        }
-        if first > replica.sequence() + 1 {
-            return Err(Error::Corrupt("replicated log has a gap"));
-        }
-        let entries = segment::decode(epoch, &storage.get(&segment::segment_key(epoch, first, last))?)?;
-        let applied = replica.sequence();
-        for entry in entries.iter().filter(|entry| entry.sequence > applied) {
-            replica.replay(entry)?;
+    let following = remote.after(epoch, base)?;
+    let mut waiting = following.as_slice();
+    while !waiting.is_empty() {
+        let mut bytes = 0;
+        let fits = waiting.iter().take(FETCHES).take_while(|(_, _, size)| {
+            bytes += size;
+            bytes <= FETCH_BYTES
+        });
+        let (batch, rest) = waiting.split_at(fits.count().max(1));
+        waiting = rest;
+        for downloaded in fetch(storage, opening, epoch, batch) {
+            let entries = segment::decode(epoch, &downloaded?)?;
+            let applied = replica.sequence();
+            for entry in entries.iter().filter(|entry| entry.sequence > applied) {
+                replica.replay(entry)?;
+            }
         }
     }
     Ok(replica)
+}
+
+/// Downloads `segments` at once, as each takes a round trip however small it is.
+fn fetch(storage: &dyn ObjectStorage, opening: &Opening, epoch: u64, segments: &[Segment]) -> Vec<Result<Vec<u8>>> {
+    std::thread::scope(|scope| {
+        let downloads: Vec<_> = segments
+            .iter()
+            .map(|(first, last, _)| {
+                scope.spawn(move || {
+                    let bytes = storage.get(&segment::segment_key(epoch, *first, *last))?;
+                    opening.restoring()?;
+                    Ok(bytes)
+                })
+            })
+            .collect();
+        downloads
+            .into_iter()
+            .map(|download| download.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+            .collect()
+    })
+}
+
+/// A snapshot being written, which follows and stops with the restore it belongs to.
+struct Download<'a> {
+    file: File,
+    opening: &'a Opening,
+}
+
+impl Write for Download<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.opening.restoring().map_err(io::Error::other)?;
+        self.file.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
 }
 
 /// Replaces `path` with the file `build` writes beside it, keeping `path`'s permissions.
