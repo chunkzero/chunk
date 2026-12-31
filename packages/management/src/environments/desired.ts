@@ -20,7 +20,7 @@ import { assetRevisions, deployments, environments, releases, secrets } from "..
 import { secretContext } from "../secrets/service.ts";
 
 const artifactUrlLifetimeMs = 60 * 60 * 1000;
-const served = [DeploymentState.PENDING, DeploymentState.IN_PROGRESS, DeploymentState.ACTIVE];
+export const served = [DeploymentState.PENDING, DeploymentState.IN_PROGRESS, DeploymentState.ACTIVE];
 
 /** The deployment an environment should serve: its newest one that neither failed nor was superseded. */
 export async function desiredDeployment(db: Db, environmentId: string) {

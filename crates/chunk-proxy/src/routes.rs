@@ -1,8 +1,18 @@
 //! Where a connection goes: the route its handshake hostname resolves to, which names an environment and how to reach
 //! its core and machines.
 
-use std::{collections::HashMap, fmt, future::Future, io, net::IpAddr, num::NonZeroUsize, pin::Pin, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fmt,
+    future::Future,
+    io,
+    net::IpAddr,
+    num::NonZeroUsize,
+    pin::Pin,
+    sync::Arc,
+};
 
+use chunk_contract::HttpRoute;
 use tokio::sync::watch;
 
 /// The ID core knows a gateway by, which names the claims it holds, and the credential core accepts for it.
@@ -25,11 +35,11 @@ pub struct Route {
     pub machines: MachineAddresses,
     /// Replaces the gateway's default limits for the environment.
     pub limits: Option<Limits>,
-    /// What pings get while the environment has no core.
+    /// What pings and HTTP requests get while the environment has no core.
     pub sleeping: Sleeping,
 }
 
-/// How an environment without core answers pings.
+/// How an environment without core answers pings and HTTP requests.
 #[derive(Clone, Debug, Default)]
 pub struct Sleeping {
     /// Whether it sleeps, rather than starts or stops.
@@ -38,6 +48,8 @@ pub struct Sleeping {
     pub wake_on_ping: bool,
     /// The status JSON a gateway answered for this hostname while it was awake.
     pub status: Option<Arc<str>>,
+    /// The HTTP routes it wakes for.
+    pub http: Arc<BTreeMap<String, HttpRoute>>,
 }
 
 impl fmt::Debug for Route {
@@ -178,6 +190,8 @@ pub enum WakeReason {
     Login,
     /// A server-list ping, for an environment whose pings wake it.
     Ping,
+    /// An HTTP request that one of its routes answers.
+    Http,
 }
 
 /// Where a gateway's routes come from.

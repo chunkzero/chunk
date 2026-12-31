@@ -67,8 +67,8 @@ export function gatewayService({ db, keys, changes, shutdown }: Deps): Partial<S
 
     async wake(request) {
       const environmentId = required(request.environmentId, "environment_id");
-      if (request.reason !== WakeReason.LOGIN && request.reason !== WakeReason.PING) {
-        throw invalid("reason must be LOGIN or PING");
+      if (![WakeReason.LOGIN, WakeReason.PING, WakeReason.HTTP].includes(request.reason)) {
+        throw invalid("reason must be LOGIN, PING or HTTP");
       }
 
       const outcome = await db.transaction(async (tx) => {

@@ -15,11 +15,15 @@ export interface ReleaseManifest {
   profiles: Record<string, { memory_mib: number; max_sessions: number }>;
   /** The worlds and packs the asset revision deployed with the release must hold. */
   assets: AssetContract;
+  /** Its HTTP routes, by name; undefined in releases stored before management read them. */
+  http?: Record<string, { method: string; path: string }>;
 }
 
 const manifestPath = "release.json";
 const maxManifestBytes = 16 * 1024 * 1024;
 const manifestVersion = 4;
+/** As many as chunk_contract allows. */
+const maxHttpRoutes = 128;
 /** The image of a release without JVM apps, whose release.json names no Java: any would do, so the one Chunk needs. */
 const nativeJavaVersion = 25;
 
@@ -115,9 +119,27 @@ function readManifest(bytes: Uint8Array): ReleaseManifest | string {
   } catch (error) {
     return `has invalid assets: ${(error as Error).message}`;
   }
+  if (value.http !== undefined && !isRecord(value.http)) return "has invalid HTTP routes";
+  const http: [string, { method: string; path: string }][] = [];
+  for (const [name, route] of Object.entries(value.http ?? {})) {
+    if (!isName(name, namePattern) || !isRecord(route)) return "has an invalid HTTP route";
+    const { method, path } = route;
+    if (typeof method !== "string" || typeof path !== "string" || method.length > 16 || path.length > 256) {
+      return `has an invalid HTTP route ${name}`;
+    }
+    http.push([name, { method, path }]);
+  }
+  if (http.length > maxHttpRoutes) return "has too many HTTP routes";
   const declared = value.java_version ?? (allNative ? nativeJavaVersion : undefined);
   const java_version = isJavaVersion(declared) ? declared : undefined;
-  return { id: value.id, java_version, apps, profiles: Object.fromEntries(profiles), assets };
+  return {
+    id: value.id,
+    java_version,
+    apps,
+    profiles: Object.fromEntries(profiles),
+    assets,
+    http: Object.fromEntries(http),
+  };
 }
 
 /** chunk_contract's app and session names. */

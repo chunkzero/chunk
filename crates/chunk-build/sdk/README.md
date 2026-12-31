@@ -405,7 +405,9 @@ twice.
 Bodies are UTF-8 and at most 128 KiB. When paths overlap, the one with a literal segment earliest wins, and a GET route
 answers HEAD too. A route that throws is logged under its name, and the client gets only status 500. Requests are never
 logged. Like crons, routes belong to the environment and always run on its current release. An environment has at most
-128; spread maps from other files to split a large one. `chunk dev` serves them on `127.0.0.1:25580`.
+128; spread maps from other files to split a large one. `chunk dev` serves them on `127.0.0.1:25580`, and a
+[self-hosted install](../../../deploy/compose/README.md#http-routes) with a domain at
+`https://<environment hostname>/<path>`, where a matching request also wakes a sleeping environment.
 
 ## Apps and scopes
 

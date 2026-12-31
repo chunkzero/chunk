@@ -70,6 +70,9 @@ pub(super) fn check(files: &Files) -> io::Result<VerifiedRelease> {
     if contract.assets != metadata.assets {
         return Err(io::Error::other("release.json asset declarations differ from the compiled backend's"));
     }
+    if contract.contracts.http != metadata.http {
+        return Err(io::Error::other("release.json HTTP routes differ from the compiled backend's"));
+    }
     let mut backend = deployment(file("backend.wasm")?.clone(), contract);
     backend.id.clone_from(&id);
     if serde_json::to_vec(&backend).map_err(io::Error::other)? != *file("backend.json")? {

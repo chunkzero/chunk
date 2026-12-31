@@ -1,7 +1,8 @@
 //! Routes streamed from management's `GatewayService.WatchRoutes`, and wakes through its `Wake`.
 
-use std::{collections::HashMap, convert::Infallible, io, net::IpAddr, num::NonZeroUsize, time::Duration};
+use std::{collections::HashMap, convert::Infallible, io, net::IpAddr, num::NonZeroUsize, sync::Arc, time::Duration};
 
+use chunk_contract::{HttpMethod, HttpRoute};
 use chunk_management::{
     Client,
     v1::{self, SleepingPingMode, WakeOutcome, WatchRoutesRequest, WatchRoutesResponse},
@@ -118,6 +119,7 @@ impl ManagementRoutes {
             asleep: route.asleep,
             wake_on_ping,
             status: Some(route.cached_status_json).filter(|json| !json.is_empty()).map(Into::into),
+            http: Arc::new(route.http_routes.into_iter().filter_map(http_route).collect()),
         };
         Route {
             core,
@@ -153,6 +155,11 @@ impl ManagementRoutes {
     }
 }
 
+/// A route and its name, unless its method is one this gateway doesn't know.
+fn http_route(v1::HttpRoute { name, method, path }: v1::HttpRoute) -> Option<(String, HttpRoute)> {
+    Some((name, HttpRoute { method: HttpMethod::parse(&method)?, path }))
+}
+
 impl RouteSource for ManagementRoutes {
     fn routes(&self) -> watch::Receiver<RouteTable> {
         self.table.subscribe()
@@ -162,6 +169,7 @@ impl RouteSource for ManagementRoutes {
         let reason = match reason {
             WakeReason::Login => v1::WakeReason::Login,
             WakeReason::Ping => v1::WakeReason::Ping,
+            WakeReason::Http => v1::WakeReason::Http,
         };
         let request = v1::WakeRequest { environment_id: environment.to_owned(), reason: reason.into() };
         Box::pin(async move {

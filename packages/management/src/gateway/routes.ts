@@ -2,17 +2,19 @@ import { createHash, createHmac } from "node:crypto";
 import { isIP } from "node:net";
 
 import { create } from "@bufbuild/protobuf";
-import { sql } from "drizzle-orm";
+import { type SQL, sql } from "drizzle-orm";
 
 import { coreTokenContext } from "../cells/store.ts";
 import type { Keys } from "../crypto.ts";
 import { type Db, fetchRows } from "../db.ts";
+import { served } from "../environments/desired.ts";
 import { coreEndpoint } from "../environments/machines.ts";
 import type { SleepingPingMode } from "../gen/chunk/management/v1/common_pb.ts";
 import { DomainState } from "../gen/chunk/management/v1/domains_pb.ts";
 import { CapacityState } from "../gen/chunk/management/v1/environment_pb.ts";
 import { type Route, RouteSchema } from "../gen/chunk/management/v1/gateway_pb.ts";
 import { EnvironmentState } from "../gen/chunk/management/v1/projects_pb.ts";
+import type { ReleaseManifest } from "../releases/manifest.ts";
 
 interface RouteRow {
   id: string;
@@ -28,7 +30,19 @@ interface RouteRow {
   /** Every address of a JVM machine provisioned for the environment. */
   machine_addresses: string[];
   domains: string[];
+  http: ReleaseManifest["http"] | null;
 }
+
+/** The HTTP routes of the release environment `e` should serve; see `desiredDeployment`. */
+const desiredHttp: SQL = sql`(
+  select r.manifest -> 'http' from deployments d
+  join releases r on r.project_id = e.project_id and r.id = d.release_id
+  where d.environment_id = e.id and d.state in (${sql.join(
+    served.map((state) => sql`${state}`),
+    sql`, `,
+  )})
+  order by d.seq desc limit 1
+)`;
 
 /**
  * Every hostname's route for gateway `gatewayId`, keyed by hostname: environment hostnames and verified custom domains.
@@ -49,7 +63,8 @@ export async function routeTable(db: Db, keys: Keys, gatewayId: string): Promise
       coalesce((
         select array_agg(d.hostname) from domains d
         where d.environment_id = e.id and d.state = ${DomainState.VERIFIED}
-      ), '{}') as domains
+      ), '{}') as domains,
+      ${desiredHttp} as http
     from environments e
     where e.state <> ${EnvironmentState.DELETING}
     order by e.seq`,
@@ -70,11 +85,26 @@ export async function routeTable(db: Db, keys: Keys, gatewayId: string): Promise
           cachedStatusJson: row.pings[hostname] ?? "",
           ...core,
           machineAddresses,
+          httpRoutes: Object.entries(row.http ?? {}).map(([name, route]) => ({ name, ...route })),
         }),
       );
     }
   }
   return routes;
+}
+
+/** Whether `hostname` is routed to an environment with HTTP routes, so it should have an HTTPS certificate. */
+export async function servesHttp(db: Db, hostname: string): Promise<boolean> {
+  const rows = await fetchRows<Pick<RouteRow, "http">>(
+    db,
+    sql`
+    select ${desiredHttp} as http from environments e
+    where e.state <> ${EnvironmentState.DELETING} and (e.hostname = ${hostname} or exists (
+      select 1 from domains d
+      where d.environment_id = e.id and d.hostname = ${hostname} and d.state = ${DomainState.VERIFIED}
+    ))`,
+  );
+  return rows.some((row) => Object.keys(row.http ?? {}).length > 0);
 }
 
 /** Core's endpoint and the gateway's credential, while the environment runs and core serves. */

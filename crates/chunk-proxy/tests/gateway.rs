@@ -9,7 +9,7 @@ use std::{
 
 use bytes::Bytes;
 use chunk_management::v1::{
-    Route, SleepingPingMode, WakeOutcome, WakeReason, WakeRequest, WakeResponse, WatchRoutesRequest,
+    HttpRoute, Route, SleepingPingMode, WakeOutcome, WakeReason, WakeRequest, WakeResponse, WatchRoutesRequest,
     WatchRoutesResponse,
 };
 use chunk_protocol::{
@@ -93,6 +93,7 @@ async fn serve(management: Arc<Management>) -> String {
 struct Harness {
     address: SocketAddr,
     health: SocketAddr,
+    http: SocketAddr,
     management: Arc<Management>,
     streams: mpsc::UnboundedReceiver<RouteStream>,
     drain: chunk_proxy::Drain,
@@ -109,13 +110,19 @@ impl Harness {
             management_url: serve(management.clone()).await,
             token: "gateway-token".into(),
             id: "gateway-1".into(),
-            proxy: chunk_proxy::Config { offline_logins: true, compression_threshold: None, ..Default::default() },
+            proxy: chunk_proxy::Config {
+                offline_logins: true,
+                compression_threshold: None,
+                http_bind: Some("127.0.0.1:0".parse().unwrap()),
+                ..Default::default()
+            },
         };
         let gateway = Gateway::bind(config).await.unwrap();
         let (address, health) = (gateway.local_addr().unwrap(), gateway.health_addr().unwrap().unwrap());
+        let http = gateway.http_addr().unwrap().unwrap();
         let drain = gateway.drain();
         let task = tokio::spawn(gateway.run());
-        Self { address, health, management, streams: receiver, drain, task }
+        Self { address, health, http, management, streams: receiver, drain, task }
     }
 
     async fn stream(&mut self) -> RouteStream {
@@ -124,11 +131,7 @@ impl Harness {
 
     /// The HTTP status `GET /ready` answers with.
     async fn ready(&self) -> u16 {
-        let mut stream = TcpStream::connect(self.health).await.unwrap();
-        stream.write_all(b"GET /ready HTTP/1.1\r\nHost: gateway\r\nConnection: close\r\n\r\n").await.unwrap();
-        let mut response = String::new();
-        stream.read_to_string(&mut response).await.unwrap();
-        response[9..12].parse().unwrap()
+        request(self.health, "GET /ready", "gateway").await
     }
 
     async fn connect(&self, host: &str, intent: i32) -> TcpStream {
@@ -150,6 +153,16 @@ impl Harness {
         let response = decode_packet::<StatusResponse>(&read(&mut stream).await?).unwrap();
         Some(serde_json::from_str(response.json.as_str()).unwrap())
     }
+}
+
+/// The status of the answer to a request for `line`'s method and path at `host`.
+async fn request(address: SocketAddr, line: &str, host: &str) -> u16 {
+    let mut stream = TcpStream::connect(address).await.unwrap();
+    let request = format!("{line} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await.unwrap();
+    response[9..12].parse().unwrap()
 }
 
 async fn write<P: Packet + Encode>(stream: &mut TcpStream, packet: &P) {
@@ -234,6 +247,39 @@ async fn wakes_a_sleeping_environment_for_an_authenticated_login() {
     .expect("a wake");
     let wake = harness.management.seen.lock().unwrap().wakes[0].clone();
     assert_eq!((wake.environment_id.as_str(), wake.reason()), ("env_test", WakeReason::Login));
+    harness.task.abort();
+}
+
+#[tokio::test]
+async fn wakes_a_sleeping_environment_only_for_requests_its_routes_answer() {
+    let mut harness = Harness::start().await;
+    let stream = harness.stream().await;
+    let route = HttpRoute { name: "vote".into(), method: "POST".into(), path: "/vote/:site".into() };
+    let environment = asleep("play.example.com", SleepingPingMode::Cache, &json!({}));
+    stream.send(vec![Route { http_routes: vec![route], ..environment }]).await;
+    while harness.ready().await != 200 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    for (line, host, status) in [
+        ("GET /.env", "play.example.com", 404),
+        ("GET /vote/a", "play.example.com", 405),
+        ("POST /vote/a", "other.example.com", 404),
+    ] {
+        assert_eq!(request(harness.http, line, host).await, status, "{line}");
+    }
+    assert!(harness.management.seen.lock().unwrap().wakes.is_empty());
+
+    let waiting = tokio::spawn(request(harness.http, "POST /vote/a", "Play.example.com:443"));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while harness.management.seen.lock().unwrap().wakes.is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("a wake");
+    assert_eq!(harness.management.seen.lock().unwrap().wakes[0].reason(), WakeReason::Http);
+    assert!(!waiting.is_finished(), "the request waits for core");
+    waiting.abort();
     harness.task.abort();
 }
 

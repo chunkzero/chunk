@@ -15,7 +15,8 @@ service GatewayService {
   // a reset message.
   rpc WatchRoutes(WatchRoutesRequest) returns (stream WatchRoutesResponse);
   // Asks for a sleeping environment to wake for a login the gateway has
-  // authenticated with Mojang, or for a ping when its ping mode is WAKE.
+  // authenticated with Mojang, for an HTTP request one of its routes answers,
+  // or for a ping when its ping mode is WAKE.
   // Concurrent wakes of one environment from any gateway share one provider
   // start, and wakes are rate-limited per environment. An accepted wake
   // (WAKING or AWAKE) advances the environment's desired-state revision,
@@ -69,6 +70,17 @@ message Route {
   string credential = 9;
   // Unset uses the gateway's defaults.
   RouteLimits limits = 10;
+  // The HTTP routes of the release the environment should serve. Without core,
+  // gateways wake it only for requests one of these answers.
+  repeated HttpRoute http_routes = 11;
+}
+
+message HttpRoute {
+  string name = 1;
+  // An uppercase HTTP method.
+  string method = 2;
+  // Segments that begin with `:` match any one segment.
+  string path = 3;
 }
 
 // What one environment may use of a gateway. A zero field uses the gateway's
@@ -95,6 +107,8 @@ enum WakeReason {
   // A player the gateway authenticated logs in.
   WAKE_REASON_LOGIN = 1;
   WAKE_REASON_PING = 2;
+  // An HTTP request one of the environment's routes answers.
+  WAKE_REASON_HTTP = 3;
 }
 
 message WakeResponse {

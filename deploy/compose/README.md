@@ -27,8 +27,8 @@ chunk server install --domain chunk.example.com
 ```
 
 Point `chunk.example.com` and `*.chunk.example.com` at the machine: the dashboard and API are served at the domain over
-HTTPS, and environments get their hostnames below it. Without `--domain`, only the machine itself can use the install,
-which is enough to try chunk.
+HTTPS, and environments get their hostnames below it, where their [HTTP routes](#http-routes) are served too. Without
+`--domain`, only the machine itself can use the install, which is enough to try chunk.
 
 The command writes `compose.yaml` and `.env`, with fresh secrets, to `~/.local/share/chunk/server` or `--directory`,
 downloads the images of the CLI's own version, and starts everything. Keep `.env` for the life of the install:
@@ -117,6 +117,23 @@ CHUNK_PUBLIC_URL=https://chunk.example.com
 [Caddy](https://caddyserver.com) then serves management there, and obtains and renews the certificate. It needs ports 80
 and 443, reachable from the internet, which rootless engines can't publish by default. To use your own reverse proxy
 instead, set `CHUNK_PUBLIC_URL` to its URL and `CHUNK_MANAGEMENT_PUBLISH` to where the proxy reaches management.
+
+## HTTP routes
+
+With a domain set up, the [HTTP routes](../../crates/chunk-build/sdk/README.md#http) a project declares in
+`server/http.ts` are public at `https://<environment hostname>/<path>`, for example
+`https://env-<id>.chunk.example.com/webhooks/vote`. Caddy obtains the certificate at the first request, which takes a
+few seconds, and only for hostnames of environments whose release has routes. Certificates are logged publicly, so
+expect scanners to find those hostnames. For a custom domain, verify it as for players and point its A record at this
+host beside the SRV record.
+
+A request that matches a route wakes a sleeping environment and waits for up to a minute; others are refused without
+waking it. Each environment answers up to 100 requests a second and 64 at once, and the rest get status 429. Neither
+Caddy nor chunk logs requests' URLs, headers, bodies or addresses.
+
+To use your own reverse proxy, attach it to the `chunk` network and send environments' hostnames, with the `Host` header
+unchanged, to `http://player-port:25580`. If it obtains certificates on demand,
+`http://management:8080/certificates/check?domain=<hostname>` answers 200 for the hostnames that should have one.
 
 ## Backups
 

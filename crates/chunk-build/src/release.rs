@@ -36,6 +36,9 @@ struct Metadata {
     apps: Vec<chunk_contract::AppArtifact>,
     profiles: BTreeMap<String, MachineProfile>,
     assets: chunk_contract::AssetContract,
+    /// The contract's HTTP routes, repeated for management, which reads only this file.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    http: BTreeMap<String, chunk_contract::HttpRoute>,
 }
 
 #[derive(Serialize)]

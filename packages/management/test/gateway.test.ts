@@ -15,6 +15,7 @@ import { LogService } from "../src/gen/chunk/management/v1/logs_pb.ts";
 import { EnvironmentState, ProjectService } from "../src/gen/chunk/management/v1/projects_pb.ts";
 import { pruneLogs } from "../src/logs/store.ts";
 import { fakeProvider } from "./fake-provider.ts";
+import { releaseArchive } from "./fixtures.ts";
 import {
   codeOf,
   createEnvironment,
@@ -191,6 +192,31 @@ describe.skipIf(!databaseUrl)("GatewayService and LogService", () => {
     expect((await wake(env.environmentId)).outcome).toBe(WakeOutcome.THROTTLED);
     abort.abort();
     env.close();
+  });
+
+  test("routes list the HTTP routes of the release to serve, whose hostnames get certificates and which wake it", async () => {
+    const { projectId, environmentId } = await createEnvironment(h);
+    const table = async () => {
+      const abort = new AbortController();
+      const routes = gateway.watchRoutes({ gatewayId: "gateway-1" }, { signal: abort.signal })[Symbol.asyncIterator]();
+      const { routes: all } = await next(routes);
+      abort.abort();
+      return all.find((route) => route.environmentId === environmentId);
+    };
+    const certificate = async (domain: string) =>
+      (await fetch(`${h.url}/certificates/check?domain=${encodeURIComponent(domain)}`)).status;
+    await deployRelease(h, projectId, environmentId, "r1");
+    const plain = await table();
+    expect(plain?.httpRoutes).toEqual([]);
+    expect(await certificate(plain?.hostname ?? "")).toBe(404);
+
+    const http = { vote: { method: "POST", path: "/vote/:site" } };
+    const archive = releaseArchive("r2", undefined, { manifest: (manifest) => ({ ...manifest, http }) });
+    await deployRelease(h, projectId, environmentId, "r2", archive);
+    expect((await table())?.httpRoutes).toMatchObject([{ name: "vote", method: "POST", path: "/vote/:site" }]);
+    expect(await certificate(plain?.hostname.toUpperCase() ?? "")).toBe(200);
+    expect(await certificate("unknown.example.com")).toBe(404);
+    expect((await gateway.wake({ environmentId, reason: WakeReason.HTTP })).outcome).toBe(WakeOutcome.WAKING);
   });
 
   test("reported logins refund each counted login wake of the current window once", async () => {

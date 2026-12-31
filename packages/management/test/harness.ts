@@ -200,8 +200,14 @@ export async function uploadAssets(h: Harness, projectId: string, revision = ass
 }
 
 /** Uploads a fixture release and an empty asset revision, and deploys them; returns the deployment ID. */
-export async function deployRelease(h: Harness, projectId: string, environmentId: string, releaseId: string) {
-  await uploadRelease(h, projectId, releaseId);
+export async function deployRelease(
+  h: Harness,
+  projectId: string,
+  environmentId: string,
+  releaseId: string,
+  archive = releaseArchive(releaseId),
+) {
+  await uploadRelease(h, projectId, releaseId, archive);
   const assetRevisionId = await uploadAssets(h, projectId);
   const deployed = await h
     .client(DeploymentService)

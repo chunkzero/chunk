@@ -66,6 +66,7 @@ pub fn publish_release(inputs: &ReleaseInputs, dist: &Path) -> io::Result<Releas
         apps: Vec::new(),
         profiles: BTreeMap::new(),
         assets,
+        http: backend.contracts.http.clone(),
     };
     for app in &project.apps {
         let (program, sha256) = if let Some(input) = descriptor_apps.get(app.id.as_str()) {

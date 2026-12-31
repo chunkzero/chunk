@@ -61,7 +61,9 @@ The machine and reconciler variables apply only when `CHUNK_ENVIRONMENT_IMAGE` i
 
 Clients call `POST $CHUNK_PUBLIC_URL/chunk.management.v1.<Service>/<Method>` with `Authorization: Bearer <token>`, over
 the Connect protocol (`application/json` or `application/proto`) or gRPC-Web. Bun serves HTTP/1.1 only, so plain gRPC
-clients don't work. `GET /healthz` answers `ok`.
+clients don't work. `GET /healthz` answers `ok`, and `GET /certificates/check?domain=<hostname>` answers 200 when the
+hostname belongs to an environment with HTTP routes, so an HTTPS proxy should obtain a certificate for it, and 404
+otherwise.
 
 | Service                                                                                                                 | Callers                                                              |
 | ----------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
