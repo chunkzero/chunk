@@ -107,7 +107,7 @@ fn function_runner() -> io::Result<chunk_backend::Executor> {
 /// log whose final flush failed. A core stopped while it restores its log ends without one, as nothing was written yet.
 /// A managed core stopped before management answered reports that too.
 pub async fn run(config: Config, stop: CancellationToken, handed_over: CancellationToken) -> io::Result<()> {
-    run_core(*config.core, config.management, (stop, handed_over), RELEASE_TIMEOUT).await
+    Box::pin(run_core(*config.core, config.management, (stop, handed_over), RELEASE_TIMEOUT)).await
 }
 
 /// Machine stops still unconfirmed `release_bound` into shutdown are left to management.
