@@ -12,9 +12,9 @@ use chunk_proto::{
     minecraft::v1 as minecraft,
     sync::v1::{
         self as sync, ActivateResult, ActiveArguments, CallRequest, CallResponse, ClaimArguments, ClaimAssignment,
-        ClaimPhase, ClaimResult, DepartResult, GatewayClaim, GatewayDeployment, ManifestResult, Position,
-        PrepareResult, ReservationResult, SubscribeRequest, Update, WithdrawArguments, WithdrawResult, call_response,
-        claim_result,
+        ClaimPhase, ClaimResult, DepartResult, GatewayClaim, GatewayDeployment, GatewayMove, ManifestResult, Position,
+        PrepareResult, ReservationResult, SessionDemand, SubscribeRequest, Update, WithdrawArguments, WithdrawResult,
+        call_response, claim_result,
         core_server::{Core, CoreServer},
         error::Code,
     },
@@ -43,9 +43,13 @@ pub struct Seen {
     /// Each login's player, by operation.
     pub logins: Vec<String>,
     pub actives: Vec<ActiveArguments>,
-    /// Each withdrawal's operation, and whether it was a handoff.
-    pub withdrawals: Vec<(String, bool)>,
-    claims: BTreeMap<String, GatewayClaim>,
+    pub withdrawals: Vec<WithdrawArguments>,
+    /// The session each login asked to return to; empty for one routed normally.
+    pub reconnects: Vec<String>,
+    /// The open claims, by operation, and the gateway holding each.
+    claims: BTreeMap<String, (String, GatewayClaim)>,
+    /// The session kept for the player's next login.
+    held: String,
 }
 
 /// One environment's core and JVM.
@@ -55,6 +59,7 @@ pub struct Environment {
     pub seen: Arc<Mutex<Seen>>,
     pub jvm: TcpListener,
     broken: Arc<Notify>,
+    revision: Arc<watch::Sender<u64>>,
 }
 
 impl Environment {
@@ -64,14 +69,13 @@ impl Environment {
         let jvm = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let service = Service {
             name: name.into(),
-            credential: credential(name),
             jvm: jvm.local_addr().unwrap().to_string(),
             seen: Arc::default(),
             revision: Arc::new(watch::Sender::new(0)),
             broken: Arc::default(),
         };
-        let environment =
-            Self { name: name.into(), core, seen: service.seen.clone(), jvm, broken: service.broken.clone() };
+        let (seen, broken, revision) = (service.seen.clone(), service.broken.clone(), service.revision.clone());
+        let environment = Self { name: name.into(), core, seen, jvm, broken, revision };
         tokio::spawn(
             tonic::transport::Server::builder()
                 .add_service(CoreServer::new(service))
@@ -82,14 +86,30 @@ impl Environment {
 
     /// The route to this environment, whose core accepts only its own credential.
     pub fn route(&self, limits: Option<Limits>) -> Route {
+        self.route_through("gateway", limits)
+    }
+
+    /// The route the gateway `id` takes to this environment.
+    pub fn route_through(&self, id: &str, limits: Option<Limits>) -> Route {
         Route {
             environment: self.name.clone(),
             core: Some(self.core.clone()),
-            gateway: GatewayCredential { id: "gateway".into(), credential: credential(&self.name) },
+            gateway: GatewayCredential { id: id.into(), credential: credential(&self.name, id) },
             machines: MachineAddresses::Private,
             limits,
             sleeping: crate::Sleeping::default(),
         }
+    }
+
+    /// Queues a move, under `operation`, of the one player the environment has.
+    pub fn queue_move(&self, operation: &str) {
+        self.revision.send_modify(|revision| {
+            *revision += 1;
+            let mut seen = self.seen.lock().unwrap();
+            let (_, claim) = seen.claims.values_mut().next().unwrap();
+            claim.pending_move =
+                Some(GatewayMove { operation_id: operation.into(), destination: Some(demand("arena")) });
+        });
     }
 
     /// Fails the gateway's `deployment` topic with an error it can't recover from.
@@ -134,14 +154,17 @@ impl Environment {
     }
 }
 
-fn credential(environment: &str) -> String {
-    format!("machine/v1/{environment}/gateway/gateway/mac")
+fn credential(environment: &str, gateway: &str) -> String {
+    format!("machine/v1/{environment}/gateway/{gateway}/mac")
+}
+
+fn demand(key: &str) -> SessionDemand {
+    SessionDemand { key: key.into(), session_type: "lobby/default".into(), machine_profile: "local".into() }
 }
 
 #[derive(Clone)]
 struct Service {
     name: String,
-    credential: String,
     jvm: String,
     seen: Arc<Mutex<Seen>>,
     revision: Arc<watch::Sender<u64>>,
@@ -154,16 +177,18 @@ impl Service {
     }
 
     /// Commits `change` to the claims at the next revision.
-    fn commit(&self, change: impl FnOnce(&mut BTreeMap<String, GatewayClaim>, Position)) {
+    fn commit(&self, change: impl FnOnce(&mut BTreeMap<String, (String, GatewayClaim)>, Position)) {
         self.revision.send_modify(|revision| {
             *revision += 1;
             change(&mut self.seen.lock().unwrap().claims, Position { epoch: 1, revision: *revision });
         });
     }
 
-    fn snapshot(&self) -> Update {
+    /// The claims `gateway` holds.
+    fn snapshot(&self, gateway: &str) -> Update {
         let claims = self.seen.lock().unwrap().claims.clone();
-        let upserts = claims.into_iter().map(|(operation, claim)| sync::Entry {
+        let held = claims.into_iter().filter(|(_, (holder, _))| holder == gateway);
+        let upserts = held.map(|(operation, (_, claim))| sync::Entry {
             key: operation,
             state: Some(sync::entry::State::Value(claim.encode_to_vec().into())),
         });
@@ -177,7 +202,7 @@ impl Service {
         }
     }
 
-    fn call(&self, call: &CallRequest) -> Vec<u8> {
+    fn call(&self, gateway: &str, call: &CallRequest) -> Vec<u8> {
         let operation = call.operation_id.clone();
         match call.method.as_str() {
             "chunk:manifest" => {
@@ -201,25 +226,43 @@ impl Service {
                 self.seen.lock().unwrap().actives.push(arguments);
                 Vec::new()
             }
-            "chunk:reconnect" => ReservationResult::default().encode_to_vec(),
+            "chunk:reservation" => ReservationResult::default().encode_to_vec(),
+            "chunk:reconnect" => match self.seen.lock().unwrap().held.clone() {
+                session if session.is_empty() => ReservationResult::default().encode_to_vec(),
+                session => {
+                    ReservationResult { deployment: "deployment".into(), destination: Some(demand("arena")), session }
+                        .encode_to_vec()
+                }
+            },
             "chunk:claim" => {
-                let login = ClaimArguments::decode(call.arguments.as_slice()).unwrap().login.unwrap();
+                let login = ClaimArguments::decode(call.arguments.as_slice()).unwrap().login;
+                let session = if login.is_some() { "session" } else { "destination" };
                 let mut generation = None;
                 self.commit(|claims, position| {
+                    // A move keeps its source's connection.
+                    let connection_id = match &login {
+                        Some(login) => login.connection_id.clone(),
+                        None => claims.values().next().unwrap().1.connection_id.clone(),
+                    };
                     let claim = GatewayClaim {
                         generation: Some(position),
-                        connection_id: login.connection_id.clone(),
+                        connection_id,
                         phase: ClaimPhase::Reserved.into(),
                         ..GatewayClaim::default()
                     };
-                    claims.insert(operation.clone(), claim);
+                    claims.insert(operation.clone(), (gateway.into(), claim));
                     generation = Some(position);
                 });
-                self.seen.lock().unwrap().logins.push(login.player.unwrap().player_id);
+                if let Some(login) = login {
+                    let mut seen = self.seen.lock().unwrap();
+                    seen.logins.push(login.player.unwrap().player_id);
+                    seen.reconnects.push(login.reconnect_session);
+                    seen.held.clear();
+                }
                 let adapter = minecraft::Assignment { protocol: 779, packs: Vec::new() }.encode_to_vec();
                 let assignment = ClaimAssignment {
                     generation,
-                    session: "session".into(),
+                    session: session.into(),
                     endpoint: self.jvm.clone(),
                     capability: vec![0; 32],
                     deployment: "deployment".into(),
@@ -230,25 +273,33 @@ impl Service {
                 ClaimResult { outcome: Some(claim_result::Outcome::Assignment(assignment)) }.encode_to_vec()
             }
             "chunk:activate" => {
-                self.commit(|claims, _| claims.get_mut(&operation).unwrap().set_phase(ClaimPhase::Arrived));
+                self.commit(|claims, _| claims.get_mut(&operation).unwrap().1.set_phase(ClaimPhase::Arrived));
                 ActivateResult::default().encode_to_vec()
             }
             "chunk:withdraw" => {
-                let handoff = WithdrawArguments::decode(call.arguments.as_slice()).unwrap().handoff;
-                self.seen.lock().unwrap().withdrawals.push((operation.clone(), handoff));
-                self.commit(|claims, _| _ = claims.remove(&operation));
+                let arguments = WithdrawArguments::decode(call.arguments.as_slice()).unwrap();
+                self.commit(|claims, _| {
+                    claims.remove(&operation);
+                    claims.remove(&arguments.destination);
+                });
+                let mut seen = self.seen.lock().unwrap();
+                if !arguments.destination.is_empty() {
+                    seen.held = "destination".into();
+                }
+                seen.withdrawals.push(arguments);
                 WithdrawResult::default().encode_to_vec()
             }
             method => panic!("unexpected call {method}"),
         }
     }
 
-    fn authorize<T>(&self, request: &Request<T>) -> Result<(), Status> {
+    /// The gateway whose credential `request` carries.
+    fn authorize<T>(&self, request: &Request<T>) -> Result<String, Status> {
         let bearer = request.metadata().get("authorization").and_then(|value| value.to_str().ok());
-        if bearer != Some(format!("Bearer {}", self.credential).as_str()) {
-            return Err(Status::unauthenticated("another environment's credential"));
-        }
-        Ok(())
+        let gateway = ["gateway", "replacement"]
+            .into_iter()
+            .find(|id| bearer == Some(format!("Bearer {}", credential(&self.name, id)).as_str()));
+        gateway.map(Into::into).ok_or_else(|| Status::unauthenticated("another environment's credential"))
     }
 }
 
@@ -259,15 +310,15 @@ fn json(value: &serde_json::Value) -> Vec<u8> {
 #[tonic::async_trait]
 impl Core for Service {
     async fn call(&self, request: Request<CallRequest>) -> Result<Response<CallResponse>, Status> {
-        self.authorize(&request)?;
-        let result = self.call(request.get_ref());
+        let gateway = self.authorize(&request)?;
+        let result = self.call(&gateway, request.get_ref());
         let outcome = Some(call_response::Outcome::Result(result));
         Ok(Response::new(CallResponse { position: Some(self.position()), outcome }))
     }
 
     type SubscribeStream = ReceiverStream<Result<Update, Status>>;
     async fn subscribe(&self, request: Request<SubscribeRequest>) -> Result<Response<Self::SubscribeStream>, Status> {
-        self.authorize(&request)?;
+        let gateway = self.authorize(&request)?;
         let (sender, receiver) = mpsc::channel(1);
         let service = self.clone();
         if request.get_ref().topic == "deployment" {
@@ -286,12 +337,12 @@ impl Core for Service {
             });
             return Ok(Response::new(ReceiverStream::new(receiver)));
         }
-        assert_eq!(request.get_ref().topic, "gateway/gateway");
+        assert_eq!(request.get_ref().topic, format!("gateway/{gateway}"));
         let mut revision = self.revision.subscribe();
         tokio::spawn(async move {
             loop {
                 revision.borrow_and_update();
-                if sender.send(Ok(service.snapshot())).await.is_err() || revision.changed().await.is_err() {
+                if sender.send(Ok(service.snapshot(&gateway))).await.is_err() || revision.changed().await.is_err() {
                     return;
                 }
             }
@@ -343,12 +394,17 @@ impl Client {
 
     /// Reads frames, answering configuration keepalives, until one is a `P`, which it returns.
     pub async fn read<P: Packet + chunk_protocol::Decode>(&mut self) -> P {
+        decode_packet::<P>(&self.read_frame_of(P::ID, Duration::from_secs(10)).await).unwrap()
+    }
+
+    /// Like [`Self::read`], returning the frame of the packet `wanted` within `limit`.
+    pub async fn read_frame_of(&mut self, wanted: i32, limit: Duration) -> bytes::Bytes {
         let reading = async {
             loop {
                 let frame = self.transport.read_frame(65536).await.unwrap();
                 let id = crate::server::configuration::packet_id(&frame).unwrap();
-                if id == P::ID {
-                    return decode_packet::<P>(&frame).unwrap();
+                if id == wanted {
+                    return frame;
                 }
                 if id == ConfigurationKeepAlive::ID {
                     let keep_alive_id = decode_packet::<ConfigurationKeepAlive>(&frame).unwrap().keep_alive_id;
@@ -356,7 +412,7 @@ impl Client {
                 }
             }
         };
-        tokio::time::timeout(Duration::from_secs(10), reading).await.unwrap()
+        tokio::time::timeout(limit, reading).await.unwrap()
     }
 }
 

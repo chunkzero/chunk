@@ -1,0 +1,1 @@
+CREATE INDEX "log_entries_time" ON "log_entries" USING brin ("time");

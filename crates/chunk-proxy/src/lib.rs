@@ -52,6 +52,11 @@ pub struct Config {
     pub offline_logins: bool,
     /// Load balancers whose connections name the player with a PROXY protocol v2 header.
     pub trusted_proxies: TrustedProxies,
+    /// Lets another gateway of the same user listen on the same port of the same network namespace, as one replacing
+    /// this one does (`SO_REUSEPORT`). Both must set it. Unix only.
+    pub share_port: bool,
+    /// How long a draining gateway waits for its players to move between sessions before it hands them off anyway.
+    pub drain_cutoff: Duration,
 }
 
 impl Default for Config {
@@ -65,6 +70,8 @@ impl Default for Config {
             configuration_timeout: Duration::from_secs(300),
             offline_logins: false,
             trusted_proxies: TrustedProxies::default(),
+            share_port: false,
+            drain_cutoff: Duration::from_hours(12),
         }
     }
 }

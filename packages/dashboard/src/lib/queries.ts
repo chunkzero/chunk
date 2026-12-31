@@ -1,5 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 
+import { type LogEntry, LogSeverity } from "../gen/chunk/management/v1/common_pb.ts";
 import { api } from "./client.ts";
 
 const refreshMs = 10_000;
@@ -32,14 +33,17 @@ export const useProjects = () =>
       ),
   });
 
-export const useProject = (projectId: string) =>
+export const useProject = (projectId: string | undefined) =>
   useQuery({
     queryKey: ["project", projectId],
-    queryFn: async () => (await api.projects.getProject({ projectId })).project,
+    queryFn: async () => (await api.projects.getProject({ projectId: projectId ?? "" })).project,
+    enabled: projectId !== undefined,
+    // Projects don't change.
+    staleTime: Infinity,
   });
 
-export const useEnvironments = (projectId: string) =>
-  useQuery({
+export const environmentsQuery = (projectId: string) =>
+  queryOptions({
     queryKey: ["environments", projectId],
     queryFn: () =>
       allPages(
@@ -48,6 +52,8 @@ export const useEnvironments = (projectId: string) =>
       ),
     refetchInterval: refreshMs,
   });
+
+export const useEnvironments = (projectId: string) => useQuery(environmentsQuery(projectId));
 
 export const useEnvironment = (environmentId: string) =>
   useQuery({
@@ -65,13 +71,15 @@ export const useDeployment = (deploymentId: string) =>
 
 export const recentDeployments = 50;
 
-export const useDeployments = (environmentId: string) =>
-  useQuery({
+export const deploymentsQuery = (environmentId: string) =>
+  queryOptions({
     queryKey: ["deployments", environmentId],
     queryFn: async () =>
       (await api.deployments.listDeployments({ environmentId, pageSize: recentDeployments })).deployments,
     refetchInterval: refreshMs,
   });
+
+export const useDeployments = (environmentId: string) => useQuery(deploymentsQuery(environmentId));
 
 /** The project's ready asset revisions, newest first, and its head's ID. */
 export const useAssetRevisions = (projectId: string) =>
@@ -111,7 +119,20 @@ export const useDomains = (environmentId: string) =>
       ),
   });
 
-/** The install's cells; fails with PERMISSION_DENIED for callers that don't reach every project. */
+/** An environment's latest lines of at least warning severity, newest first. */
+export const useProblems = (environmentId: string) =>
+  useQuery({
+    queryKey: ["problems", environmentId],
+    queryFn: async ({ signal }) => {
+      const problems: LogEntry[] = [];
+      const request = { environmentId, minSeverity: LogSeverity.WARN, limit: 50 };
+      for await (const { entries } of api.logs.readLogs(request, { signal })) problems.push(...entries);
+      return problems.reverse();
+    },
+    refetchInterval: refreshMs,
+  });
+
+/** The install's cells, which the dashboard calls machines; fails with PERMISSION_DENIED for callers that don't reach every project. */
 export const useCells = () =>
   useQuery({
     queryKey: ["cells"],

@@ -35,7 +35,7 @@ mod state;
 mod sync;
 pub use assets::DeploymentAssets;
 pub use callers::{ArrivedClaim, Reservation, SessionScope, StoredClaim};
-pub use draining::{DrainPolicy, RECONNECT_GRACE};
+pub use draining::{DESTINATION_HOLD, DrainPolicy, RECONNECT_GRACE};
 pub use nodes::NodeStatus;
 pub use session_methods::{CapturedSession, MethodOutcome, PreparedSessionMethod};
 
@@ -75,6 +75,10 @@ pub struct SessionType {
 pub const DEFAULT_IDLE_NODE_TIMEOUT_SECONDS: u32 = 60;
 /// The highest `max_processes` a release may declare.
 pub const MAX_PROCESSES: u16 = 256;
+
+/// Control's reply to a claim, roster or seating once it is shutting down. Nothing was admitted, and the control that
+/// opens its state next may admit it.
+pub const DRAINING: &str = "control draining";
 
 /// Control's reply to a login routed with a release that no longer accepts logins. Nothing was reserved, so the proxy
 /// routes the login again through the current release.
@@ -250,6 +254,8 @@ pub struct Control {
     authority: Authority,
     operations: Mutex<BTreeMap<String, Arc<AsyncMutex<()>>>>,
     draining: std::sync::atomic::AtomicBool,
+    /// Whether its hosts outlive it.
+    handing_over: std::sync::atomic::AtomicBool,
     observations: Mutex<BTreeMap<String, nodes::Observation>>,
     /// Counts health passes, so `nodes` streams see health that isn't in the log.
     observed: tokio::sync::watch::Sender<u64>,
@@ -293,6 +299,7 @@ impl Control {
             authority,
             operations: Mutex::default(),
             draining: std::sync::atomic::AtomicBool::new(false),
+            handing_over: std::sync::atomic::AtomicBool::new(false),
             capacity: tokio::sync::Notify::new(),
             logins: std::sync::atomic::AtomicU64::new(0),
             backoff: pools::Backoff::default(),

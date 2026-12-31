@@ -1,35 +1,43 @@
 import * as stylex from "@stylexjs/stylex";
 
-import { useDeployment } from "../lib/queries.ts";
-import { colors, fonts, fontSizes, lineHeights } from "../tokens.stylex.ts";
+import type { Deployment } from "../gen/chunk/management/v1/deployments_pb.ts";
+import { space } from "../tokens.stylex.ts";
+import { text } from "./styles.ts";
 
 const styles = stylex.create({
-  none: { color: colors.mutedForeground },
-  id: {
-    display: "inline-block",
-    maxWidth: "11rem",
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-    verticalAlign: "bottom",
-    fontFamily: fonts.mono,
-    fontSize: fontSizes.xs,
-    lineHeight: lineHeights.xs,
-  },
+  release: { display: "flex", flexDirection: "column", minWidth: 0 },
+  details: { display: "flex", gap: space.s1_5 },
 });
 
-/** The release a deployment serves, by deployment ID. */
-export function Release({ deploymentId }: { deploymentId: string }) {
-  const deployment = useDeployment(deploymentId);
-  if (!deploymentId) return <span {...stylex.props(styles.none)}>Nothing deployed</span>;
-  return <ShortId id={deployment.data?.releaseId ?? "…"} />;
-}
-
-/** A release or asset revision ID, truncated to fit, in full on hover. */
+/** The first characters of a release, asset revision or commit ID, which is shown whole on hover. */
 export function ShortId({ id }: { id: string }) {
   return (
-    <span title={id} {...stylex.props(styles.id)}>
-      {id}
+    <span title={id} {...stylex.props(text.mono)}>
+      {id.slice(0, 8)}
+    </span>
+  );
+}
+
+/** What a deployment runs, by the commit it was built from, or by its release ID when it recorded none. */
+export function Release({ deployment }: { deployment: Deployment }) {
+  const { source } = deployment;
+  if (!source) {
+    return (
+      <span {...stylex.props(text.truncate)}>
+        Release <ShortId id={deployment.releaseId} />
+      </span>
+    );
+  }
+  return (
+    <span {...stylex.props(styles.release)}>
+      <span title={source.subject} {...stylex.props(text.truncate)}>
+        {source.subject || "No commit message"}
+      </span>
+      <span {...stylex.props(styles.details, text.small, text.muted)}>
+        <ShortId id={source.commit} />
+        {source.branch && <span {...stylex.props(text.truncate)}>{source.branch}</span>}
+        {source.modified && <span title="Built with changes the commit doesn't hold">+ local changes</span>}
+      </span>
     </span>
   );
 }

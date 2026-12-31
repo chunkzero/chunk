@@ -15,6 +15,20 @@
       "when": 1798308764339,
       "tag": "0001_core_limits",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798601600173,
+      "tag": "0002_metric_history",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798603877601,
+      "tag": "0003_log_retention",
+      "breakpoints": true
     }
   ]
 }

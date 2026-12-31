@@ -717,6 +717,7 @@ mod creation;
 mod destinations;
 mod draining;
 mod gateway;
+mod handoff;
 mod launch;
 mod log;
 mod moves;

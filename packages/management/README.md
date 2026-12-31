@@ -16,7 +16,8 @@ CHUNK_OPERATOR_TOKEN=chunk_$(head -c 32 /dev/urandom | base64 | tr -d '/+=') \
 bun src/main.ts
 ```
 
-`just management-image` builds the `chunk-management:<workspace version>` image, dashboard included.
+Each release publishes the `ghcr.io/chunkzero/chunk-management:<version>` image, dashboard included;
+`just management-image` builds `localhost/chunk-management:<workspace version>`.
 
 | Variable                               | Default                       | Meaning                                                                                                  |
 | -------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------- |
@@ -29,6 +30,7 @@ bun src/main.ts
 | `CHUNK_DASHBOARD_DIR`                  | unset                         | The dashboard's build (`pnpm build:dashboard` writes `packages/dashboard/dist`), served at `/`.          |
 | `CHUNK_MAX_RELEASE_EXPANDED_BYTES`     | `8589934592`                  | How far a release archive may expand while it is verified.                                               |
 | `CHUNK_MAX_RELEASE_ENTRIES`            | `100000`                      | How many entries a release archive may hold.                                                             |
+| `CHUNK_BACKUP_DIR`                     | unset                         | Where database backups (`*.dump`) appear; see [Backups](#backups).                                       |
 | `CHUNK_GATEWAY_DOMAIN`                 | unset                         | New environments get the hostname `env-<24 hex digits>.<domain>`; point `*.<domain>` at the gateways.    |
 | `CHUNK_GATEWAY_PORT`                   | `25565`                       | The gateways' player port, used in custom domains' SRV records and environments' join addresses.         |
 | `CHUNK_GATEWAY_TOKEN`                  | unset                         | The token gateways call `GatewayService` with, at least 32 characters, recorded on start.                |
@@ -61,14 +63,14 @@ Clients call `POST $CHUNK_PUBLIC_URL/chunk.management.v1.<Service>/<Method>` wit
 the Connect protocol (`application/json` or `application/proto`) or gRPC-Web. Bun serves HTTP/1.1 only, so plain gRPC
 clients don't work. `GET /healthz` answers `ok`.
 
-| Service                                                                                               | Callers                                                              |
-| ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| `ProjectService`, `DeploymentService`, `AssetService`, `SecretService`, `DomainService`, `LogService` | The operator's tokens                                                |
-| `AuthService`                                                                                         | The operator's tokens; `StartLogin` and `PollLogin` need none        |
-| `EnvironmentService`                                                                                  | Each environment's core, with the token management gives its machine |
-| `GatewayService`                                                                                      | Gateways, with `CHUNK_GATEWAY_TOKEN`                                 |
-| `CellService`                                                                                         | Each cell's `chunk-cell` agent, with the token management gives it   |
-| `CellAdminService`                                                                                    | The operator's tokens that reach every project                       |
+| Service                                                                                                                 | Callers                                                              |
+| ----------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `ProjectService`, `DeploymentService`, `AssetService`, `SecretService`, `DomainService`, `LogService`, `MetricsService` | The operator's tokens                                                |
+| `AuthService`                                                                                                           | The operator's tokens; `StartLogin` and `PollLogin` need none        |
+| `EnvironmentService`                                                                                                    | Each environment's core, with the token management gives its machine |
+| `GatewayService`                                                                                                        | Gateways, with `CHUNK_GATEWAY_TOKEN`                                 |
+| `CellService`                                                                                                           | Each cell's `chunk-cell` agent, with the token management gives it   |
+| `CellAdminService`, `MetricsService.ReadCellMetrics`                                                                    | The operator's tokens that reach every project                       |
 
 The operator signs in to the dashboard with a token. More tokens, optionally limited to one project or given an expiry,
 come from `AuthService.CreateToken`, or from a device-style login: `StartLogin` returns a URL whose `/login` page the
@@ -91,6 +93,18 @@ pack the release's `release.json` declares, or the call fails with `FAILED_PRECO
 forks carry the revision along with the release. `Deploy`, `Promote`, `Rollback` and JVM capacity requests refuse a
 release with `FAILED_PRECONDITION` when there is no JVM image for it: `CHUNK_JVM_IMAGE` is unset, or `release.json` has
 no integer `java_version` from 1 to 1000. A release of only Blood apps names no Java and runs in the image for Java 25.
+
+A deployment records who asked for it, by display name, and the commit its release was built from when `Deploy` gets a
+`source`, which `Promote`, `Rollback` and forks carry on.
+
+## Logs and metrics
+
+`LogService.ReadLogs` reads an environment's stored log entries and can follow new ones, filtered by deployment, app,
+start time or minimum severity. Management deletes entries older than 30 days.
+
+`MetricsService` reads the history of what environments' cores report, and of what cell agents report about their
+machines and cores (operators that reach every project only). Management keeps it in Postgres in 30-second steps for 6
+hours and in 5-minute steps for 30 days.
 
 ## Assets
 
@@ -143,6 +157,13 @@ The connection settings fall back to the log store's, so one bucket can hold bot
 | `CHUNK_RELEASE_STORE_ACCESS_KEY_ID`     | the log store's              | Credentials that read, write and delete below the prefix; required without the log store's. |
 | `CHUNK_RELEASE_STORE_SECRET_ACCESS_KEY` | the log store's              | The secret for the access key.                                                              |
 
+## Backups
+
+Management takes no backups itself. When something else writes database dumps to `CHUNK_BACKUP_DIR` as `*.dump`, as
+[`deploy/compose`](../../deploy/compose/README.md#backups) does every night, management copies each to the release
+store's bucket, or else the log store's, under `backups/<install ID>/`, checking every hour. Its credentials then need
+to list, write and delete there. Copies older than 30 days are deleted when a newer one arrives.
+
 ## Machines
 
 The reconciler runs environments' cores on cells: machines running `CHUNK_ENVIRONMENT_IMAGE`'s `chunk-cell` agent
@@ -173,8 +194,8 @@ gets it as `CHUNK_FUNCTION_RUNNER`, with `CHUNK_FUNCTION_RUNNER_CREDENTIAL`, whi
 environment from the runner key. Management derives that key from `CHUNK_SECRET_KEY` and hands it to runners as
 `CHUNK_RUNNER_KEY`, so changing the secret key changes it too. The Docker provider runs one runner for the install,
 `chunk-runner-<install ID>` on the machine network, created when the first cell needs it, restarted by the engine,
-recreated by the reconciler if it disappears, and kept while management runs; cores reach it by name. It has 4 GiB of
-memory and no CPU limit, and the reconciler's sweep leaves it alone.
+recreated by the reconciler if it disappears or its image or environment changes, and kept while management runs; cores
+reach it by name. It has 4 GiB of memory and no CPU limit, and the reconciler's sweep leaves it alone.
 
 Every container and named volume the provider creates carries `chunk.install`, `chunk.environment`, `chunk.request` and
 `chunk.workload` labels (the function runner only `chunk.install` and `chunk.workload`) (anonymous volumes an image
@@ -186,7 +207,10 @@ for new capacity. A released request never gets a running machine.
 
 When core reports that it may be suspended, the reconciler suspends the environment's JVM machines (the Docker provider
 pauses them) and takes core out of its cell's running set, so the agent stops it. An accepted `GatewayService.Wake` or a
-due wake alarm starts core again as a new process, which releases the JVM machines of the one before.
+due wake alarm starts core again as a new process. A core that starts with the epoch of the one before, on the same
+store, takes over its capacity requests; once running, it keeps the JVMs whose machines still run and ends the sessions
+of the others at once. A core restored from the log store has a new epoch, and management releases the JVM machines of
+the one before.
 
 Several management processes may share a database; the one holding the reconciler's advisory lock leads, and a new
 leader fences the old one's writes. The leader works on up to `CHUNK_RECONCILE_CONCURRENCY` environments at once, one
@@ -200,11 +224,32 @@ cells. Draining cells come on top until they are destroyed. A draining cell take
 sleeping cores leave it at once and wake cold elsewhere, its awake cores leave at their next sleep, and at its deadline,
 `CHUNK_CELL_DRAIN_SECONDS` after the reconciler first sees it draining, the rest are stopped and started on another
 cell. Once no environment is on it and its processes are gone, the cell and its volume are destroyed. A cell drains when
-the operator asks (`CellAdminService.DrainCell`, or Drain on the dashboard's Cells page), when it is the emptiest of
-several idle cells and the rest keep their headroom without it, and when it runs another image than
-`CHUNK_ENVIRONMENT_IMAGE`, so changing the image replaces every cell. Without a log store nothing can leave a cell: a
-draining cell keeps its environments, which still wake there, and goes only once none is left, and an image change
-doesn't drain cells.
+the operator asks (`CellAdminService.DrainCell`, or Drain on the dashboard's Machines page), when it is the emptiest of
+several idle cells and the rest keep their headroom without it, and, with a provider that can't replace machines, when
+it runs another image than `CHUNK_ENVIRONMENT_IMAGE`. Without a log store nothing can leave a cell: a draining cell
+keeps its environments, which still wake there, and goes only once none is left, and an image change doesn't drain
+cells.
+
+**Changing the environment image.** With the Docker provider, or another with `replace`, management replaces each cell
+that runs another image than `CHUNK_ENVIRONMENT_IMAGE` in place, with or without a log store. It pulls the image and
+creates the new container before it stops the old one, then starts the new one under the same name, address and volume.
+The old cores hand over: they stop without stopping their JVMs, and the new cores take those JVMs and the gateways'
+players back over. Players stay connected and sessions keep running; calls to the backend and logins wait or fail until
+the new core serves. Cells go one at a time, and the next only once the last one's agent has attached, so an image that
+doesn't start affects one cell. A pass cut short is finished by the next one. The function runner is replaced before the
+cells, the new one starting beside the old.
+
+- Images are compared by the reference as configured, so pushing a new image to the same tag changes nothing.
+- JVMs and gateways keep the image they run: JVMs take a changed `CHUNK_JVM_IMAGE` when they next start, and the
+  operator replaces gateways.
+- Docker keeps a container's address across the replacement from 29.0.4 on, or on a network created with an explicit
+  subnet; Podman always does. Otherwise the cell gets a new address: management releases the JVMs that used the old one,
+  and their players are disconnected.
+
+**Versions.** The protocol between management, cores, gateways and JVMs carries no version. The rule is that each side
+accepts the others one release older: update management first, then the environment image, then gateways and the JVM
+image. A release that changes `chunk.sync.v1` or `chunk.management.v1` keeps accepting what the release before it sends,
+and new fields have to work when absent.
 
 **Disk.** When the state directories a cell's agent reports add up to more than 90% of `CHUNK_CELL_DISK_MIB`, the
 reconciler takes sleeping cores off the cell, least recently stopped first, until they fit again; the agent deletes
@@ -214,9 +259,10 @@ their local stores, and their next wake restores from the log store. Without a l
 ahead, and a draining one is destroyed with whatever it still runs.
 
 **Providers.** The package exports `start(config, extensions)` from `src/index.ts`. An install can plug in its own
-provider (`Provider` in `src/providers/provider.ts`, including `ensureRunner`, which places function runners), extra
-Connect services and migrations, its own authentication, and its own log store credential issuer through `Extensions`,
-instead of the Docker/Podman provider `src/main.ts` uses.
+provider (`Provider` in `src/providers/provider.ts`, including `ensureRunner`, which places function runners, and the
+optional `replace`, which swaps a machine for a new one under the same name with the same volumes), extra Connect
+services and migrations, its own authentication, and its own log store credential issuer through `Extensions`, instead
+of the Docker/Podman provider `src/main.ts` uses.
 
 ## Log storage
 

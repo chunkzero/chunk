@@ -63,6 +63,21 @@ fn hooks(fixture: &Fixture) -> Vec<(String, String)> {
 }
 
 #[tokio::test]
+async fn a_login_outlasts_core_being_replaced_at_any_call() {
+    let fixture = Fixture::new().await;
+    deployments(&fixture, "b");
+    let calls = ["chunk:reconnect", "chunk:prepare", "scopes/hooks/route", "chunk:claim", "chunk:activate"];
+    fixture.service.placement.lock().unwrap().stopping = calls.map(str::to_owned).into();
+    let login = Claim { operation_id: "login".into(), ..fixture.claim.clone() };
+    let (mut guard, assignment) = claim_destination(&login, &retarget(&fixture, "b")).await.unwrap();
+    assert_eq!(assignment.deployment, "b");
+    assert!(activate(&guard).await.unwrap());
+    assert!(fixture.service.placement.lock().unwrap().stopping.is_empty());
+    guard.armed = false;
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn a_login_returned_to_an_earlier_deployments_session_is_admitted_only_there_or_placed_anew() {
     let fixture = Fixture::new().await;
     deployments(&fixture, "b");

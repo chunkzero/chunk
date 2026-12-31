@@ -578,6 +578,7 @@ name = "chunk-cli"
 version = "0.1.0"
 dependencies = [
  "apple-native-keyring-store",
+ "base64 0.22.1",
  "chunk-backend",
  "chunk-build",
  "chunk-contract",
@@ -600,6 +601,7 @@ dependencies = [
  "prost",
  "prost-types",
  "ratatui",
+ "semver",
  "serde",
  "serde_json",
  "sha2",

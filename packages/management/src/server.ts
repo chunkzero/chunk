@@ -37,9 +37,11 @@ import { DomainService } from "./gen/chunk/management/v1/domains_pb.ts";
 import { EnvironmentService } from "./gen/chunk/management/v1/environment_pb.ts";
 import { GatewayService } from "./gen/chunk/management/v1/gateway_pb.ts";
 import { LogService } from "./gen/chunk/management/v1/logs_pb.ts";
+import { MetricsService } from "./gen/chunk/management/v1/metrics_pb.ts";
 import { ProjectService } from "./gen/chunk/management/v1/projects_pb.ts";
 import { SecretService } from "./gen/chunk/management/v1/secrets_pb.ts";
 import { logService } from "./logs/service.ts";
+import { metricsService } from "./metrics/service.ts";
 import { projectService } from "./projects/service.ts";
 import { type Authenticator, authorize, methodKey } from "./rpc/caller.ts";
 import { refuseNul } from "./rpc/validate.ts";
@@ -93,7 +95,8 @@ export function createHandler(
     .service(GatewayService, gatewayService(deps))
     .service(CellService, cellService(deps))
     .service(CellAdminService, cellAdminService(deps))
-    .service(LogService, logService(deps));
+    .service(LogService, logService(deps))
+    .service(MetricsService, metricsService(deps));
   const builtIn = new Set(router.handlers.map((handler) => handler.service.typeName));
   options.extend?.(router);
   const services = new Map(router.handlers.map(({ service }) => [service.typeName, service]));

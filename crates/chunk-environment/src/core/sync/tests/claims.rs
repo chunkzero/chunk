@@ -9,7 +9,8 @@ use chunk_proto::{
     minecraft::v1::{Assignment, ResourcePack},
     sync::v1::{
         AbandonMoveArguments, ActivateResult, ClaimArguments, ClaimPhase, ClaimResult, DepartResult, GatewayClaim,
-        GatewayLogin, PlayerIdentity, SessionDemand, WithdrawResult, claim_result,
+        GatewayLogin, PlayerIdentity, ReconnectArguments, ReservationResult, SessionDemand, WithdrawArguments,
+        WithdrawResult, claim_result,
     },
 };
 
@@ -251,6 +252,42 @@ async fn a_gateway_abandons_a_move_then_withdraws_its_arrived_claim_and_departs(
     while !next(&mut updates).await.removed.iter().any(|key| key == "login") {}
     let departed = fixture.platform(&gateway, stream, "login", "chunk:depart", &()).await;
     assert!(result::<DepartResult>(&departed).departed);
+    drop(updates);
+    fixture.stop().await;
+    jvm.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_player_one_gateway_hands_off_while_moving_logs_in_to_the_destination_through_another() {
+    let (mut fixture, jvm) = with_jvm().await;
+    let gateway = fixture.gateway.clone();
+    let (mut updates, first) = fixture.follow(&gateway, "proxy").await;
+    let stream = first.stream.as_str();
+    fixture.platform(&gateway, stream, "login", "chunk:claim", &login("connection")).await;
+    fixture.platform(&gateway, stream, "login", "chunk:activate", &()).await;
+    arrival(&mut updates, "login").await;
+    fixture.control.move_player(arena("move")).unwrap();
+    let placed = |reply: &CallResponse| match result::<ClaimResult>(reply).outcome {
+        Some(claim_result::Outcome::Assignment(assignment)) => assignment.session,
+        outcome => panic!("expected an assignment, got {outcome:?}"),
+    };
+    let moved = fixture.platform(&gateway, stream, "move", "chunk:claim", &ClaimArguments::default()).await;
+    let destination = placed(&moved);
+    let handoff = WithdrawArguments { handoff: true, destination: "move".into() };
+    let withdrawn = fixture.platform(&gateway, stream, "login", "chunk:withdraw", &handoff).await;
+    assert!(!result::<WithdrawResult>(&withdrawn).unknown);
+
+    let other = gateway_credential(&fixture.cli, "other");
+    let (_others, second) = fixture.follow(&other, "other").await;
+    let player = ReconnectArguments { player: runtime::PLAYER.into() };
+    let target = fixture.platform(&other, &second.stream, "again", "chunk:reconnect", &player).await;
+    let target = result::<ReservationResult>(&target);
+    assert_eq!(target.session, destination);
+    let mut again = login("elsewhere");
+    let claim = again.login.as_mut().unwrap();
+    (claim.deployment, claim.reconnect_session) = (target.deployment, target.session);
+    let claimed = fixture.platform(&other, &second.stream, "again", "chunk:claim", &again).await;
+    assert_eq!(placed(&claimed), destination);
     drop(updates);
     fixture.stop().await;
     jvm.abort();

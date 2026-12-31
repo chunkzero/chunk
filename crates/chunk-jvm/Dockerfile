@@ -17,6 +17,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && cargo build --release --locked -p chunk-jvm \
     && cp target/release/chunk-jvm /usr/local/bin/ \
     && mkdir -p /var/cache/chunk
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    python3 scripts/rust-notices.py --package chunk-jvm > THIRD_PARTY_LICENSES
 
 FROM docker.io/library/eclipse-temurin:${JAVA_VERSION}-jre
 ARG VERSION
@@ -27,6 +30,7 @@ LABEL org.opencontainers.image.title="chunk-jvm" \
       org.opencontainers.image.licenses="FSL-1.1-MIT" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
+COPY --from=build /src/LICENSE.md /src/THIRD_PARTY_LICENSES /usr/share/licenses/chunk/
 COPY --from=build /usr/local/bin/chunk-jvm /usr/local/bin/chunk-jvm
 COPY --from=build --chown=65532:65532 /var/cache/chunk /var/cache/chunk
 VOLUME /var/cache/chunk

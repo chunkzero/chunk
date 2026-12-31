@@ -9,6 +9,7 @@ import { CellAdminService } from "../gen/chunk/management/v1/cell_pb.ts";
 import { DeploymentService } from "../gen/chunk/management/v1/deployments_pb.ts";
 import { DomainService } from "../gen/chunk/management/v1/domains_pb.ts";
 import { LogService } from "../gen/chunk/management/v1/logs_pb.ts";
+import { MetricsService } from "../gen/chunk/management/v1/metrics_pb.ts";
 import { ProjectService } from "../gen/chunk/management/v1/projects_pb.ts";
 import { SecretService } from "../gen/chunk/management/v1/secrets_pb.ts";
 import { getGeneration, getToken, setToken } from "./session.ts";
@@ -51,6 +52,7 @@ export const api = {
   domains: createClient(DomainService, transport),
   logs: createClient(LogService, transport),
   cells: createClient(CellAdminService, transport),
+  metrics: createClient(MetricsService, transport),
 };
 
 const final = new Set([Code.Unauthenticated, Code.PermissionDenied, Code.NotFound, Code.InvalidArgument]);

@@ -2,7 +2,7 @@ use super::{
     Assignment, Claim, ClaimGuard, ClaimIdentity, Claimed, Platform, Retarget, WAIT_TIMEOUT, claim, invalid_data,
 };
 use crate::server::platform::{RPC_TIMEOUT, failure};
-use chunk_proto::sync::v1::{Position, ReservationResult, SessionDemand, error::Code};
+use chunk_proto::sync::v1::{Position, ReservationResult, SessionDemand, WithdrawArguments, error::Code};
 use std::{io, time::Duration};
 use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 
@@ -21,7 +21,7 @@ pub(super) async fn next_move(
     let mut settled: Option<Position> = None;
     loop {
         if let Some(mut guard) = abandoned.take() {
-            match guard.cancel(false).await {
+            match guard.cancel(&WithdrawArguments::default()).await {
                 Ok((_, position)) => {
                     guard.armed = false;
                     settled = position;

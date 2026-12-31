@@ -3,6 +3,7 @@
 use crate::{LaunchSpec, Launcher};
 use chunk_management::{Client, Code, Error, Status, v1};
 use std::{
+    collections::BTreeSet,
     io,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
@@ -25,9 +26,9 @@ pub(crate) enum Lease {
 }
 
 /// Asks management for each host's JVM machine, with the host ID as the capacity request's ID, and releases it by that
-/// ID. Management fences both calls by the lease of core's latest attach, and keeps a released request released, which
-/// fences its ID. Once another core supersedes this one, management releases every request this core created, so a
-/// superseded core's releases are confirmed at once. Management tells machines where core is, so
+/// ID. Management fences every call by the lease of core's latest attach, and keeps a released request released, which
+/// fences its ID. Once another core supersedes this one, management releases this core's requests or hands them to that
+/// core, which releases those its control records no launch for, so a superseded core's releases are confirmed at once. Management tells machines where core is, so
 /// `LaunchSpec::core_endpoint` is unused.
 pub(crate) struct ManagementLauncher {
     client: Client,
@@ -41,8 +42,8 @@ impl ManagementLauncher {
         Self { client, lease, abandoned: AtomicBool::new(false) }
     }
 
-    /// Confirms every later release at once, as when core exits with machine stops unconfirmed: the next core to
-    /// attach supersedes this one, and management then releases its machines.
+    /// Confirms every later release at once, as when core exits with machine stops unconfirmed: they are left to the
+    /// next core to attach, and to management.
     pub(crate) fn abandon(&self) {
         self.abandoned.store(true, Ordering::Relaxed);
     }
@@ -116,10 +117,7 @@ impl Launcher for ManagementLauncher {
         let mut rejected = None;
         loop {
             if self.abandoned.load(Ordering::Relaxed) {
-                tracing::warn!(
-                    host = id,
-                    "the machine's release is unconfirmed; management releases it once another core attaches"
-                );
+                tracing::warn!(host = id, "the machine's release is unconfirmed; it ends once another core attaches");
                 return Ok(true);
             }
             let Some(lease) = self.lease(rejected).await else { return Ok(true) };
@@ -133,6 +131,25 @@ impl Launcher for ManagementLauncher {
                             Err(io::Error::other(format!("the released capacity request is {}", state.as_str_name())))
                         }
                     };
+                }
+                Err(error) if error.code() == Code::FailedPrecondition => rejected = Some(lease),
+                Err(error) => return Err(io::Error::other(error)),
+            }
+        }
+    }
+
+    /// Asks under the lease of core's attach, by which management has released or handed over the requests of the core
+    /// before it. `None` once another core superseded this one.
+    async fn running(&self) -> io::Result<Option<BTreeSet<String>>> {
+        let mut rejected = None;
+        loop {
+            let Some(lease) = self.lease(rejected).await else { return Ok(None) };
+            match bounded(self.client.list_capacity(&v1::ListCapacityRequest { lease })).await {
+                Ok(response) => {
+                    let running = response.capacity.into_iter().filter(|capacity| {
+                        matches!(capacity.state(), v1::CapacityState::Provisioning | v1::CapacityState::Ready)
+                    });
+                    return Ok(Some(running.map(|capacity| capacity.request_id).collect()));
                 }
                 Err(error) if error.code() == Code::FailedPrecondition => rejected = Some(lease),
                 Err(error) => return Err(io::Error::other(error)),

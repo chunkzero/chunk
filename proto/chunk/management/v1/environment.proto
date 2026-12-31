@@ -18,8 +18,8 @@ service EnvironmentService {
   //
   // Every accepted core attach gets a new lease, higher than any before it
   // for the environment, and makes that core the owner. ReportStatus,
-  // SetWakeAlarm, EnsureCapacity and ReleaseCapacity carry the lease, and any
-  // call with a lower lease fails with FAILED_PRECONDITION. A core attach is
+  // SetWakeAlarm, EnsureCapacity, ReleaseCapacity and ListCapacity carry the
+  // lease, and any call with a lower lease fails with FAILED_PRECONDITION. A core attach is
   // refused with FAILED_PRECONDITION when its epoch is lower than the
   // environment's, or when its instance_id was superseded by another core's
   // attach; superseded instance IDs never become owner again. The previous
@@ -58,6 +58,11 @@ service EnvironmentService {
   // call to observe that. Idempotent: releasing unknown capacity returns
   // RELEASED. Fenced by lease.
   rpc ReleaseCapacity(ReleaseCapacityRequest) returns (ReleaseCapacityResponse);
+  // Lists the environment's capacity that isn't RELEASED. A core that takes
+  // over reads which of its predecessor's machines still run: one attaching
+  // with the epoch of the core before it keeps that core's capacity, while a
+  // new epoch or a wake released it. Fenced by lease.
+  rpc ListCapacity(ListCapacityRequest) returns (ListCapacityResponse);
   // Records usage for accounting. At least once: the server deduplicates by
   // record ID, so retry a batch until it succeeds.
   rpc ReportUsage(ReportUsageRequest) returns (ReportUsageResponse);
@@ -316,6 +321,15 @@ message ReleaseCapacityRequest {
 
 message ReleaseCapacityResponse {
   Capacity capacity = 1;
+}
+
+message ListCapacityRequest {
+  // The lease from this core's Attach.
+  uint64 lease = 1;
+}
+
+message ListCapacityResponse {
+  repeated Capacity capacity = 1;
 }
 
 message ReportUsageRequest {

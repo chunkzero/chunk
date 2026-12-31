@@ -126,7 +126,7 @@ export const cells = pgTable(
     cpus: integer().notNull(),
     /** What its cores' state directories may take before sleepers' local stores are evicted. */
     disk_mib: integer().notNull(),
-    /** The environment image it was created with; a cell on another drains. */
+    /** The environment image it was created with; a cell on another is replaced or drained. */
     image: text().notNull(),
     /** `active` takes new cores; `draining` takes none, and is destroyed once empty. */
     state: text().$type<CellStatus>().notNull().default("active"),
@@ -391,9 +391,19 @@ export const deployments = pgTable(
     /** Stop the deployments this one replaces at once instead of draining them. */
     stop_previous: boolean().notNull().default(false),
     asset_revision_id: text().notNull(),
+    source: jsonb<DeploymentSource>(),
+    creator: text().notNull().default(""),
   },
   (t) => [index("deployments_environment").on(t.environment_id, t.seq)],
 );
+
+/** What a deployment's release was built from. */
+export interface DeploymentSource {
+  commit: string;
+  branch: string;
+  subject: string;
+  modified: boolean;
+}
 
 /** A deleted secret keeps its row without a value, so a later set continues its versions. */
 export const secrets = pgTable(
@@ -474,21 +484,51 @@ export const logEntries = pgTable(
   (t) => [
     unique().on(t.environment_id, t.instance_id, t.sequence),
     index("log_entries_environment").on(t.environment_id, t.seq),
+    index("log_entries_problems")
+      .on(t.environment_id, t.seq)
+      .where(sql`${t.severity} >= 3`),
+    // Entries arrive in about the order of their times, so this stays tiny.
+    index("log_entries_time").using("brin", t.time),
   ],
 );
 
-/** The latest sample of each series. */
-export const metricSamples = pgTable(
-  "metric_samples",
+/** A metric with one set of labels, as one process reported it: an environment's core or a cell's agent. */
+export const metricSeries = pgTable(
+  "metric_series",
   {
-    environment_id: environmentId(),
+    id: bigserial({ mode: "bigint" }).primaryKey(),
+    environment_id: text().references(() => environments.id, { onDelete: "cascade" }),
+    cell_id: text().references(() => cells.id, { onDelete: "cascade" }),
     instance_id: text().notNull(),
     name: text().notNull(),
     labels: jsonb<Record<string, string>>().notNull(),
-    time: time().notNull(),
-    value: doublePrecision().notNull(),
+    create_time: createTime(),
   },
-  (t) => [primaryKey({ columns: [t.environment_id, t.instance_id, t.name, t.labels] })],
+  (t) => [
+    unique("metric_series_identity")
+      .on(t.environment_id, t.cell_id, t.name, t.instance_id, t.labels)
+      .nullsNotDistinct(),
+    index("metric_series_cell").on(t.cell_id, t.name),
+    check("metric_series_subject", sql`num_nonnulls(${t.environment_id}, ${t.cell_id}) = 1`),
+  ],
+);
+
+/** A series' samples, summed up over spans of `step` seconds; each sample counts once at every step kept. */
+export const metricPoints = pgTable(
+  "metric_points",
+  {
+    series_id: int8()
+      .notNull()
+      .references(() => metricSeries.id, { onDelete: "cascade" }),
+    step: integer().notNull(),
+    time: time().notNull(),
+    count: integer().notNull(),
+    sum: doublePrecision().notNull(),
+    max: doublePrecision().notNull(),
+    /** When its latest sample was taken, which a counter's rate is measured between. */
+    last_time: time().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.series_id, t.step, t.time] }), index("metric_points_age").on(t.step, t.time)],
 );
 
 /**

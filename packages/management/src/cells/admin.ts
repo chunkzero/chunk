@@ -1,6 +1,6 @@
 import { create } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
-import { Code, ConnectError, type HandlerContext, type ServiceImpl } from "@connectrpc/connect";
+import type { ServiceImpl } from "@connectrpc/connect";
 import { sql } from "drizzle-orm";
 
 import { type Db, fetchRows } from "../db.ts";
@@ -14,7 +14,7 @@ import {
   type CoreState,
   type CellEnforcement,
 } from "../gen/chunk/management/v1/cell_pb.ts";
-import { callerOf } from "../rpc/caller.ts";
+import { callerOf, requireInstallWide } from "../rpc/caller.ts";
 import { invalid, notFound } from "../rpc/validate.ts";
 import { markDraining } from "./drain.ts";
 import { usedMib } from "./placement.ts";
@@ -60,12 +60,12 @@ interface CoreRow {
 export function cellAdminService({ db, coreLimits }: Deps): Partial<ServiceImpl<typeof CellAdminService>> {
   return {
     async listCells(_request, context) {
-      installWide(context);
+      requireInstallWide(callerOf(context));
       return { cells: (await loadCells(db, coreLimits.memoryMib)).map(toCell) };
     },
 
     async getCell(request, context) {
-      installWide(context);
+      requireInstallWide(callerOf(context));
       const [cell] = await loadCells(db, coreLimits.memoryMib, request.cellId);
       if (!cell) throw notFound("cell");
       const cores = await loadCores(db, request.cellId);
@@ -73,20 +73,13 @@ export function cellAdminService({ db, coreLimits }: Deps): Partial<ServiceImpl<
     },
 
     async drainCell(request, context) {
-      installWide(context);
+      requireInstallWide(callerOf(context));
       if (!request.cellId) throw invalid("cell_id must be set");
       if (!(await markDraining(db, request.cellId))) throw notFound("cell");
       const [cell] = await loadCells(db, coreLimits.memoryMib, request.cellId);
       return { cell: cell && toCell(cell) };
     },
   };
-}
-
-function installWide(context: HandlerContext) {
-  const caller = callerOf(context);
-  if (caller.projectId !== undefined || caller.owners !== undefined) {
-    throw new ConnectError("only a caller that reaches every project can see cells", Code.PermissionDenied);
-  }
 }
 
 function loadCells(db: Db, coreMib: number, cellId?: string): Promise<CellRow[]> {

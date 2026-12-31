@@ -60,13 +60,6 @@ class GeneratedCoroutineBackendTest {
                             .toStringUtf8(),
                     )
                     val operation = OperationId("stable-reward")
-                    val error =
-                        runCatching {
-                            playerBackend.shared.profile.reward(
-                                operation = operation,
-                            )
-                        }.exceptionOrNull()
-                    assertEquals(Status.Code.UNAVAILABLE, Status.fromThrowable(requireNotNull(error)).code)
                     val result =
                         playerBackend.shared.profile.reward(
                             BackendTypes.Shared.Profile.RewardArgs(),

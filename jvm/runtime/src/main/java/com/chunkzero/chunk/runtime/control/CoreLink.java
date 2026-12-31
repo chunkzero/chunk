@@ -52,8 +52,7 @@ import java.util.function.Supplier;
 public final class CoreLink implements AutoCloseable {
     private static final System.Logger LOG = System.getLogger(CoreLink.class.getName());
     private static final long HEALTH_NANOS = TimeUnit.SECONDS.toNanos(3);
-    private static final long MIN_BACKOFF_MILLIS = 250;
-    private static final long MAX_BACKOFF_MILLIS = 5000;
+    private static final long RETRY_MILLIS = 100;
 
     private final ManagedChannel channel;
     private final CoreGrpc.CoreBlockingStub calls;
@@ -91,8 +90,11 @@ public final class CoreLink implements AutoCloseable {
                 "Bearer " + credential);
         var authorization = MetadataUtils.newAttachHeadersInterceptor(metadata);
         channel = CoreChannel.open(endpoint);
-        calls = CoreGrpc.newBlockingStub(channel).withInterceptors(authorization);
-        topics = CoreGrpc.newStub(channel).withInterceptors(authorization);
+        calls =
+                CoreGrpc.newBlockingStub(channel)
+                        .withInterceptors(authorization)
+                        .withWaitForReady();
+        topics = CoreGrpc.newStub(channel).withInterceptors(authorization).withWaitForReady();
     }
 
     /**
@@ -102,7 +104,6 @@ public final class CoreLink implements AutoCloseable {
      *     closes first
      */
     public void start() {
-        long backoff = MIN_BACKOFF_MILLIS;
         while (true) {
             if (closed) throw new IllegalStateException("Core link closed");
             try {
@@ -111,8 +112,7 @@ public final class CoreLink implements AutoCloseable {
             } catch (Refused error) {
                 throw new IllegalStateException("Core refused the JVM", error);
             } catch (RuntimeException error) {
-                pause(backoff);
-                backoff = Math.min(backoff * 2, MAX_BACKOFF_MILLIS);
+                pause(RETRY_MILLIS);
             }
         }
         worker = Thread.ofVirtual().name("chunk-core-link").start(this::run);
@@ -146,21 +146,19 @@ public final class CoreLink implements AutoCloseable {
 
     /** Follows the topic, registering again before every stream but the first. */
     private void run() {
-        long backoff = MIN_BACKOFF_MILLIS;
         boolean registered = true;
         while (!closed) {
             try {
                 if (!registered) register();
                 registered = false;
-                if (follow()) backoff = MIN_BACKOFF_MILLIS;
+                follow();
             } catch (Refused error) {
                 refused.accept(error);
                 return;
             } catch (RuntimeException ignored) {
                 // Core is unreachable or the stream broke; register and subscribe again.
             }
-            pause(backoff);
-            backoff = Math.min(backoff * 2, MAX_BACKOFF_MILLIS);
+            pause(RETRY_MILLIS);
         }
     }
 
@@ -184,11 +182,8 @@ public final class CoreLink implements AutoCloseable {
         }
     }
 
-    /**
-     * Follows one stream of the topic until it ends or a call on it fails, and returns whether core
-     * accepted a complete report on it.
-     */
-    private boolean follow() {
+    /** Follows one stream of the topic until it ends or a call on it fails. */
+    private void follow() {
         var stream = new Stream(Thread.currentThread());
         var context = Context.ROOT.withCancellation();
         try {
@@ -211,8 +206,7 @@ public final class CoreLink implements AutoCloseable {
                             || report.getDeliveriesCount() > 0
                             || System.nanoTime() - healthDue >= 0) {
                         report.setHealth(health.get());
-                        if (!send(id, "chunk:report", "", report.build().toByteString()))
-                            return reported != null;
+                        if (!send(id, "chunk:report", "", report.build().toByteString())) return;
                         reported = new Reported(inventory);
                         healthDue = System.nanoTime() + HEALTH_NANOS;
                     }
@@ -221,7 +215,7 @@ public final class CoreLink implements AutoCloseable {
                                 id,
                                 "chunk:method_result",
                                 result.getKey(),
-                                result.getValue().toByteString())) return true;
+                                result.getValue().toByteString())) return;
                         results.remove(result.getKey(), result.getValue());
                     }
                 }
@@ -229,7 +223,6 @@ public final class CoreLink implements AutoCloseable {
             }
             var failure = stream.failure;
             if (failure != null && rejected(failure)) throw new Refused(failure);
-            return reported != null;
         } finally {
             context.cancel(null);
         }

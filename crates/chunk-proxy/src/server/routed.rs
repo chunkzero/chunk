@@ -77,13 +77,10 @@ async fn serve_tenant(
         };
         return Box::pin(connection::within(deadline, connection::status(opened.transport, status))).await;
     }
-    if !shared.drain.ready() {
-        return refuse(opened, "This server is restarting. Reconnect in a moment.").await;
-    }
     let Some(authenticating) = tenant.admit_login() else {
         return refuse(opened, "Too many players are joining. Try again shortly.").await;
     };
-    let port = opened.handshake.server_port;
+    let (port, transferred) = (opened.handshake.server_port, opened.transferred());
     let config = &shared.config;
     let login = connection::login(
         opened,
@@ -94,7 +91,7 @@ async fn serve_tenant(
     );
     let Some(authenticated) = connection::within(deadline, login).await? else { return Ok(()) };
     drop((authenticating, permit));
-    let joined = Joined { host, port, handoff: shared.drain.register() };
+    let joined = Joined { host, port, transferred, handoff: shared.drain.register() };
     let current = managed::current(tenant, tenants);
     Box::pin(managed::serve(authenticated, current, joined, config.configuration_timeout)).await
 }

@@ -86,6 +86,8 @@ pub struct Core {
     injected_host: Option<Arc<dyn chunk_control::Host>>,
     /// Runs control's hosts on machines a launcher starts, in place of local JVMs.
     runner: Option<Arc<runner::RunnerHost>>,
+    /// Settles what an earlier core launched through `runner`.
+    recovery: Option<tokio_util::task::AbortOnDropHandle<()>>,
     authority: Option<chunk_control::server::Ready>,
     /// What every gateway last reported, and their leases.
     liveness: Arc<sync::Liveness>,
@@ -219,6 +221,9 @@ impl Core {
         {
             let endpoint = runner_endpoint(ready, config.private_address);
             runner.attach(&ready.control, issuer.clone(), endpoint, aot.clone());
+            let runner = runner.clone();
+            let recovery = tokio::spawn(async move { runner.recover().await });
+            self.recovery = Some(tokio_util::task::AbortOnDropHandle::new(recovery));
         }
         Ok(())
     }
@@ -562,6 +567,7 @@ impl Core {
     /// Reports control shutdown errors.
     pub async fn stop_control(&mut self, on_wait: impl Fn()) -> io::Result<()> {
         let mut waiting = false;
+        self.recovery = None;
         self.end_recordings();
         // Kept until remote machines have stopped, since only control's launch records name some of them.
         let control = self.control().ok();
@@ -595,6 +601,21 @@ impl Core {
         }
         drop(control);
         result
+    }
+
+    /// Stops core as [`Self::stop`] does, but leaves the machines its launcher started running, for the next core on
+    /// this state directory to adopt.
+    /// # Errors
+    /// Reports the last control or backend shutdown error.
+    pub(crate) async fn hand_over(mut self) -> io::Result<()> {
+        if let Ok(control) = self.control() {
+            control.hand_over();
+        }
+        (self.recovery, self.runner) = (None, None);
+        let started = std::time::Instant::now();
+        let stopped = self.stop(|| {}).await;
+        tracing::info!(elapsed = ?started.elapsed(), "core stopped, leaving its JVMs to the next one");
+        stopped
     }
 
     /// Stops control as [`Self::stop_control`] does, then the backend.

@@ -92,6 +92,8 @@ pub(super) struct Placement {
     pub current: Option<String>,
     /// Where a login's player returns unless it declines: the session's deployment and destination.
     pub returns: Option<(String, sync::SessionDemand)>,
+    /// The methods whose next call fails since core is stopping.
+    pub stopping: BTreeSet<String>,
     /// The deployment and destination a move's operation already holds a reservation in.
     pub reserved: Option<(String, sync::SessionDemand)>,
     /// The player listener every reservation names, where the fixture's own is not one.

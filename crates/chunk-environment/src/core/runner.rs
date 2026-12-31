@@ -29,6 +29,9 @@ pub const RELEASE_TIMEOUT: Duration = Duration::from_secs(60);
 /// Why a JVM's registration is refused when it differs from what core launched on its host.
 pub(crate) const LAUNCH_MISMATCH: &str = "the JVM differs from its host's launch";
 
+/// How often core looks for JVMs of an earlier core that can no longer re-attach.
+const RECOVERY: Duration = Duration::from_millis(500);
+
 /// Why a released host provides nothing.
 const RELEASED: &str = "the host was released";
 
@@ -59,6 +62,14 @@ pub trait Launcher: Send + Sync {
     /// Reports records that can't be read; core then doesn't start.
     async fn launched(&self) -> io::Result<BTreeSet<String>> {
         Ok(BTreeSet::new())
+    }
+    /// Hosts whose machine runs or is starting, including those an earlier core launched, or `None` when the launcher
+    /// can't tell. Core asks after it restarted, to release at once the hosts whose JVM can't re-attach since its
+    /// machine is gone, and the machines control records no launch for.
+    /// # Errors
+    /// Reports that they can't be listed now; core asks again.
+    async fn running(&self) -> io::Result<Option<BTreeSet<String>>> {
+        Ok(None)
     }
 }
 
@@ -414,6 +425,57 @@ impl RunnerHost {
             }
         }
         result
+    }
+
+    /// Settles what an earlier core launched, once control serves: releases machines control records no launch for, and
+    /// each host whose machine is gone, whose JVM never re-attaches. Until then control admits no player, since that JVM
+    /// might still serve some. Ends once every other JVM re-attached, or at once when the launcher can't tell which
+    /// machines run.
+    pub async fn recover(&self) {
+        let mut tick = tokio::time::interval(RECOVERY);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut checked = false;
+        loop {
+            tick.tick().await;
+            match self.recover_once(!checked).await {
+                Ok(true) => return,
+                Ok(false) => checked = true,
+                Err(error) => tracing::warn!(%error, "machines of an earlier core not settled; trying again"),
+            }
+        }
+    }
+
+    /// Runs one pass of [`Self::recover`], with the machines control records no launch for when `unrecorded`. Returns
+    /// whether nothing is left to settle.
+    async fn recover_once(&self, unrecorded: bool) -> io::Result<bool> {
+        let unowned = || self.unowned().map_err(io::Error::other);
+        let waiting = unowned()?;
+        if waiting.is_empty() && !unrecorded {
+            return Ok(true);
+        }
+        let Some(running) = self.config.launcher.running().await? else { return Ok(true) };
+        let control = self.core().map_err(io::Error::other)?.1;
+        // A JVM may have re-attached while the launcher answered. A launch this core started meanwhile wasn't waiting.
+        let gone: BTreeSet<_> =
+            unowned()?.into_iter().filter(|id| waiting.contains(id) && !running.contains(id)).collect();
+        let mut settled = true;
+        if !gone.is_empty() {
+            tracing::info!(hosts = gone.len(), "releasing hosts whose machines are gone");
+            control.release_lost(&gone).map_err(io::Error::other)?;
+            for id in &gone {
+                settled &= self.release(id).await.map_err(io::Error::other)?;
+            }
+        }
+        if unrecorded {
+            // Read after the machines, since a launch is recorded before its machine is asked for.
+            let recorded = control.launched_hosts().map_err(io::Error::other)?;
+            for id in running.difference(&recorded) {
+                tracing::warn!(host = id, "stopping a machine control records no launch for");
+                let _turn = self.turn(id).await;
+                settled &= self.stop_machine(id, None).await.map_err(io::Error::other)?;
+            }
+        }
+        Ok(settled && unowned()?.is_empty())
     }
 
     /// Stops each machine the launcher may have started whose launch control doesn't record in `recorded`.

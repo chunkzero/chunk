@@ -12,7 +12,7 @@ use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
 /// How long a transport's graceful shutdown waits for its connections to drain.
 pub const GRACE: Duration = Duration::from_secs(5);
 
-/// A transport's accepted connections, closed together when its graceful shutdown overruns [`GRACE`], such as when
+/// A transport's accepted connections, closed together when its graceful shutdown overruns, such as when
 /// a client stopped reading and a stream's final frames never flush.
 #[derive(Clone, Default)]
 pub struct Connections(CancellationToken);
@@ -23,15 +23,20 @@ impl Connections {
         Closable { io, closed: Box::pin(self.0.clone().cancelled_owned()) }
     }
 
-    /// Awaits `server`, whose graceful shutdown has begun, closing the connections still open after [`GRACE`].
+    /// Awaits `server`, whose graceful shutdown has begun, closing the connections still open after `grace`.
     /// # Errors
     /// Reports `server`'s error.
-    pub async fn drain<E>(&self, transport: &str, server: impl Future<Output = Result<(), E>>) -> Result<(), E> {
+    pub async fn drain<E>(
+        &self,
+        transport: &str,
+        server: impl Future<Output = Result<(), E>>,
+        grace: Duration,
+    ) -> Result<(), E> {
         tokio::pin!(server);
-        if let Ok(result) = tokio::time::timeout(GRACE, &mut server).await {
+        if let Ok(result) = tokio::time::timeout(grace, &mut server).await {
             return result;
         }
-        tracing::warn!(transport, waited = ?GRACE, "connections did not drain; closing them");
+        tracing::warn!(transport, waited = ?grace, "connections did not drain; closing them");
         self.0.cancel();
         server.await
     }

@@ -23,6 +23,8 @@ covers the packaged SDK.
 | `chunk inspect [PROJECT]`            | Prints the project and app manifests as JSON, without building.                                |
 | `chunk players --player UUID ...`    | Moves a player to another session, or drains the JVM they are on, in a running `chunk dev`.    |
 | `chunk nodes ...`                    | Lists the JVMs of a running `chunk dev` as JSON, or shuts one down.                            |
+| `chunk server install`               | Installs and starts a platform on this Linux machine; see [`deploy/compose`][compose].         |
+| `chunk server upgrade`               | Upgrades that platform to the CLI's version, keeping its players connected.                    |
 | `chunk auth login`, `chunk login`    | Logs in to a platform, approving the login in its dashboard.                                   |
 | `chunk auth status`                  | Shows the platform and who you are logged in as.                                               |
 | `chunk auth logout`                  | Revokes the CLI's token and forgets it.                                                        |
@@ -48,6 +50,8 @@ covers the packaged SDK.
 | `chunk domains verify HOST --env E`  | Checks the domain's DNS records now, verifying it when they match.                             |
 | `chunk domains list --env E`         | Lists an environment's custom domains.                                                         |
 | `chunk domains remove HOST --env E`  | Removes a domain and its route.                                                                |
+
+[compose]: ../../deploy/compose/README.md#running
 
 `PROJECT` defaults to the current directory. The commands that take `PROJECT`, except `create` and `codegen`, need its
 `chunk.toml`. The commands from `auth` down call a platform's management API.

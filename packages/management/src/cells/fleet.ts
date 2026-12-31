@@ -51,8 +51,8 @@ async function hasCores(db: Db): Promise<boolean> {
 
 /**
  * Scales and drains the cells, one step each pass:
- * 1. With a log store, drains active cells on another image than the configured one, and the emptiest of several idle
- *    cells while the rest keep their headroom.
+ * 1. With a log store, drains the emptiest of several idle cells while the rest keep their headroom and, where the
+ *    provider can't replace a machine, active cells on another image than the configured one.
  * 2. Moves cores off draining cells: sleepers at once, awake cores at their next sleep, and at the deadline stops
  *    those still awake, which their environments start again elsewhere. Without a log store nothing moves.
  * 3. Destroys draining cells that no environment is on, once their agent reports no processes. A core that ended
@@ -69,7 +69,8 @@ export async function tendCells(run: CellRun): Promise<void> {
 
   let loaded = await loadCells(deps.db, coreMib);
   const active = () => loaded.filter((cell) => cell.state === "active");
-  const outdated = movable ? active().filter((cell) => cell.image !== options.image) : [];
+  const drains = movable && !options.provider.replace;
+  const outdated = drains ? active().filter((cell) => cell.image !== options.image) : [];
   for (const cell of outdated) await fenced((tx) => markDraining(tx, cell.id));
   if (outdated.length > 0) loaded = await loadCells(deps.db, coreMib);
   const idle = chooseDrain(active(), needMib, percent, movable);

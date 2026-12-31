@@ -61,7 +61,8 @@ async fn answer_keep_alive(client: &mut Transport<DuplexStream>) {
 }
 
 fn held(packs: &[(u8, char)]) -> Packs {
-    Packs(packs.iter().map(|&(id, sha1)| ([id; 16], sha1.to_string().repeat(40))).collect())
+    let loaded = packs.iter().map(|&(id, sha1)| ([id; 16], sha1.to_string().repeat(40))).collect();
+    Packs { loaded, unknown: false }
 }
 
 async fn removed(client: &mut Transport<DuplexStream>) -> [u8; 16] {
@@ -87,7 +88,7 @@ async fn moving_sessions_keeps_the_matching_prefix_and_resends_the_rest_in_order
 
     let (result, packs) = task.await.unwrap();
     result.unwrap();
-    assert_eq!(packs.0, held(&[(1, 'a'), (2, 'e')]).0);
+    assert_eq!(packs.loaded, held(&[(1, 'a'), (2, 'e')]).loaded);
 }
 
 #[tokio::test(start_paused = true)]
@@ -105,7 +106,7 @@ async fn reordering_unchanged_packs_restacks_them() {
 
     let (result, packs) = task.await.unwrap();
     result.unwrap();
-    assert_eq!(packs.0, held(&[(2, 'b'), (1, 'a')]).0);
+    assert_eq!(packs.loaded, held(&[(2, 'b'), (1, 'a')]).loaded);
 }
 
 #[tokio::test(start_paused = true)]
@@ -125,7 +126,7 @@ async fn an_optional_pack_past_the_wait_is_withdrawn() {
 
     let (result, packs) = task.await.unwrap();
     result.unwrap();
-    assert!(packs.0.is_empty());
+    assert!(packs.loaded.is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -142,4 +143,17 @@ async fn declining_a_required_pack_disconnects() {
     assert!(frame.ends_with(b"This server requires its resource pack."));
     let error = task.await.unwrap().0.unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_transferred_client_drops_the_packs_it_brought_before_it_loads_this_servers() {
+    let (mut client, task) = apply(Packs::new(true), vec![pack(1, 'a', true)]);
+    let frame = client.read_frame(4096).await.unwrap();
+    assert!(decode_packet::<RemoveResourcePack>(&frame).unwrap().uuid.is_none());
+    assert_eq!(added(&mut client).await, ([1; 16], "a".repeat(40)));
+    answer_keep_alive(&mut client).await;
+    respond(&mut client, 1, LOADED).await;
+    let (result, packs) = task.await.unwrap();
+    result.unwrap();
+    assert_eq!(packs.loaded, held(&[(1, 'a')]).loaded);
 }

@@ -16,7 +16,7 @@ pub struct Operations {
 impl Operations {
     /// Runs a claim-lifecycle operation from a proxy or gateway.
     /// # Errors
-    /// Refuses the operation with `control draining` once shutdown has begun, and reports its own errors or a failed
+    /// Refuses the operation with [`crate::DRAINING`] once shutdown has begun, and reports its own errors or a failed
     /// task.
     pub async fn admit<T: Send + 'static>(
         &self,
@@ -26,7 +26,7 @@ impl Operations {
         let task = {
             let closed = self.closed.lock().unwrap_or_else(PoisonError::into_inner);
             if *closed {
-                return Err(Error::Invalid("control draining"));
+                return Err(Error::Invalid(crate::DRAINING));
             }
             self.tracker.spawn(operation)
         };

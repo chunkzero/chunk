@@ -1,53 +1,33 @@
 import { Add01Icon, Delete02Icon, EditIcon } from "@hugeicons/core-free-icons";
 import * as stylex from "@stylexjs/stylex";
 import { useParams } from "@tanstack/react-router";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 
 import { ConfirmDialog } from "../../components/confirm-dialog.tsx";
+import { Time } from "../../components/deployment-parts.tsx";
 import { ErrorText } from "../../components/page.tsx";
-import { listStyles, Panel, PanelNote } from "../../components/panel.tsx";
+import { Panel, PanelFooter, PanelNote } from "../../components/panel.tsx";
+import { text } from "../../components/styles.ts";
+import { Cell, Row, Table } from "../../components/table.tsx";
 import { Button } from "../../components/ui/button.tsx";
+import { Field } from "../../components/ui/field.tsx";
 import { fieldStyles, Input } from "../../components/ui/input.tsx";
-import { Label } from "../../components/ui/label.tsx";
 import { api, errorMessage, refresh, useRequestId } from "../../lib/client.ts";
 import { timeAgo } from "../../lib/format.ts";
 import { useSecrets } from "../../lib/queries.ts";
-import { colors, fonts, fontSizes, lineHeights, space } from "../../tokens.stylex.ts";
+import { fonts, space } from "../../tokens.stylex.ts";
 
 const styles = stylex.create({
-  error: { paddingInline: space.s5, paddingBlock: space.s4 },
-  row: { display: "flex", alignItems: "center", gap: space.s4, paddingInline: space.s5, paddingBlock: space.s2_5 },
-  name: {
-    flex: 1,
-    minWidth: 0,
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-    fontFamily: fonts.mono,
-    fontSize: fontSizes.sm,
-    lineHeight: lineHeights.sm,
-  },
-  small: { fontSize: fontSizes.xs, lineHeight: lineHeights.xs, color: colors.mutedForeground },
-  version: { fontVariantNumeric: "tabular-nums" },
-  updated: { width: "7.7rem", textAlign: "right" },
-  actions: { display: "flex", gap: space.s1 },
-  footnote: {
-    paddingInline: space.s5,
-    paddingBlock: space.s3,
-    borderTopWidth: "1px",
-    borderTopStyle: "solid",
-    borderTopColor: colors.border,
-    fontSize: fontSizes.xs,
-    lineHeight: lineHeights.xs,
-    color: colors.mutedForeground,
-  },
+  error: { padding: space.s4 },
+  name: { overflowWrap: "break-word" },
   mono: { fontFamily: fonts.mono },
-  field: { display: "flex", flexDirection: "column", gap: space.s2 },
+  buttons: { display: "flex", justifyContent: "flex-end" },
   value: { paddingBlock: space.s2, fontFamily: fonts.mono },
 });
 
 type Dialog = { kind: "set"; name?: string } | { kind: "delete"; name: string } | null;
 
+/** The environment's secrets, whose values only ever go in. */
 export function Secrets() {
   const { environment } = useParams({ from: "/p/$project/$environment" });
   const secrets = useSecrets(environment);
@@ -64,47 +44,71 @@ export function Secrets() {
       }
     >
       <ErrorText error={secrets.error ? errorMessage(secrets.error) : undefined} style={styles.error} />
-      {secrets.data?.length === 0 ? (
-        <PanelNote>No secrets yet.</PanelNote>
-      ) : (
-        <ul>
-          {secrets.data?.map((secret) => (
-            <li key={secret.name} {...stylex.props(listStyles.row, styles.row)}>
-              <span {...stylex.props(styles.name)}>{secret.name}</span>
-              <span {...stylex.props(styles.small, styles.version)}>v{secret.version.toString()}</span>
-              <span {...stylex.props(styles.small, styles.updated)}>{timeAgo(secret.updateTime)}</span>
-              <div {...stylex.props(styles.actions)}>
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  icon={EditIcon}
-                  aria-label={`Replace ${secret.name}`}
-                  title="Replace"
-                  onClick={() => setDialog({ kind: "set", name: secret.name })}
-                />
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  icon={Delete02Icon}
-                  aria-label={`Delete ${secret.name}`}
-                  title="Delete"
-                  onClick={() => setDialog({ kind: "delete", name: secret.name })}
-                />
-              </div>
-            </li>
-          ))}
-        </ul>
+      {secrets.isPending && <PanelNote>Loading…</PanelNote>}
+      {secrets.data?.length === 0 && (
+        <PanelNote>No secrets yet. Add the ones the game's chunk.toml requires, such as API keys.</PanelNote>
       )}
-      <p {...stylex.props(styles.footnote)}>
-        Values are write-only. Running environments receive changes without a redeploy.
-      </p>
+      {secrets.data && secrets.data.length > 0 && (
+        <Table
+          label="Secrets"
+          columns={[
+            { label: "Name" },
+            { label: "Version", end: true },
+            { label: "Updated" },
+            { label: "Actions", hidden: true },
+          ]}
+        >
+          {secrets.data.map((secret) => (
+            <Row key={secret.name}>
+              <Cell style={styles.name}>
+                <span {...stylex.props(text.mono)}>
+                  {secret.name.split(/(?<=_)/).map((part, index) => (
+                    <Fragment key={index}>
+                      {part}
+                      <wbr />
+                    </Fragment>
+                  ))}
+                </span>
+              </Cell>
+              <Cell end>{secret.version.toString()}</Cell>
+              <Cell style={text.muted}>
+                {secret.updateTime && <Time time={secret.updateTime}>{timeAgo(secret.updateTime)}</Time>}
+              </Cell>
+              <Cell>
+                <div {...stylex.props(styles.buttons)}>
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    icon={EditIcon}
+                    aria-label={`Replace ${secret.name}`}
+                    title="Replace"
+                    onClick={() => setDialog({ kind: "set", name: secret.name })}
+                  />
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    icon={Delete02Icon}
+                    aria-label={`Delete ${secret.name}`}
+                    title="Delete"
+                    onClick={() => setDialog({ kind: "delete", name: secret.name })}
+                  />
+                </div>
+              </Cell>
+            </Row>
+          ))}
+        </Table>
+      )}
+      <PanelFooter>
+        Values are write-only: they can be replaced but never read here. Running environments receive changes without a
+        redeploy.
+      </PanelFooter>
       {dialog?.kind === "set" && <SetSecretDialog environment={environment} name={dialog.name} onClose={close} />}
       {dialog?.kind === "delete" && (
         <ConfirmDialog
           title="Delete secret"
           description={
             <>
-              Environments stop receiving <span {...stylex.props(styles.mono)}>{dialog.name}</span>.
+              The environment stops receiving <span {...stylex.props(styles.mono)}>{dialog.name}</span>.
             </>
           }
           confirmLabel="Delete"
@@ -149,8 +153,7 @@ function SetSecretDialog({
       }}
       onClose={onClose}
     >
-      <div {...stylex.props(styles.field)}>
-        <Label htmlFor="secret-name">Name</Label>
+      <Field id="secret-name" label="Name">
         <Input
           id="secret-name"
           required
@@ -163,9 +166,8 @@ function SetSecretDialog({
           value={name}
           onValueChange={setName}
         />
-      </div>
-      <div {...stylex.props(styles.field)}>
-        <Label htmlFor="secret-value">Value</Label>
+      </Field>
+      <Field id="secret-value" label="Value">
         <textarea
           id="secret-value"
           rows={4}
@@ -176,7 +178,7 @@ function SetSecretDialog({
           value={value}
           onChange={(event) => setValue(event.target.value)}
         />
-      </div>
+      </Field>
     </ConfirmDialog>
   );
 }

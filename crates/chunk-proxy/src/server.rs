@@ -39,6 +39,8 @@ use chunk_protocol::{
     versions::SUPPORTED,
     versions::v26_4::{LoginDisconnect, StatusResponse},
 };
+#[cfg(unix)]
+use tokio::net::TcpSocket;
 use tokio::{
     net::{TcpListener, TcpStream},
     task::JoinSet,
@@ -165,7 +167,7 @@ impl Proxy {
         let authentication = Authentication::new(config.offline_logins)?;
         let reports = Arc::<Reports>::default();
         let tenants = Tenants::new(config.routes.clone(), config.limits, reports.clone());
-        let listener = TcpListener::bind(address).await?;
+        let listener = listen(address, config.share_port).await?;
         tracing::info!(address = %listener.local_addr()?, "Minecraft listener ready");
         let drain = Drain::default();
         let admission = Admission::new(UNAUTHENTICATED_PER_CLIENT);
@@ -179,7 +181,7 @@ impl Proxy {
         self.listener.local_addr()
     }
 
-    /// A handle that starts this gateway's drain and tells whether it takes new logins.
+    /// A handle that starts this gateway's drain and tells whether it accepts connections.
     #[must_use]
     pub fn drain(&self) -> Drain {
         self.shared.drain.clone()
@@ -198,9 +200,9 @@ impl Proxy {
         self.shared.reports.clone()
     }
 
-    /// Serves until `shutdown`, or until a drain hands every player off or reaches its deadline. It then closes every
-    /// player socket, joins their tasks, and closes each environment's tenant, telling its core this gateway is
-    /// leaving.
+    /// Serves until `shutdown`, or until a drain, which closes the listener, ends with its last connection or at its
+    /// deadline. It then closes every player socket, joins their tasks, and closes each environment's tenant, telling its
+    /// core this gateway is leaving.
     ///
     /// # Errors
     /// Returns shutdown-signal errors. Accept errors are retried with backoff. Client failures are logged and do not
@@ -209,16 +211,17 @@ impl Proxy {
         let Self { listener, shared } = self;
         tokio::pin!(shutdown);
         let maintain = shared.tenants.maintain();
-        let hand_off = shared.drain.hand_off();
+        let draining = shared.drain.run(shared.config.drain_cutoff);
         let drain_deadline = async {
-            shared.drain.started().await;
+            shared.drain.everyone().await;
             sleep(drain::DEADLINE).await;
         };
-        tokio::pin!(maintain, hand_off, drain_deadline);
+        tokio::pin!(maintain, draining, drain_deadline);
+        let mut listener = Some(listener);
         let mut connections = JoinSet::new();
         let mut accept_after = Instant::now();
         let result = loop {
-            if !shared.drain.ready() && connections.is_empty() {
+            if listener.is_none() && connections.is_empty() {
                 tracing::info!("drained every connection");
                 break Ok(());
             }
@@ -230,8 +233,13 @@ impl Proxy {
                     break Ok(());
                 }
                 never = &mut maintain => match never {},
-                never = &mut hand_off => match never {},
-                () = shared.drain.started(), if shared.drain.ready() => tracing::info!("draining"),
+                never = &mut draining => match never {},
+                () = shared.drain.started(), if listener.is_some() => {
+                    tracing::info!("draining");
+                    for (stream, peer) in listener.take().map(queued).unwrap_or_default() {
+                        connect(&mut connections, &shared, stream, peer);
+                    }
+                }
                 Some(result) = connections.join_next(), if !connections.is_empty() => {
                     if let Err(error) = result {
                         tracing::error!(%error, "connection task failed");
@@ -239,25 +247,16 @@ impl Proxy {
                 }
                 accepted = async {
                     sleep_until(accept_after).await;
-                    listener.accept().await
-                } => {
-                    let (stream, peer) = match accepted {
-                        Ok(accepted) => accepted,
-                        Err(error) => {
-                            tracing::warn!(%error, "accept failed; retrying");
-                            accept_after = Instant::now() + Duration::from_millis(100);
-                            continue;
-                        }
-                    };
-                    if connections.len() >= shared.config.max_connections.get() {
-                        drop(stream);
-                        continue;
+                    match &listener {
+                        Some(listener) => listener.accept().await,
+                        None => std::future::pending().await,
                     }
-                    // Relay writes are already batched; small packets should not wait for ACKs.
-                    if let Err(error) = stream.set_nodelay(true) {
-                        tracing::debug!(%peer, %error, "could not disable Nagle's algorithm");
+                } => match accepted {
+                    Ok((stream, peer)) => connect(&mut connections, &shared, stream, peer),
+                    Err(error) => {
+                        tracing::warn!(%error, "accept failed; retrying");
+                        accept_after = Instant::now() + Duration::from_millis(100);
                     }
-                    connections.spawn(serve(stream, peer, shared.clone()));
                 }
             }
         };
@@ -266,6 +265,44 @@ impl Proxy {
         shared.tenants.close().await;
         result
     }
+}
+
+/// Listens on `address`, which `shared` lets other gateways of the same user listen on too.
+async fn listen(address: SocketAddr, shared: bool) -> io::Result<TcpListener> {
+    #[cfg(unix)]
+    if shared {
+        let socket = if address.is_ipv4() { TcpSocket::new_v4() } else { TcpSocket::new_v6() }?;
+        socket.set_reuseaddr(true)?;
+        socket.set_reuseport(true)?;
+        socket.bind(address)?;
+        return socket.listen(1024);
+    }
+    #[cfg(not(unix))]
+    let _ = shared;
+    TcpListener::bind(address).await
+}
+
+/// Closes `listener`, returning the connections it had already taken from clients, which closing would reset.
+fn queued(listener: TcpListener) -> Vec<(TcpStream, SocketAddr)> {
+    let Ok(listener) = listener.into_std() else { return Vec::new() };
+    let accept = || {
+        let (stream, peer) = listener.accept().ok()?;
+        stream.set_nonblocking(true).ok()?;
+        Some((TcpStream::from_std(stream).ok()?, peer))
+    };
+    std::iter::from_fn(accept).collect()
+}
+
+/// Serves `stream` as one of `connections`, or closes it when they are at their limit.
+fn connect(connections: &mut JoinSet<()>, shared: &Arc<Shared>, stream: TcpStream, peer: SocketAddr) {
+    if connections.len() >= shared.config.max_connections.get() {
+        return;
+    }
+    // Relay writes are already batched; small packets should not wait for ACKs.
+    if let Err(error) = stream.set_nodelay(true) {
+        tracing::debug!(%peer, %error, "could not disable Nagle's algorithm");
+    }
+    connections.spawn(serve(stream, peer, shared.clone()));
 }
 
 /// Serves one player connection, through its route, once its client holds few enough

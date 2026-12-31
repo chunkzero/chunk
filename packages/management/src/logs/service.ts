@@ -4,6 +4,7 @@ import type { ServiceImpl } from "@connectrpc/connect";
 import { and, asc, desc, eq, gt, gte, lte, sql } from "drizzle-orm";
 
 import type { Deps } from "../deps.ts";
+import { LogSeverity } from "../gen/chunk/management/v1/common_pb.ts";
 import { type LogService, ReadLogsResponseSchema } from "../gen/chunk/management/v1/logs_pb.ts";
 import { loadEnvironment } from "../projects/store.ts";
 import { callerOf } from "../rpc/caller.ts";
@@ -31,6 +32,9 @@ export function logService({ db, changes, shutdown }: Deps): Partial<ServiceImpl
           eq(logEntries.environment_id, environment.id),
           request.deploymentId ? eq(logEntries.deployment_id, request.deploymentId) : undefined,
           request.appId ? eq(logEntries.app_id, request.appId) : undefined,
+          request.minSeverity ? gte(logEntries.severity, request.minSeverity) : undefined,
+          // Repeated as a literal, so Postgres can tell the index of problems covers the query.
+          request.minSeverity >= LogSeverity.WARN ? sql`${logEntries.severity} >= 3` : undefined,
           request.startTime ? gte(logEntries.time, timestampDate(request.startTime)) : undefined,
         );
         // Following resumes after the newest entry that existed when the stored ones were read, so none repeats.

@@ -4,128 +4,111 @@ import { useState } from "react";
 
 import { ConfirmDialog } from "../../components/confirm-dialog.tsx";
 import { DeployGuideLink } from "../../components/deploy-guide.tsx";
-import { ErrorText } from "../../components/page.tsx";
-import { listStyles, Panel, PanelNote } from "../../components/panel.tsx";
+import { DeploymentHistory } from "../../components/deployment-history.tsx";
+import { deploymentName } from "../../components/deployment-parts.tsx";
+import { isAttempt, LatestAttempt, LiveDeployment } from "../../components/live-deployment.tsx";
+import { EmptyState, ErrorText } from "../../components/page.tsx";
+import { Panel, PanelFooter, PanelNote } from "../../components/panel.tsx";
 import { ShortId } from "../../components/release.tsx";
-import { Status } from "../../components/status.tsx";
+import { text } from "../../components/styles.ts";
 import { Button } from "../../components/ui/button.tsx";
-import { fieldStyles } from "../../components/ui/input.tsx";
-import { Label } from "../../components/ui/label.tsx";
+import { Field } from "../../components/ui/field.tsx";
+import { Select } from "../../components/ui/select.tsx";
 import { DeploymentState } from "../../gen/chunk/management/v1/common_pb.ts";
 import type { Deployment } from "../../gen/chunk/management/v1/deployments_pb.ts";
 import type { Environment } from "../../gen/chunk/management/v1/projects_pb.ts";
 import { api, errorMessage, refresh, useRequestId } from "../../lib/client.ts";
-import { deploymentStatus, timeAgo, triggerLabels } from "../../lib/format.ts";
-import { recentDeployments, useDeployments, useEnvironment, useEnvironments } from "../../lib/queries.ts";
-import { colors, fonts, fontSizes, lineHeights, space } from "../../tokens.stylex.ts";
+import {
+  recentDeployments,
+  useDeployment,
+  useDeployments,
+  useEnvironment,
+  useEnvironments,
+} from "../../lib/queries.ts";
+import { colors } from "../../tokens.stylex.ts";
 
 const styles = stylex.create({
-  error: { paddingInline: space.s5, paddingBlock: space.s4 },
-  row: { display: "flex", alignItems: "center", gap: space.s4, paddingInline: space.s5, paddingBlock: space.s3 },
-  summary: { display: "flex", flexDirection: "column", gap: space.s1, flex: 1, minWidth: 0 },
-  release: { display: "flex", alignItems: "center", gap: space.s2, fontSize: fontSizes.sm, lineHeight: lineHeights.sm },
-  small: { fontSize: fontSizes.xs, lineHeight: lineHeights.xs, color: colors.mutedForeground },
-  message: {
-    fontSize: fontSizes.xs,
-    lineHeight: lineHeights.xs,
-    overflowWrap: "break-word",
-    color: colors.destructive,
-  },
-  time: { flexShrink: 0 },
-  column: { flexShrink: 0, width: "6.6rem" },
-  action: { textAlign: "right" },
-  footnote: {
-    paddingInline: space.s5,
-    paddingBlock: space.s3,
-    borderTopWidth: "1px",
-    borderTopStyle: "solid",
-    borderTopColor: colors.border,
-    fontSize: fontSizes.xs,
-    lineHeight: lineHeights.xs,
-    color: colors.mutedForeground,
-  },
-  note: { fontSize: fontSizes.sm, lineHeight: lineHeights.sm, color: colors.mutedForeground },
-  field: { display: "flex", flexDirection: "column", gap: space.s2 },
-  select: { height: "2.475rem" },
-  id: { fontFamily: fonts.mono, wordBreak: "break-all" },
+  name: { color: colors.foreground, fontWeight: 500, overflowWrap: "anywhere" },
 });
 
 type Dialog = { kind: "promote" } | { kind: "rollback"; deployment: Deployment } | null;
 
+/** What the environment serves, how its latest deployment went, and those before it. */
 export function Deployments() {
   const { project, environment: environmentId } = useParams({ from: "/p/$project/$environment" });
   const environment = useEnvironment(environmentId).data;
-  const deployments = useDeployments(environmentId);
+  const { data: deployments, error } = useDeployments(environmentId);
   const [dialog, setDialog] = useState<Dialog>(null);
   const close = () => setDialog(null);
 
+  const listed = deployments?.find((deployment) => deployment.state === DeploymentState.ACTIVE);
+  // The live one can be older than those listed.
+  const older = useDeployment(deployments && !listed ? (environment?.activeDeploymentId ?? "") : "").data;
+  const live = listed ?? older;
+  const latest = deployments?.[0];
+  const attempt = latest && isAttempt(latest) ? latest : undefined;
+
   return (
-    <Panel
-      title="Deployments"
-      action={
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={!environment?.activeDeploymentId}
-          title={environment?.activeDeploymentId ? undefined : "Nothing is deployed here yet"}
-          onClick={() => setDialog({ kind: "promote" })}
-        >
-          Promote
-        </Button>
-      }
-    >
-      <ErrorText error={deployments.error ? errorMessage(deployments.error) : undefined} style={styles.error} />
-      {deployments.data?.length === 0 ? (
-        <PanelNote>
-          Nothing deployed yet. Upload and deploy a release through the management API, as the <DeployGuideLink />{" "}
-          shows.
-        </PanelNote>
-      ) : (
-        <ul>
-          {deployments.data?.map((deployment) => (
-            <li key={deployment.id} {...stylex.props(listStyles.row, styles.row)}>
-              <div {...stylex.props(styles.summary)}>
-                <p {...stylex.props(styles.release)}>
-                  <ShortId id={deployment.releaseId} />
-                  <span {...stylex.props(styles.small)}>{triggerLabels[deployment.trigger]}</span>
-                </p>
-                {deployment.assetRevisionId && (
-                  <p {...stylex.props(styles.release, styles.small)}>
-                    Assets <ShortId id={deployment.assetRevisionId} />
-                  </p>
-                )}
-                {deployment.message && <p {...stylex.props(styles.message)}>{deployment.message}</p>}
-              </div>
-              <time {...stylex.props(styles.small, styles.time)}>{timeAgo(deployment.createTime)}</time>
-              <div {...stylex.props(styles.column)}>
-                <Status status={deploymentStatus[deployment.state]} />
-              </div>
-              <div {...stylex.props(styles.column, styles.action)}>
-                {deployment.state === DeploymentState.SUPERSEDED && (
-                  <Button size="xs" variant="ghost" onClick={() => setDialog({ kind: "rollback", deployment })}>
-                    Roll back
-                  </Button>
-                )}
-              </div>
-            </li>
-          ))}
-        </ul>
+    <>
+      <ErrorText error={error ? errorMessage(error) : undefined} />
+      {!deployments && !error && <PanelNote>Loading…</PanelNote>}
+      {deployments?.length === 0 && (
+        <EmptyState>
+          <p>
+            Nothing deployed yet. Run{" "}
+            <code {...stylex.props(text.mono)}>chunk deploy --env {environment?.name ?? "<name>"}</code> in the game's
+            project, as the <DeployGuideLink /> shows.
+          </p>
+        </EmptyState>
       )}
-      {deployments.data?.length === recentDeployments && (
-        <p {...stylex.props(styles.footnote)}>Showing the {recentDeployments} most recent deployments.</p>
+      {deployments && deployments.length > 0 && (
+        <>
+          {attempt && <LatestAttempt deployment={attempt} live={live} />}
+          <LiveDeployment
+            deployment={live}
+            action={
+              live && (
+                <Button size="sm" variant="outline" onClick={() => setDialog({ kind: "promote" })}>
+                  Promote
+                </Button>
+              )
+            }
+          />
+          <Panel title="History">
+            <DeploymentHistory
+              deployments={deployments}
+              explainedId={attempt?.id}
+              onRollback={(deployment) => setDialog({ kind: "rollback", deployment })}
+            />
+            {deployments.length === recentDeployments && (
+              <PanelFooter>Showing the {recentDeployments} most recent deployments.</PanelFooter>
+            )}
+          </Panel>
+        </>
       )}
-      {environment && dialog?.kind === "promote" && (
-        <PromoteDialog project={project} source={environment} onClose={close} />
+      {environment && live && dialog?.kind === "promote" && (
+        <PromoteDialog project={project} source={environment} live={live} onClose={close} />
       )}
       {environment && dialog?.kind === "rollback" && (
         <RollbackDialog environment={environment} deployment={dialog.deployment} onClose={close} />
       )}
-    </Panel>
+    </>
   );
 }
 
-function PromoteDialog({ project, source, onClose }: { project: string; source: Environment; onClose: () => void }) {
-  const targets = useEnvironments(project).data?.filter((environment) => environment.id !== source.id) ?? [];
+function PromoteDialog({
+  project,
+  source,
+  live,
+  onClose,
+}: {
+  project: string;
+  source: Environment;
+  live: Deployment;
+  onClose: () => void;
+}) {
+  const environments = useEnvironments(project);
+  const targets = environments.data?.filter((environment) => environment.id !== source.id) ?? [];
   const [target, setTarget] = useState("");
   const targetId = target || targets[0]?.id || "";
   const requestId = useRequestId(source.id, targetId);
@@ -133,7 +116,12 @@ function PromoteDialog({ project, source, onClose }: { project: string; source: 
   return (
     <ConfirmDialog
       title="Promote"
-      description={`Deploys the release active in ${source.name} to another environment. Data and secrets stay where they are.`}
+      description={
+        <>
+          Deploys <DeploymentName deployment={live} />, live in {source.name}, to another environment with the same
+          assets. Data and secrets stay where they are.
+        </>
+      }
       confirmLabel="Promote"
       disabled={!targetId}
       action={async () => {
@@ -142,24 +130,19 @@ function PromoteDialog({ project, source, onClose }: { project: string; source: 
       }}
       onClose={onClose}
     >
-      {targets.length === 0 ? (
-        <p {...stylex.props(styles.note)}>This project has no other environment.</p>
-      ) : (
-        <div {...stylex.props(styles.field)}>
-          <Label htmlFor="target">Target environment</Label>
-          <select
+      <ErrorText error={environments.error ? errorMessage(environments.error) : undefined} />
+      {environments.data && targets.length === 0 && (
+        <p {...stylex.props(text.body, text.muted)}>This project has no other environment.</p>
+      )}
+      {targets.length > 0 && (
+        <Field id="target" label="Target environment">
+          <Select
             id="target"
-            {...stylex.props(fieldStyles.field, styles.select)}
             value={targetId}
-            onChange={(event) => setTarget(event.target.value)}
-          >
-            {targets.map((environment) => (
-              <option key={environment.id} value={environment.id}>
-                {environment.name}
-              </option>
-            ))}
-          </select>
-        </div>
+            onValueChange={setTarget}
+            items={targets.map(({ id, name }) => ({ value: id, label: name }))}
+          />
+        </Field>
       )}
     </ConfirmDialog>
   );
@@ -180,8 +163,15 @@ function RollbackDialog({
       title="Roll back"
       description={
         <>
-          Deploys release <span {...stylex.props(styles.id)}>{deployment.releaseId}</span> with asset revision{" "}
-          <span {...stylex.props(styles.id)}>{deployment.assetRevisionId}</span> to {environment.name} again.
+          Deploys <DeploymentName deployment={deployment} /> to {environment.name} again: release{" "}
+          <ShortId id={deployment.releaseId} />
+          {deployment.assetRevisionId && (
+            <>
+              {" "}
+              with asset revision <ShortId id={deployment.assetRevisionId} />
+            </>
+          )}
+          . Data and secrets stay as they are.
         </>
       }
       confirmLabel="Roll back"
@@ -192,4 +182,8 @@ function RollbackDialog({
       onClose={onClose}
     />
   );
+}
+
+function DeploymentName({ deployment }: { deployment: Deployment }) {
+  return <span {...stylex.props(styles.name)}>{deploymentName(deployment)}</span>;
 }

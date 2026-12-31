@@ -12,6 +12,7 @@ import com.google.protobuf.ByteString;
 
 import io.grpc.Channel;
 import io.grpc.Context;
+import io.grpc.Status;
 import io.grpc.stub.StreamObserver;
 
 import java.time.Duration;
@@ -22,12 +23,16 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /** Owns calls and watches; its channel and scheduler belong to the parent runtime. */
 public final class BackendSession implements AutoCloseable {
+    private static final Duration REPEAT = Duration.ofMillis(100);
+
     // Set while this thread closes a session, so a close it causes doesn't wait.
     private static final ThreadLocal<Boolean> CLOSING = ThreadLocal.withInitial(() -> false);
     final Transport transport;
@@ -162,37 +167,73 @@ public final class BackendSession implements AutoCloseable {
         }
         var context = Context.current().withCancellation();
         result.whenComplete((value, error) -> context.cancel(null));
+        long until = System.nanoTime() + deadline.toNanos();
+        context.run(() -> attempt(resultType, invocation, operation, until, result));
+        return result;
+    }
+
+    /**
+     * Makes the call, and again until {@code until} while core is unavailable, as when an upgrade
+     * replaces it: queries have no effect, and core applies a mutation's operation once.
+     */
+    private <R> void attempt(
+            JsonType<R> resultType,
+            Transport.Invocation invocation,
+            String operation,
+            long until,
+            CompletableFuture<R> result) {
+        if (result.isDone()) return;
+        var context = Context.current();
+        var observer =
+                new StreamObserver<CallResponse>() {
+                    private CallResponse response;
+
+                    @Override
+                    public void onNext(CallResponse value) {
+                        response = value;
+                    }
+
+                    @Override
+                    public void onError(Throwable error) {
+                        boolean repeats =
+                                Status.fromThrowable(error).getCode() == Status.Code.UNAVAILABLE
+                                        && until - System.nanoTime() > REPEAT.toNanos();
+                        if (!repeats) {
+                            result.completeExceptionally(error);
+                            return;
+                        }
+                        try {
+                            scheduler.schedule(
+                                    context.wrap(
+                                            () ->
+                                                    attempt(
+                                                            resultType,
+                                                            invocation,
+                                                            operation,
+                                                            until,
+                                                            result)),
+                                    REPEAT.toMillis(),
+                                    TimeUnit.MILLISECONDS);
+                        } catch (RejectedExecutionException closed) {
+                            result.completeExceptionally(error);
+                        }
+                    }
+
+                    @Override
+                    public void onCompleted() {
+                        try {
+                            result.complete(resultType.read(json(response)));
+                        } catch (RuntimeException error) {
+                            onError(error);
+                        }
+                    }
+                };
         try {
-            context.run(
-                    () ->
-                            transport.call(
-                                    invocation,
-                                    identity,
-                                    operation,
-                                    deadline,
-                                    new StreamObserver<CallResponse>() {
-                                        private CallResponse response;
-
-                                        public void onNext(CallResponse value) {
-                                            response = value;
-                                        }
-
-                                        public void onError(Throwable error) {
-                                            result.completeExceptionally(error);
-                                        }
-
-                                        public void onCompleted() {
-                                            try {
-                                                result.complete(resultType.read(json(response)));
-                                            } catch (RuntimeException error) {
-                                                result.completeExceptionally(error);
-                                            }
-                                        }
-                                    }));
+            var remaining = Duration.ofNanos(Math.max(until - System.nanoTime(), 1));
+            transport.call(invocation, identity, operation, remaining, observer);
         } catch (RuntimeException error) {
             result.completeExceptionally(error);
         }
-        return result;
     }
 
     static String json(CallResponse response) {

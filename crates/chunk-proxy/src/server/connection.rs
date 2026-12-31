@@ -31,6 +31,11 @@ impl<S> Opened<S> {
         self.handshake.next_state.0 == 1
     }
 
+    /// Whether another server sent the client here.
+    pub fn transferred(&self) -> bool {
+        self.handshake.next_state.0 == 3
+    }
+
     pub fn host(&self) -> &str {
         self.handshake.server_address.as_str()
     }

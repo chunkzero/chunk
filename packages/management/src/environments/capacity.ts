@@ -1,6 +1,6 @@
 import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError, type ServiceImpl } from "@connectrpc/connect";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 
 import { notify } from "../changes.ts";
 import { findRelease, requireJvmImage } from "../deployments/store.ts";
@@ -20,7 +20,10 @@ import { fenceLease, releasable, releasedState } from "./store.ts";
 
 export type CapacityRow = typeof capacityRequests.$inferSelect;
 
-type CapacityServices = Pick<ServiceImpl<typeof EnvironmentService>, "ensureCapacity" | "releaseCapacity">;
+type CapacityServices = Pick<
+  ServiceImpl<typeof EnvironmentService>,
+  "ensureCapacity" | "releaseCapacity" | "listCapacity"
+>;
 
 /** Binds a sealed credential to its request. */
 export function capacityCredentialContext(environmentId: string, requestId: string): string {
@@ -28,14 +31,14 @@ export function capacityCredentialContext(environmentId: string, requestId: stri
 }
 
 /**
- * Records capacity intents for the reconciler; neither call waits for the provider.
+ * Records capacity intents for the reconciler; no call waits for the provider.
  *
  * A release is terminal, as core's `Launcher` requires. RELEASED means the request's machine is destroyed, or was
  * created too late: it never runs, and the reconciler's sweep destroys it. The reconciler starts a machine only by ID,
  * after a transaction fenced by the leader epoch saw the request PROVISIONING or READY with that machine and, for a JVM,
  * committed its one boot or the one resume after a suspension; a start still under way when the machine is torn down
- * finds its ID gone. A released request ID, even one released before it was ever ensured, stays released. Superseding a
- * core instance releases its requests.
+ * finds its ID gone. A released request ID, even one released before it was ever ensured, stays released. A core that
+ * supersedes another takes over its requests or releases them; see `claimLease`.
  */
 export function capacityServices({ db, keys, jvmImage }: Deps): CapacityServices {
   return {
@@ -158,6 +161,26 @@ export function capacityServices({ db, keys, jvmImage }: Deps): CapacityServices
         return tombstone;
       });
       return { capacity: row && toCapacity(row) };
+    },
+
+    async listCapacity(request, context) {
+      const environmentId = environmentOf(context);
+      const rows = await db.transaction(async (tx) => {
+        const [environment] = await tx
+          .select({ lease: environments.lease })
+          .from(environments)
+          .where(eq(environments.id, environmentId))
+          .for("share");
+        if (!environment) throw notFound("environment");
+        fenceLease(environment.lease, request.lease);
+        return tx
+          .select()
+          .from(capacityRequests)
+          .where(
+            and(eq(capacityRequests.environment_id, environmentId), ne(capacityRequests.state, CapacityState.RELEASED)),
+          );
+      });
+      return { capacity: rows.map(toCapacity) };
     },
   };
 }

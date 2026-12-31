@@ -299,3 +299,38 @@ async fn members_of_a_roster_whose_session_retires_are_told_so_rather_than_that_
     }
     fixture.close().await;
 }
+
+#[tokio::test]
+async fn members_handed_off_to_another_gateway_go_to_the_roster_session_with_the_others() {
+    let fixture = fixture();
+    let control = fixture.control().await;
+    let mut members = Vec::new();
+    for operation in ["a", "b", "c"] {
+        members.push(arrive(&fixture, &control, operation).await);
+    }
+    let destinations = control.move_roster(&roster("party", 1, &members)).unwrap();
+    let mut activations = Vec::new();
+    for destination in &destinations {
+        activations.push(control.claim(destination.clone()).await.unwrap().claim.unwrap());
+    }
+    let hand_off = |index: usize| {
+        let (player, source) = &members[index];
+        control.hand_off(request(&source.operation_id, player), Some(destinations[index].operation_id.as_str()))
+    };
+
+    // The member who stays on this gateway waits for the rest, whether they activate or are handed off.
+    hand_off(0).await.unwrap();
+    control.cancel(request("b", &members[1].0)).await.unwrap();
+    let waiting = control.activate(activations[1].clone()).await.unwrap_err();
+    assert!(matches!(waiting, Error::Unresolved(crate::ROSTER_WAITING)), "{waiting}");
+    hand_off(2).await.unwrap();
+    control.activate(activations[1].clone()).await.unwrap();
+
+    let state = control.state().unwrap();
+    assert!(state.rosters["party"].admitted && state.moves.values().all(|intent| intent.failure.is_none()));
+    let session = &state.claims[&destinations[1].operation_id].session;
+    for index in [0, 2] {
+        assert_eq!(&control.reconnect(&members[index].0).unwrap().unwrap().session, session);
+    }
+    fixture.close().await;
+}

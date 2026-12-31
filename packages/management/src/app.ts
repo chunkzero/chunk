@@ -5,6 +5,7 @@ import type { DescMethod } from "@bufbuild/protobuf";
 import type { ConnectRouter } from "@connectrpc/connect";
 
 import { ensureGatewayToken, ensureOperatorToken, tokenAuthenticator } from "./auth/tokens.ts";
+import { startBackupUploads } from "./backups.ts";
 import { listenForChanges } from "./changes.ts";
 import type { Config } from "./config.ts";
 import { deriveKeys } from "./crypto.ts";
@@ -14,6 +15,7 @@ import { startReconciler } from "./environments/reconciler.ts";
 import { type LogStoreIssuer, logStoreIssuer } from "./logstore/issuer.ts";
 import { dockerProvider, socketPathFrom } from "./providers/docker.ts";
 import type { Provider } from "./providers/provider.ts";
+import { startPruner } from "./pruner.ts";
 import { localReleaseStore } from "./releases/local-store.ts";
 import { s3ReleaseStore } from "./releases/s3-store.ts";
 import { maxArchiveBytes } from "./releases/store.ts";
@@ -70,6 +72,8 @@ export async function start(config: Config, extensions: Extensions = {}) {
   let server: ReturnType<typeof Bun.serve> | undefined;
   let stopExtensions: (() => Promise<void>) | undefined;
   let reconciler: { stop(): Promise<void> } | undefined;
+  let pruner: { stop(): Promise<void> } | undefined;
+  let backups: { stop(): Promise<void> } | undefined;
   const stop = () => {
     // Streams never end on their own, and stopping the server waits for every open request.
     shutdown.abort();
@@ -77,6 +81,8 @@ export async function start(config: Config, extensions: Extensions = {}) {
       () => server?.stop(),
       () => stopExtensions?.(),
       () => reconciler?.stop(),
+      () => pruner?.stop(),
+      () => backups?.stop(),
       () => db.$client.close({ timeout: 5 }),
     ]);
   };
@@ -118,9 +124,9 @@ export async function start(config: Config, extensions: Extensions = {}) {
     if (authenticator) options.authenticator = authenticator(tokenAuthenticator(db), deps);
     const handler = createHandler(deps, options);
     const { machines } = config;
+    const [installed] = await db.select({ id: installation.id }).from(installation);
+    const installId = installed?.id ?? "";
     if (machines) {
-      const [installed] = await db.select({ id: installation.id }).from(installation);
-      const installId = installed?.id ?? "";
       const custom = extensions.provider?.(deps, installId);
       const provider =
         custom ??
@@ -129,6 +135,8 @@ export async function start(config: Config, extensions: Extensions = {}) {
       const cellsMax = machines.cellsMax ?? (custom ? Number.MAX_SAFE_INTEGER : 1);
       reconciler = startReconciler(deps, { ...machines, cellsMax, provider }, config.databaseUrl);
     }
+    pruner = startPruner(db);
+    if (config.backups) backups = startBackupUploads(config.backups, installId);
     stopExtensions = await extensions.start?.(deps);
     server = Bun.serve({
       hostname: config.host,

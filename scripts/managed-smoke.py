@@ -67,7 +67,7 @@ services:
   management:
     environment:
       CHUNK_MACHINE_SUSPEND_AFTER_SECONDS: "{SUSPEND_AFTER_SECONDS}"
-  gateway:
+  gateway-a:
     environment:
       CHUNK_OFFLINE_LOGINS: "1"
 """
@@ -283,12 +283,12 @@ class Smoke:
 
         version = tomllib.loads((ROOT / 'Cargo.toml').read_text())['workspace']['package']['version']
         revision = self.run(['git', '-C', str(ROOT), 'rev-parse', 'HEAD']).stdout.strip()
-        self.jvm_image = f'chunk-jvm:{TAG}-{self.java}'
+        self.jvm_image = f'localhost/chunk-jvm:{TAG}-java{self.java}'
         images = [
-            ('crates/chunk-environment/Dockerfile', f'chunk-environment:{TAG}', []),
+            ('crates/chunk-environment/Dockerfile', f'localhost/chunk-environment:{TAG}', []),
             ('crates/chunk-jvm/Dockerfile', self.jvm_image, ['--build-arg', f'JAVA_VERSION={self.java}']),
-            ('crates/chunk-proxy/Dockerfile', f'chunk-gateway:{TAG}', []),
-            ('packages/management/Dockerfile', f'chunk-management:{TAG}', []),
+            ('crates/chunk-proxy/Dockerfile', f'localhost/chunk-gateway:{TAG}', []),
+            ('packages/management/Dockerfile', f'localhost/chunk-management:{TAG}', []),
         ]
         for dockerfile, image, extra in images:
             step(f'building {image}')
@@ -296,7 +296,7 @@ class Smoke:
             self.created['tag'].add(image)
             self.run([self.engine, 'build', '-f', dockerfile, '-t', image, '--build-arg', f'VERSION={version}',
                       '--build-arg', f'REVISION={revision}', *extra, '.'],
-                     f'image-{image.split(":")[0]}.log', cwd=ROOT)
+                     f'image-{image.split("/")[1].split(":")[0]}.log', cwd=ROOT)
 
     def start(self):
         settings = {
@@ -311,10 +311,9 @@ class Smoke:
             'CHUNK_MANAGEMENT_PUBLISH': f'127.0.0.1:{self.management_port}',
             'CHUNK_PUBLIC_URL': self.url,
             'CHUNK_GATEWAY_DOMAIN': 'localhost',
-            'CHUNK_ENVIRONMENT_IMAGE': f'chunk-environment:{TAG}',
-            'CHUNK_JVM_IMAGE': f'chunk-jvm:{TAG}-{{java}}',
-            'CHUNK_GATEWAY_IMAGE': f'chunk-gateway:{TAG}',
-            'CHUNK_MANAGEMENT_IMAGE': f'chunk-management:{TAG}',
+            'CHUNK_IMAGE_REGISTRY': 'localhost',
+            'CHUNK_VERSION': TAG,
+            'COMPOSE_PROFILES': 'gateway-a',
         }
         self.env_file.write_text(''.join(f'{name}={value}\n' for name, value in settings.items()))
         self.override.write_text(OVERRIDE)
@@ -427,8 +426,7 @@ class Smoke:
             raise Failed(f'expected READY JVM capacity for lobby and arena, got {requests}')
         self.ready = {request for request, _, _ in requests}
         jvms = self.machines('jvm')
-        wanted = {self.jvm_image, f'localhost/{self.jvm_image}', f'docker.io/library/{self.jvm_image}'}
-        if len(jvms) != len(requests) or any(image not in wanted or state != 'running' for _, image, state in jvms):
+        if len(jvms) != len(requests) or any(image != self.jvm_image or state != 'running' for _, image, state in jvms):
             raise Failed(f'expected {len(requests)} running {self.jvm_image} machines, got {jvms}')
         step(f'PASS: {len(jvms)} JVM machines run {self.jvm_image}; their capacity is READY')
 

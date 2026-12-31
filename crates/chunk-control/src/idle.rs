@@ -15,13 +15,16 @@ use crate::{
 const RELEASED_RETENTION_MS: u64 = 300_000;
 
 impl Control {
-    /// Whether players are online or on their way in, or a host they wait on is launching: a claim is open, or the
-    /// capacity of a host outside the warm pools is requested and not yet ready.
+    /// Whether players are online or on their way in, or a host they wait on is launching: a claim is open or
+    /// holds a place for a player being handed off, or the capacity of a host outside the warm pools is requested and
+    /// not yet ready.
     /// # Errors
     /// Reports unreadable control state.
     pub fn in_use(&self) -> Result<bool> {
         let state = self.state()?;
-        Ok(state.claims.values().any(|claim| claim.phase != Phase::Released)
+        let now = crate::now_ms();
+        let held = |claim: &Claim| crate::draining::holds_place(&state, claim, now);
+        Ok(state.claims.values().any(|claim| claim.phase != Phase::Released || held(claim))
             || state.hosts.values().any(|host| host.capacity == Capacity::Requested && host.warm.is_none()))
     }
 

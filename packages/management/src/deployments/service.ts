@@ -5,6 +5,7 @@ import { and, desc, eq, getTableColumns, isNotNull, lt, ne } from "drizzle-orm";
 import type { Deps } from "../deps.ts";
 import {
   DeploymentService,
+  type DeploymentSource,
   DeploymentTrigger,
   DeployResponseSchema,
   PromoteResponseSchema,
@@ -16,10 +17,7 @@ import { idempotent } from "../rpc/idempotency.ts";
 import { failedPrecondition, invalid, notFound, page, pageOf, required, seqAfter } from "../rpc/validate.ts";
 import { deployments, environments, projects } from "../schema.ts";
 import { releaseHandlers } from "./releases.ts";
-import { createDeployment, toDeployment } from "./store.ts";
-
-/** The columns a deployment carries to the next: its release and asset revision. */
-const pinned = { release_id: deployments.release_id, asset_revision_id: deployments.asset_revision_id };
+import { createDeployment, pinned, toDeployment } from "./store.ts";
 
 export function deploymentService(deps: Deps): Partial<ServiceImpl<typeof DeploymentService>> {
   const { db, keys } = deps;
@@ -31,6 +29,7 @@ export function deploymentService(deps: Deps): Partial<ServiceImpl<typeof Deploy
       const deployable = {
         release_id: required(request.releaseId, "release_id"),
         asset_revision_id: required(request.assetRevisionId, "asset_revision_id"),
+        source: sourceOf(request.source),
       };
       return idempotent({ db, keys, caller, method: DeploymentService.method.deploy, request }, async (tx) => {
         const environment = await loadEnvironment(tx, caller, request.environmentId, { lock: true });
@@ -38,7 +37,7 @@ export function deploymentService(deps: Deps): Partial<ServiceImpl<typeof Deploy
           tx,
           environment,
           deployable,
-          DeploymentTrigger.DEPLOY,
+          { trigger: DeploymentTrigger.DEPLOY, creator: caller.principal.displayName },
           deps.jvmImage,
           request.stopPrevious,
         );
@@ -65,7 +64,13 @@ export function deploymentService(deps: Deps): Partial<ServiceImpl<typeof Deploy
           .from(deployments)
           .where(eq(deployments.id, source.active_deployment_id));
         if (!active) throw failedPrecondition("the source environment has no active deployment");
-        const deployment = await createDeployment(tx, target, active, DeploymentTrigger.PROMOTE, deps.jvmImage);
+        const deployment = await createDeployment(
+          tx,
+          target,
+          active,
+          { trigger: DeploymentTrigger.PROMOTE, creator: caller.principal.displayName },
+          deps.jvmImage,
+        );
         return { response: create(PromoteResponseSchema, { deployment }), projectId: target.project_id };
       });
     },
@@ -92,7 +97,13 @@ export function deploymentService(deps: Deps): Partial<ServiceImpl<typeof Deploy
         if (!earlier) {
           throw request.deploymentId ? notFound("deployment") : failedPrecondition("no earlier deployment was active");
         }
-        const deployment = await createDeployment(tx, environment, earlier, DeploymentTrigger.ROLLBACK, deps.jvmImage);
+        const deployment = await createDeployment(
+          tx,
+          environment,
+          earlier,
+          { trigger: DeploymentTrigger.ROLLBACK, creator: caller.principal.displayName },
+          deps.jvmImage,
+        );
         return { response: create(RollbackResponseSchema, { deployment }), projectId: environment.project_id };
       });
     },
@@ -127,5 +138,21 @@ export function deploymentService(deps: Deps): Partial<ServiceImpl<typeof Deploy
       const { items, nextPageToken } = pageOf(rows, p, (row) => row.seq.toString());
       return { deployments: items.map(toDeployment), nextPageToken };
     },
+  };
+}
+
+const maxSourceLength = 200;
+/** By code points, as Postgres refuses half a surrogate pair. */
+const cut = (text: string) => [...text].slice(0, maxSourceLength).join("");
+
+/** The source as stored. It only labels the deployment, so a long branch or subject is cut rather than refused. */
+function sourceOf(source: DeploymentSource | undefined) {
+  if (!source?.commit) return null;
+  if (!/^[0-9a-f]{40,64}$/.test(source.commit)) throw invalid("source.commit must be a full commit hash");
+  return {
+    commit: source.commit,
+    branch: cut(source.branch),
+    subject: cut(source.subject),
+    modified: source.modified,
   };
 }

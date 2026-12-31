@@ -64,6 +64,10 @@ ratatui = { version = "0.30", default-features = false, features = ["crossterm"]
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
 tikv-jemallocator = { version = "0.6", features = ["background_threads"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+base64 = "0.22"
+semver = "1"
+
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 keyring-core = "1"
 

@@ -85,32 +85,28 @@ package-cli:
     cargo build --release --locked -p chunk-cli
     python3 scripts/package-sdk.py
 
-# Build the environment container image with podman or docker, tagged with the workspace version.
-image:
+# Build the environment image with podman or docker, tagged `localhost/chunk-environment:<workspace version>`.
+image: (_image "chunk-environment" "crates/chunk-environment")
+
+# Build the gateway image, tagged `localhost/chunk-gateway:<workspace version>`.
+gateway-image: (_image "chunk-gateway" "crates/chunk-proxy")
+
+# Build the management image, dashboard included, tagged `localhost/chunk-management:<workspace version>`.
+management-image: (_image "chunk-management" "packages/management")
+
+# Build the remote JVM runner image on a Java `java` runtime, tagged `localhost/chunk-jvm:<workspace version>-java<java>`.
+jvm-image java="25": (_image "chunk-jvm" "crates/chunk-jvm" ("-java" + java) "--build-arg" ("JAVA_VERSION=" + java))
+
+_image name directory suffix="" *args="":
     #!/usr/bin/env bash
     set -euo pipefail
     engine=$(command -v podman || command -v docker)
-    version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
-    "$engine" build -f crates/chunk-environment/Dockerfile -t "chunk-environment:$version" \
+    version=$(just _version)
+    "$engine" build -f "{{ directory }}/Dockerfile" -t "localhost/{{ name }}:$version{{ suffix }}" {{ args }} \
         --build-arg VERSION="$version" --build-arg REVISION="$(git rev-parse HEAD)" .
 
-# Build the gateway image with podman or docker, tagged with the workspace version.
-gateway-image:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    engine=$(command -v podman || command -v docker)
-    version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
-    "$engine" build -f crates/chunk-proxy/Dockerfile -t "chunk-gateway:$version" \
-        --build-arg VERSION="$version" --build-arg REVISION="$(git rev-parse HEAD)" .
-
-# Build the management image, dashboard included, with podman or docker, tagged with the workspace version.
-management-image:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    engine=$(command -v podman || command -v docker)
-    version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
-    "$engine" build -f packages/management/Dockerfile -t "chunk-management:$version" \
-        --build-arg VERSION="$version" --build-arg REVISION="$(git rev-parse HEAD)" .
+_version:
+    @python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])'
 
 # Validate the self-hosting compose bundle against `.env.example` with placeholder secrets.
 compose-check:
@@ -126,18 +122,26 @@ compose-check:
 managed-smoke *args: toolchain
     python3 scripts/managed-smoke.py {{ args }}
 
-# Build the remote JVM runner image on a Java `java` runtime with podman or docker, tagged `chunk-jvm:<java>`.
-jvm-image java="25":
+# Upgrade a throwaway install from one build to another under offline bots, who must stay connected.
+upgrade-smoke: image gateway-image management-image jvm-image toolchain
     #!/usr/bin/env bash
     set -euo pipefail
     engine=$(command -v podman || command -v docker)
-    version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
-    "$engine" build -f crates/chunk-jvm/Dockerfile -t "chunk-jvm:{{ java }}" --build-arg JAVA_VERSION="{{ java }}" \
-        --build-arg VERSION="$version" --build-arg REVISION="$(git rev-parse HEAD)" .
+    version=$(just _version)
+    for build in 1 2; do
+        for image in environment gateway management; do
+            "$engine" tag "localhost/chunk-$image:$version" "localhost/chunk-$image:$version-smoke.$build"
+        done
+        "$engine" tag "localhost/chunk-jvm:$version-java25" "localhost/chunk-jvm:$version-smoke.$build-java25"
+        CHUNK_RELEASE_VERSION="$version-smoke.$build" cargo build -p chunk-cli
+        cp target/debug/chunk "target/debug/chunk-smoke-$build"
+    done
+    python3 scripts/upgrade-smoke.py target/debug/chunk-smoke-{1,2}
 
 # Run a managed core whose JVM runs in the chunk-jvm image under podman, from a release of the local example.
 jvm-e2e: toolchain (jvm-image "25")
     rm -rf target/jvm-e2e
     target/debug/chunk build --frozen examples/local --output target/jvm-e2e
-    CHUNK_E2E_IMAGE=chunk-jvm:25 CHUNK_E2E_RELEASE="$(realpath target/jvm-e2e/*.tar.gz)" \
+    CHUNK_E2E_IMAGE="localhost/chunk-jvm:$(just _version)-java25" \
+        CHUNK_E2E_RELEASE="$(realpath target/jvm-e2e/*.tar.gz)" \
         cargo test -p chunk-environment --lib runner_image -- --ignored --nocapture

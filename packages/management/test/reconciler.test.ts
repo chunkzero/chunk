@@ -417,32 +417,51 @@ describe.skipIf(!databaseUrl)("reconciler", () => {
     env.close();
   });
 
-  test("a new core instance releases the previous one's requests, but a re-attach does not", async () => {
+  test("a new core instance takes over the previous one's requests under the same epoch and releases them under a new one", async () => {
     const env = await running();
     await env.client.ensureCapacity(capacityRequest(env, "cap-owned"));
     await pass();
     const name = nameOf(env.environmentId, "cap-owned");
-    const attach = async (instanceId: string) => {
+    const attach = async (instanceId: string, epoch = 1n) => {
       const abort = new AbortController();
-      const stream = env.client.attach({ instanceId, core: true, epoch: 1n }, { signal: abort.signal });
-      await next(stream[Symbol.asyncIterator]());
+      const stream = env.client.attach({ instanceId, core: true, epoch }, { signal: abort.signal });
+      const { lease } = await next(stream[Symbol.asyncIterator]());
       abort.abort();
+      return lease;
     };
     const state = async () => {
       const [row] = await h.sql<{ state: CapacityState }[]>`
         select state from capacity_requests where environment_id = ${env.environmentId} and request_id = 'cap-owned'`;
       return row?.state;
     };
+    const serving = async () =>
+      (await h.sql<{ serving: boolean }[]>`select serving from environments where id = ${env.environmentId}`)[0]
+        ?.serving;
+    const listed = async (lease: bigint) =>
+      (await env.client.listCapacity({ lease })).capacity.map(({ requestId, state }) => ({ requestId, state }));
 
-    await attach(env.instanceId);
+    const first = await attach(env.instanceId);
+    await env.client.reportStatus({ lease: first, sequence: 1n, serving: true });
     await pass();
     expect(await state()).toBe(CapacityState.READY);
     expect(machines.get(name)?.machine.state).toBe("running");
 
-    await attach(crypto.randomUUID());
+    // The next core on the same local store keeps the machines, and players keep being routed to it.
+    const second = await attach(crypto.randomUUID());
+    expect(await codeOf(env.client.listCapacity({ lease: first }))).toBe(Code.FailedPrecondition);
+    expect(await listed(second)).toEqual([{ requestId: "cap-owned", state: CapacityState.READY }]);
+    expect(await serving()).toBe(true);
+    await pass();
+    expect(await state()).toBe(CapacityState.READY);
+    expect(machines.get(name)?.machine.state).toBe("running");
+
+    // One that restored an earlier state doesn't.
+    const restored = await attach(crypto.randomUUID(), 2n);
+    expect(await serving()).toBe(false);
     expect(await state()).toBe(CapacityState.RELEASING);
     await pass();
     expect(await state()).toBe(CapacityState.RELEASED);
+    expect(await listed(restored)).toEqual([]);
     expect(machines.has(name)).toBe(false);
     env.close();
   });

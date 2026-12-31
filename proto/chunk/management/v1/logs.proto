@@ -24,6 +24,8 @@ message ReadLogsRequest {
   // Maximum stored entries to send before following; 0 means the server's default.
   uint32 limit = 5;
   bool follow = 6;
+  // Only entries at least this severe. Unset for all.
+  LogSeverity min_severity = 7;
 }
 
 message ReadLogsResponse {

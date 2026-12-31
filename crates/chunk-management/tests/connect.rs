@@ -205,6 +205,7 @@ async fn unary_calls_round_trip_binary_protobuf() {
             release_id: "r1".into(),
             stop_previous: false,
             asset_revision_id: "a".repeat(64),
+            source: None,
         })
         .await
         .expect("deploy");

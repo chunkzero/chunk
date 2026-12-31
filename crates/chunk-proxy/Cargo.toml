@@ -35,7 +35,7 @@ openssl = "0.10"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 libdeflater = "1"
 zeroize = "1"
-tokio = { version = "1", features = ["io-util", "net", "rt", "rt-multi-thread", "macros", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "net", "rt", "rt-multi-thread", "macros", "signal", "sync", "time"] }
 tracing = "0.1"
 ipnet = "2"
 
@@ -48,7 +48,7 @@ chunk-backend = { path = "../chunk-backend" }
 chunk-build = { path = "../chunk-build" }
 chunk-store = { path = "../chunk-store" }
 tempfile = "3"
-tokio = { version = "1", features = ["test-util"] }
+tokio = { version = "1", features = ["process", "test-util"] }
 tokio-stream = { version = "0.1", features = ["net"] }
 
 [lints]

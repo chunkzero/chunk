@@ -19,7 +19,7 @@ services:
       retries: 20
 
   management:
-    image: ${CHUNK_MANAGEMENT_IMAGE:-chunk-management:0.1.0}
+    image: ${CHUNK_IMAGE_REGISTRY:-ghcr.io/chunkzero}/chunk-management:${CHUNK_VERSION:?set it in .env}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -32,8 +32,11 @@ services:
       CHUNK_PUBLIC_URL: ${CHUNK_PUBLIC_URL:-http://localhost:8080}
       CHUNK_GATEWAY_DOMAIN: ${CHUNK_GATEWAY_DOMAIN:-localhost}
       CHUNK_GATEWAY_PORT: ${CHUNK_PLAYER_PORT:-25565}
-      CHUNK_ENVIRONMENT_IMAGE: ${CHUNK_ENVIRONMENT_IMAGE:-chunk-environment:0.1.0}
-      CHUNK_JVM_IMAGE: ${CHUNK_JVM_IMAGE:-chunk-jvm:{java}}
+      CHUNK_ENVIRONMENT_IMAGE:
+        ${CHUNK_IMAGE_REGISTRY:-ghcr.io/chunkzero}/chunk-environment:${CHUNK_VERSION:?set it in .env}
+      CHUNK_JVM_IMAGE: ${CHUNK_IMAGE_REGISTRY:-ghcr.io/chunkzero}/chunk-jvm:${CHUNK_VERSION:?set it in .env}-java{java}
+      # Copied to the release or log bucket when a compose.override.yaml configures one.
+      CHUNK_BACKUP_DIR: /backups
       # One cell runs every environment's core; its awake cores' memory limits share all but 256 MiB of it.
       CHUNK_CELL_MEMORY_MIB: ${CHUNK_CELL_MEMORY_MIB:-4096}
       # What each environment's core may use of the cell.
@@ -45,6 +48,7 @@ services:
     volumes:
       - ${CHUNK_ENGINE_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
       - management:/data
+      - backups:/backups:ro
     # The socket's group inside the container: the host's `docker` group, or 0 under rootless Podman.
     group_add: ["${CHUNK_ENGINE_GID:?set it in .env; see .env.example}"]
     security_opt: [label=disable]
@@ -60,28 +64,100 @@ services:
       interval: 5s
       retries: 20
 
-  gateway:
-    image: ${CHUNK_GATEWAY_IMAGE:-chunk-gateway:0.1.0}
+  # Owns the player port. Both gateways listen in its network, so an upgrade starts the new one before the old one's
+  # players have left.
+  player-port:
+    image: registry.k8s.io/pause:3.10
     restart: unless-stopped
-    depends_on:
-      management:
-        condition: service_healthy
-    environment:
-      CHUNK_MANAGEMENT_URL: http://management:8080
-      CHUNK_GATEWAY_TOKEN: ${CHUNK_GATEWAY_TOKEN:?set it in .env; see .env.example}
-      # Stable across restarts, so cores keep recognizing the gateway that holds their players.
-      CHUNK_GATEWAY_ID: gateway-1
-      CHUNK_BIND: 0.0.0.0:25565
     ports:
       # IPv4 only: Docker's userland proxy would hide IPv6 players' addresses behind the bridge.
       - ${CHUNK_PLAYER_BIND:-0.0.0.0}:${CHUNK_PLAYER_PORT:-25565}:25565
+    networks: [chunk]
+
+  # One gateway serves, the one COMPOSE_PROFILES names; `chunk server upgrade` alternates between the two.
+  gateway-a: &gateway
+    profiles: [gateway-a]
+    image: ${CHUNK_IMAGE_REGISTRY:-ghcr.io/chunkzero}/chunk-gateway:${CHUNK_VERSION:?set it in .env}
+    restart: unless-stopped
+    network_mode: service:player-port
+    depends_on:
+      management:
+        condition: service_healthy
+      player-port:
+        condition: service_started
+    environment: &gateway-environment
+      CHUNK_MANAGEMENT_URL: http://management:8080
+      CHUNK_GATEWAY_TOKEN: ${CHUNK_GATEWAY_TOKEN:?set it in .env; see .env.example}
+      # Stable across restarts, so cores keep recognizing the gateway that holds their players.
+      CHUNK_GATEWAY_ID: gateway-a
+      CHUNK_BIND: 0.0.0.0:25565
+      CHUNK_HEALTH_BIND: 127.0.0.1:8081
+    healthcheck:
+      test: [CMD, /usr/local/bin/chunk-gateway, ready]
+      interval: 2s
+      retries: 30
+
+  gateway-b:
+    <<: *gateway
+    profiles: [gateway-b]
+    environment:
+      <<: *gateway-environment
+      CHUNK_GATEWAY_ID: gateway-b
+      CHUNK_HEALTH_BIND: 127.0.0.1:8082
+
+  # Dumps the database once a day, UTC, keeping 14 days.
+  backup:
+    image: docker.io/library/postgres:17
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGUSER: chunk
+      PGDATABASE: chunk
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    command:
+      - sh
+      - -c
+      - |
+        trap exit TERM
+        while :; do
+          file=/backups/chunk-$$(date -u +%F).dump
+          if [ ! -e "$$file" ] && pg_dump -Fc -f /backups/.partial && mv /backups/.partial "$$file"; then
+            find /backups -name '*.dump' -mtime +14 -delete
+          fi
+          sleep 600 & wait
+        done
+    volumes:
+      - backups:/backups
+    networks: [chunk]
+
+  # Serves management at https://CHUNK_DOMAIN with a certificate it obtains and renews itself.
+  https:
+    image: docker.io/library/caddy:2
+    profiles: [https]
+    restart: unless-stopped
+    command: [caddy, reverse-proxy, --from, "${CHUNK_DOMAIN:-localhost}", --to, "management:8080"]
+    ports:
+      - 80:80
+      - 443:443
+      - 443:443/udp
+    volumes:
+      - https:/data
     networks: [chunk]
 
 networks:
   chunk:
     # Fixed, so the machines management creates join the same network.
     name: chunk
+    # Explicit, since Docker before 29.0.4 lets an upgraded cell keep its address only then.
+    ipam:
+      config:
+        - subnet: ${CHUNK_NETWORK_SUBNET:-10.213.64.0/20}
 
 volumes:
   postgres:
   management:
+  backups:
+  https:

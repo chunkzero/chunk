@@ -70,6 +70,24 @@ message Deployment {
   google.protobuf.Timestamp update_time = 8;
   // The asset revision the deployment pins.
   string asset_revision_id = 9;
+  // What the release was built from; unset when its deployer didn't say. Promotions, rollbacks and forks carry it on.
+  DeploymentSource source = 10;
+  // Who asked for the deployment, by display name; empty for a fork's own.
+  string creator = 11;
+  // When the environment last started serving it; unset before it has.
+  google.protobuf.Timestamp activate_time = 12;
+}
+
+// The version-control state a release was built from, for people to recognize it by.
+message DeploymentSource {
+  // The full commit hash.
+  string commit = 1;
+  // Empty for a detached checkout.
+  string branch = 2;
+  // The commit message's first line.
+  string subject = 3;
+  // The checkout held changes the commit doesn't.
+  bool modified = 4;
 }
 
 enum DeploymentTrigger {
@@ -129,6 +147,8 @@ message DeployRequest {
   bool stop_previous = 4;
   // A READY asset revision of the environment's project.
   string asset_revision_id = 5;
+  // What the release was built from. Optional.
+  DeploymentSource source = 6;
 }
 
 message DeployResponse {

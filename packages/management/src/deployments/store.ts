@@ -21,7 +21,7 @@ import {
 import type { EnvironmentRow } from "../projects/store.ts";
 import type { ReleaseManifest } from "../releases/manifest.ts";
 import { failedPrecondition, notFound, timestamp } from "../rpc/validate.ts";
-import { deployments, environments, releases } from "../schema.ts";
+import { type DeploymentSource, deployments, environments, releases } from "../schema.ts";
 
 export type ReleaseRow = typeof releases.$inferSelect;
 export type DeploymentRow = typeof deployments.$inferSelect;
@@ -48,6 +48,9 @@ export function toDeployment(row: DeploymentRow): Deployment {
     createTime: timestamp(row.create_time),
     updateTime: timestamp(row.update_time),
     assetRevisionId: row.asset_revision_id,
+    source: row.source ?? undefined,
+    creator: row.creator,
+    activateTime: row.activate_time ? timestamp(row.activate_time) : undefined,
   });
 }
 
@@ -72,11 +75,26 @@ const unfinished = [DeploymentState.PENDING, DeploymentState.IN_PROGRESS];
 /** The values a deployment takes when superseded. */
 const superseded = { state: DeploymentState.SUPERSEDED, update_time: sql`now()` };
 
-/** What a deployment pins: a release and an asset revision of one project. */
+/** What a deployment pins: a release and an asset revision of one project, and what the release was built from. */
 export interface Deployable {
   release_id: string;
   asset_revision_id: string;
+  source: DeploymentSource | null;
 }
+
+/** How a deployment came to be. */
+export interface Origin {
+  trigger: DeploymentTrigger;
+  /** The display name of who asked for it. */
+  creator: string;
+}
+
+/** The columns one deployment carries to the next. */
+export const pinned = {
+  release_id: deployments.release_id,
+  asset_revision_id: deployments.asset_revision_id,
+  source: deployments.source,
+};
 
 /**
  * Makes a READY release and asset revision of the environment's project its desired state, superseding unfinished
@@ -87,8 +105,8 @@ export interface Deployable {
 export async function createDeployment(
   db: Db,
   environment: EnvironmentRow,
-  { release_id: releaseId, asset_revision_id: assetRevisionId }: Deployable,
-  trigger: DeploymentTrigger,
+  { release_id: releaseId, asset_revision_id: assetRevisionId, source }: Deployable,
+  { trigger, creator }: Origin,
   jvmImageTemplate: string | undefined,
   stopPrevious = false,
 ): Promise<Deployment> {
@@ -119,6 +137,8 @@ export async function createDeployment(
       state: DeploymentState.PENDING,
       trigger,
       stop_previous: stopPrevious,
+      source,
+      creator,
     })
     .returning();
   if (!row) throw new Error("deployment insert returned no row");
@@ -149,13 +169,19 @@ export async function deployRestored(
     .limit(1);
   if (deployed) return;
   const [restored] = await db
-    .select({ release_id: deployments.release_id, asset_revision_id: deployments.asset_revision_id })
+    .select(pinned)
     .from(deployments)
     .innerJoin(environments, eq(environments.id, deployments.environment_id))
     .where(and(eq(deployments.id, deploymentId), eq(environments.project_id, fork.project_id)));
   // createDeployment refuses before it writes anything.
   const refusal = restored
-    ? await createDeployment(db, fork, restored, DeploymentTrigger.FORK, jvmImageTemplate).then(
+    ? await createDeployment(
+        db,
+        fork,
+        restored,
+        { trigger: DeploymentTrigger.FORK, creator: "" },
+        jvmImageTemplate,
+      ).then(
         () => undefined,
         (error: unknown) => {
           if (error instanceof ConnectError) return error;

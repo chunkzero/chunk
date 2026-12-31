@@ -213,7 +213,12 @@ async fn a_slow_restore_outlasts_the_startup_limit_while_it_advances_and_ends_wh
     harness.deploy("dep_a", harness.valid());
     // Stopped while it restores, core ends cleanly without having written its log.
     let stop = CancellationToken::new();
-    let running = tokio::spawn(crate::run_core(replicated(), harness.management_config(), stop.clone(), limit));
+    let running = tokio::spawn(crate::run_core(
+        replicated(),
+        harness.management_config(),
+        (stop.clone(), CancellationToken::new()),
+        limit,
+    ));
     let begun = async {
         while !database.exists() {
             tokio::time::sleep(Duration::from_millis(5)).await;

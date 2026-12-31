@@ -5,54 +5,69 @@ import { useParams } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { ConfirmDialog } from "../../components/confirm-dialog.tsx";
+import { Copy } from "../../components/copy.tsx";
 import { ErrorText } from "../../components/page.tsx";
 import { listStyles, Panel, PanelNote } from "../../components/panel.tsx";
 import { Status } from "../../components/status.tsx";
+import { text } from "../../components/styles.ts";
 import { Button } from "../../components/ui/button.tsx";
+import { Field } from "../../components/ui/field.tsx";
 import { Input } from "../../components/ui/input.tsx";
-import { Label } from "../../components/ui/label.tsx";
-import { type Domain as DomainData, DomainState } from "../../gen/chunk/management/v1/domains_pb.ts";
+import { type DnsRecord, type Domain as DomainData, DomainState } from "../../gen/chunk/management/v1/domains_pb.ts";
 import { api, errorMessage, refresh } from "../../lib/client.ts";
 import { domainStatus } from "../../lib/format.ts";
 import { useDomains } from "../../lib/queries.ts";
-import { colors, fonts, fontSizes, lineHeights, space } from "../../tokens.stylex.ts";
+import { colors, fonts, radii, space } from "../../tokens.stylex.ts";
+
+const wide = "@media (min-width: 40rem)";
 
 const styles = stylex.create({
-  error: { paddingInline: space.s5, paddingBlock: space.s4 },
+  error: { padding: space.s4 },
   mono: { fontFamily: fonts.mono },
-  domain: { display: "flex", flexDirection: "column", gap: space.s3, paddingInline: space.s5, paddingBlock: space.s4 },
-  heading: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: space.s3 },
-  hostname: {
-    flex: 1,
-    minWidth: 0,
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-    fontFamily: fonts.mono,
-    fontSize: fontSizes.sm,
-    lineHeight: lineHeights.sm,
+  domain: {
+    display: "flex",
+    flexDirection: "column",
+    gap: space.s3,
+    paddingInline: space.s4,
+    paddingBlock: space.s2_5,
   },
-  hint: { fontSize: fontSizes.xs, lineHeight: lineHeights.xs, color: colors.mutedForeground },
+  heading: { display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: space.s4, rowGap: space.s1 },
+  hostname: { flex: 1, minWidth: { default: "100%", [wide]: 0 }, fontWeight: 500 },
+  buttons: { display: "flex", gap: space.s1, marginInlineStart: "auto" },
+  steps: { display: "flex", flexDirection: "column", gap: space.s4, paddingBlockEnd: space.s2 },
+  step: { display: "grid", gridTemplateColumns: "auto minmax(0, 1fr)", columnGap: space.s3 },
+  number: {
+    display: "grid",
+    placeItems: "center",
+    width: "1.25rem",
+    height: "1.25rem",
+    borderRadius: "9999px",
+    backgroundColor: colors.accent,
+    color: colors.accentForeground,
+  },
+  content: { display: "flex", flexDirection: "column", alignItems: "flex-start", gap: space.s2 },
   records: {
     width: "100%",
-    tableLayout: "fixed",
-    textAlign: "left",
-    fontSize: fontSizes.xs,
-    lineHeight: lineHeights.xs,
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: colors.border,
+    borderRadius: radii.md,
   },
-  header: { color: colors.mutedForeground },
-  th: { paddingBlock: space.s1, fontWeight: 400 },
-  type: { width: "4.4rem" },
-  nameColumn: { width: "40%" },
-  record: { borderTopWidth: "1px", borderTopStyle: "solid", borderTopColor: colors.border, verticalAlign: "top" },
-  td: { paddingBlock: space.s1_5 },
-  name: { paddingRight: space.s4, wordBreak: "break-all" },
-  value: { wordBreak: "break-all", userSelect: "all" },
-  field: { display: "flex", flexDirection: "column", gap: space.s2 },
+  record: {
+    display: "grid",
+    gridTemplateColumns: { default: "minmax(0, 1fr)", [wide]: "4rem minmax(0, 1fr)" },
+    columnGap: space.s3,
+    rowGap: space.s1,
+    paddingInline: space.s3,
+    paddingBlock: space.s2_5,
+  },
+  purpose: { marginBlockStart: space.s1 },
+  parts: { display: "grid", gridTemplateColumns: "3rem minmax(0, 1fr)", columnGap: space.s3, rowGap: space.s1 },
 });
 
 type Dialog = { kind: "add" } | { kind: "remove"; domain: DomainData } | null;
 
+/** The hostnames of the owner's that players can join through. */
 export function Domains() {
   const { environment } = useParams({ from: "/p/$project/$environment" });
   const domains = useDomains(environment);
@@ -69,15 +84,15 @@ export function Domains() {
       }
     >
       <ErrorText error={domains.error ? errorMessage(domains.error) : undefined} style={styles.error} />
-      {domains.data?.length === 0 ? (
-        <PanelNote>No custom domains yet.</PanelNote>
-      ) : (
-        <ul>
-          {domains.data?.map((domain) => (
-            <Domain key={domain.id} domain={domain} onRemove={() => setDialog({ kind: "remove", domain })} />
-          ))}
-        </ul>
+      {domains.isPending && <PanelNote>Loading…</PanelNote>}
+      {domains.data?.length === 0 && (
+        <PanelNote>No custom domains yet. Add one to let players join through a hostname of your own.</PanelNote>
       )}
+      <ul>
+        {domains.data?.map((domain) => (
+          <Domain key={domain.id} domain={domain} onRemove={() => setDialog({ kind: "remove", domain })} />
+        ))}
+      </ul>
       {dialog?.kind === "add" && <AddDomainDialog environment={environment} onClose={close} />}
       {dialog?.kind === "remove" && (
         <ConfirmDialog
@@ -100,50 +115,109 @@ export function Domains() {
   );
 }
 
+/** One line for a verified domain, with its records on demand; the steps to verify it for any other. */
 function Domain({ domain, onRemove }: { domain: DomainData; onRemove: () => void }) {
+  const verified = domain.state === DomainState.VERIFIED;
+  const [open, setOpen] = useState(false);
+  return (
+    <li {...stylex.props(listStyles.row, styles.domain, text.body)}>
+      <div {...stylex.props(styles.heading)}>
+        <span title={domain.hostname} {...stylex.props(text.truncate, styles.hostname)}>
+          {domain.hostname}
+        </span>
+        <Status status={domainStatus[domain.state]} />
+        <div {...stylex.props(styles.buttons)}>
+          {verified && (
+            <Button
+              size="xs"
+              variant="ghost"
+              aria-expanded={open}
+              aria-label={`${open ? "Hide " : ""}DNS records of ${domain.hostname}`}
+              onClick={() => setOpen(!open)}
+            >
+              {open ? "Hide DNS records" : "DNS records"}
+            </Button>
+          )}
+          <Button size="xs" variant="ghost" aria-label={`Remove ${domain.hostname}`} onClick={onRemove}>
+            Remove
+          </Button>
+        </div>
+      </div>
+      {verified ? open && <Records records={domain.dnsRecords} /> : <Steps domain={domain} />}
+    </li>
+  );
+}
+
+function Steps({ domain }: { domain: DomainData }) {
   const verify = useMutation({
     mutationFn: async () => (await api.domains.verifyDomain({ domainId: domain.id })).domain,
     onSuccess: () => refresh("domains"),
   });
-  const notFound = verify.data?.state === DomainState.PENDING_VERIFICATION;
-
+  const notFound = !verify.isPending && verify.data?.state === DomainState.PENDING_VERIFICATION;
   return (
-    <li {...stylex.props(listStyles.row, styles.domain)}>
-      <div {...stylex.props(styles.heading)}>
-        <span {...stylex.props(styles.hostname)}>{domain.hostname}</span>
-        <Status status={domainStatus[domain.state]} />
-        {domain.state !== DomainState.VERIFIED && (
-          <Button size="xs" variant="outline" disabled={verify.isPending} onClick={() => verify.mutate()}>
+    <ol {...stylex.props(styles.steps)}>
+      <li {...stylex.props(styles.step)}>
+        <span aria-hidden {...stylex.props(styles.number, text.small, text.strong)}>
+          1
+        </span>
+        <div {...stylex.props(styles.content)}>
+          <p>
+            Create {domain.dnsRecords.length === 1 ? "this record" : "these records"} where the domain's DNS is managed.
+          </p>
+          <Records records={domain.dnsRecords} />
+        </div>
+      </li>
+      <li {...stylex.props(styles.step)}>
+        <span aria-hidden {...stylex.props(styles.number, text.small, text.strong)}>
+          2
+        </span>
+        <div {...stylex.props(styles.content)}>
+          <p>Verify the domain once DNS has them. Players can join through it from then on.</p>
+          <Button size="sm" disabled={verify.isPending} onClick={() => verify.mutate()}>
             {verify.isPending ? "Checking…" : "Verify"}
           </Button>
-        )}
-        <Button size="xs" variant="ghost" onClick={onRemove}>
-          Remove
-        </Button>
-      </div>
-      {notFound && (
-        <p {...stylex.props(styles.hint)}>The TXT record was not found yet. DNS changes can take a while to spread.</p>
-      )}
-      <ErrorText error={verify.error ? errorMessage(verify.error) : undefined} />
-      <table {...stylex.props(styles.records)}>
-        <thead {...stylex.props(styles.header)}>
-          <tr>
-            <th {...stylex.props(styles.th, styles.type)}>Type</th>
-            <th {...stylex.props(styles.th, styles.nameColumn)}>Name</th>
-            <th {...stylex.props(styles.th)}>Value</th>
-          </tr>
-        </thead>
-        <tbody {...stylex.props(styles.mono)}>
-          {domain.dnsRecords.map((record) => (
-            <tr key={`${record.type} ${record.name} ${record.value}`} {...stylex.props(styles.record)}>
-              <td {...stylex.props(styles.td)}>{record.type}</td>
-              <td {...stylex.props(styles.td, styles.name)}>{record.name}</td>
-              <td {...stylex.props(styles.td, styles.value)}>{record.value}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </li>
+          <div role="status">
+            {notFound && (
+              <p {...stylex.props(text.muted)}>
+                The TXT record was not found yet. DNS changes can take a while to spread.
+              </p>
+            )}
+          </div>
+          <ErrorText error={verify.error ? errorMessage(verify.error) : undefined} />
+        </div>
+      </li>
+    </ol>
+  );
+}
+
+const purposes: Record<string, string> = {
+  TXT: "Proves that the domain is yours.",
+  SRV: "Sends players here. The value is its priority, weight, port and target, which some providers ask for one by one.",
+  CNAME: "Sends players here.",
+};
+
+function Records({ records }: { records: DnsRecord[] }) {
+  return (
+    <ul {...stylex.props(styles.records)}>
+      {records.map(({ type, name, value }) => (
+        <li key={`${type} ${name} ${value}`} {...stylex.props(listStyles.row, styles.record)}>
+          <span {...stylex.props(text.strong)}>{type}</span>
+          <div>
+            <dl {...stylex.props(styles.parts)}>
+              <dt {...stylex.props(text.muted)}>Name</dt>
+              <dd {...stylex.props(text.truncate)}>
+                <Copy value={name} label={`${type} name`} />
+              </dd>
+              <dt {...stylex.props(text.muted)}>Value</dt>
+              <dd {...stylex.props(text.truncate)}>
+                <Copy value={value} label={`${type} value`} />
+              </dd>
+            </dl>
+            {purposes[type] && <p {...stylex.props(styles.purpose, text.small, text.muted)}>{purposes[type]}</p>}
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -160,8 +234,7 @@ function AddDomainDialog({ environment, onClose }: { environment: string; onClos
       }}
       onClose={onClose}
     >
-      <div {...stylex.props(styles.field)}>
-        <Label htmlFor="hostname">Hostname</Label>
+      <Field id="hostname" label="Hostname">
         <Input
           id="hostname"
           required
@@ -172,7 +245,7 @@ function AddDomainDialog({ environment, onClose }: { environment: string; onClos
           value={hostname}
           onValueChange={setHostname}
         />
-      </div>
+      </Field>
     </ConfirmDialog>
   );
 }

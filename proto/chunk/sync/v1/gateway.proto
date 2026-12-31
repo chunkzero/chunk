@@ -228,6 +228,11 @@ message WithdrawArguments {
   // The gateway hands the player off to another gateway, as when it drains. Within control's reconnect grace, the
   // player's next login returns to the claim's session, if its session type takes reconnects.
   bool handoff = 1;
+  // With `handoff`, the operation ID of the claimed destination of a move pending from this claim. Control withdraws it
+  // too and keeps its place for about 30 seconds after the call returns, during which the player's next login goes to
+  // that session instead, whether or not its session type takes reconnects. A destination that can't take the player
+  // anymore is ignored. Empty when the player isn't moving.
+  string destination = 2;
 }
 
 // Arguments of `chunk:abandon_move`.

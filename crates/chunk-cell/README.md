@@ -13,8 +13,10 @@ management itself, as any core does.
 - Runs each core that should run with `CHUNK_STATE=<state>/cores/<environment>`, `CHUNK_CORE_BIND` at the cell's private
   address and the slot's port, its control listener on loopback at the same port, and its limits as `CHUNK_MEMORY_MIB`,
   `CHUNK_DISK_MIB` and `CHUNK_UPLOAD_KIB_PER_SECOND`. A core whose `start` changed is replaced by a new process.
+- Hands cores over with `SIGUSR1` when they are to run again at once: when it replaces one, and all of them when the
+  agent itself is stopped. They leave their JVMs running for the next process.
 - Stops a listed core that shouldn't run and keeps its state directory, a sleeping environment's local store. Stops an
-  unlisted core and then deletes its directory. A core gets 90 seconds to exit after `SIGTERM` before it is killed.
+  unlisted core and then deletes its directory. A core gets 90 seconds to exit after either signal before it is killed.
 - Restarts a core that exits unasked, backing off from 1 second to a minute, and resets the backoff once one has run a
   minute.
 - Reports every core it holds through `CellService.ReportCores` every 10 seconds and on each change: its state, its last

@@ -17,7 +17,7 @@ use tonic::transport::Channel;
 
 use crate::{GatewayCredential, server::claim::ClaimIdentity};
 
-const RECONNECT_DELAY: Duration = Duration::from_millis(250);
+const RECONNECT_DELAY: Duration = Duration::from_millis(100);
 /// Revision bits of control's `uint64` generations, below the epoch.
 const REVISION_BITS: u32 = 40;
 

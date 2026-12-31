@@ -55,6 +55,7 @@ public final class SessionBackend implements AutoCloseable {
                 "Bearer " + credential);
         core =
                 CoreGrpc.newStub(channel)
+                        .withWaitForReady()
                         .withInterceptors(MetadataUtils.newAttachHeadersInterceptor(metadata));
     }
 

@@ -13,6 +13,7 @@ import { EnvironmentService } from "../src/gen/chunk/management/v1/environment_p
 import { GatewayService, WakeOutcome, WakeReason } from "../src/gen/chunk/management/v1/gateway_pb.ts";
 import { LogService } from "../src/gen/chunk/management/v1/logs_pb.ts";
 import { EnvironmentState, ProjectService } from "../src/gen/chunk/management/v1/projects_pb.ts";
+import { pruneLogs } from "../src/logs/store.ts";
 import { fakeProvider } from "./fake-provider.ts";
 import {
   codeOf,
@@ -240,6 +241,18 @@ describe.skipIf(!databaseUrl)("GatewayService and LogService", () => {
     env.close();
   });
 
+  test("log entries older than 30 days go, however many there are", async () => {
+    const { environmentId } = await createEnvironment(h);
+    await h.sql`
+      insert into log_entries (environment_id, instance_id, sequence, time, source, severity, message, app_id, deployment_id)
+      select ${environmentId}, 'a', day, now() - make_interval(days => day), 1, 2, 'day ' || day, '', ''
+      from generate_series(27, 36) day`;
+    await pruneLogs(h.db, 3);
+    const left = await h.sql<{ message: string }[]>`
+      select message from log_entries where environment_id = ${environmentId} order by sequence`;
+    expect(left.map((entry) => entry.message)).toEqual(["day 27", "day 28", "day 29"]);
+  });
+
   test("ReadLogs sends the newest stored entries oldest first, then follows", async () => {
     const env = await running();
     let sequence = 0n;
@@ -272,6 +285,42 @@ describe.skipIf(!databaseUrl)("GatewayService and LogService", () => {
     const following = stream[Symbol.asyncIterator]();
     expect((await next(following)).entries.map((entry) => entry.message)).toEqual(["line 4"]);
     await ship("", "lobby");
+    expect((await next(following)).entries.map((entry) => entry.message)).toEqual(["line 6"]);
+    abort.abort();
+    env.close();
+  });
+
+  test("min_severity reads and follows only entries at least that severe", async () => {
+    const env = await running();
+    let sequence = 0n;
+    const ship = (...severities: LogSeverity[]) =>
+      env.client.reportLogs({
+        entries: severities.map((severity) => ({
+          time: { seconds: BigInt(Math.floor(Date.now() / 1000)) },
+          source: LogSource.CORE,
+          severity,
+          message: `line ${++sequence}`,
+          instanceId: "core-a",
+          sequence,
+        })),
+      });
+    await ship(LogSeverity.ERROR, LogSeverity.DEBUG, LogSeverity.INFO, LogSeverity.WARN);
+    const logs = h.client(LogService);
+    const read = async (minSeverity: LogSeverity) =>
+      (await Array.fromAsync(logs.readLogs({ environmentId: env.environmentId, minSeverity })))
+        .flatMap((response) => response.entries)
+        .map((entry) => entry.message);
+    expect(await read(LogSeverity.INFO)).toEqual(["line 1", "line 3", "line 4"]);
+    expect(await read(LogSeverity.ERROR)).toEqual(["line 1"]);
+
+    const abort = new AbortController();
+    const stream = logs.readLogs(
+      { environmentId: env.environmentId, minSeverity: LogSeverity.WARN, follow: true },
+      { signal: abort.signal },
+    );
+    const following = stream[Symbol.asyncIterator]();
+    expect((await next(following)).entries.map((entry) => entry.message)).toEqual(["line 1", "line 4"]);
+    await ship(LogSeverity.INFO, LogSeverity.ERROR);
     expect((await next(following)).entries.map((entry) => entry.message)).toEqual(["line 6"]);
     abort.abort();
     env.close();

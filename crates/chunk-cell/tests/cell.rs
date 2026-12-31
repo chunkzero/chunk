@@ -23,6 +23,7 @@ type Body = BoxBody<Bytes, Infallible>;
 
 const STUB: &str = r#"#!/bin/sh
 trap 'echo "stop $CHUNK_ENVIRONMENT_ID" >> "$STUB_LOG"; exit 0' TERM
+trap 'echo "hand over $CHUNK_ENVIRONMENT_ID" >> "$STUB_LOG"; exit 0' USR1
 echo "start $CHUNK_ENVIRONMENT_ID $CHUNK_CORE_BIND $CHUNK_MEMORY_MIB $TOKIO_WORKER_THREADS $STUB_VERSION" >> "$STUB_LOG"
 case "$STUB_MODE" in
   crash) exit 3 ;;
@@ -163,6 +164,8 @@ async fn the_agent_converges_to_the_desired_cores() {
         })
         .await;
     assert_eq!(report.enforcement(), CellEnforcement::Polling);
+    let machine = report.machine.expect("the agent measures its machine");
+    assert!(machine.cpus > 0 && machine.memory_total_bytes > 0, "{machine:?}");
     assert!(!cell.state("stale").exists(), "a core the cell doesn't hold keeps no state");
     assert!(cell.state("asleep").exists(), "a sleeping core keeps its state");
     assert!(cell.state("one").exists() && cell.state("two").exists());
@@ -196,11 +199,12 @@ async fn the_agent_converges_to_the_desired_cores() {
     assert_eq!(starts.len(), 5, "{log:?}");
     assert!(starts.contains(&"start one 127.0.0.1:7001 16 2 ".to_owned()), "{log:?}");
     assert!(starts.contains(&"start one 127.0.0.1:7001 16 2 2".to_owned()), "{log:?}");
-    for stopped in ["stop one", "stop two", "stop three"] {
-        assert!(log.iter().any(|line| line == stopped), "{stopped} missing from {log:?}");
+    // A replaced core and those left when the cell stops hand their JVMs over; removed and restarted ones stop them.
+    for (line, count) in
+        [("hand over one", 2), ("stop one", 0), ("stop two", 1), ("stop three", 1), ("hand over three", 1)]
+    {
+        assert_eq!(log.iter().filter(|logged| *logged == line).count(), count, "{line}: {log:?}");
     }
-    assert_eq!(log.iter().filter(|line| *line == "stop one").count(), 2, "{log:?}");
-    assert_eq!(log.iter().filter(|line| *line == "stop three").count(), 2, "{log:?}");
 }
 
 #[tokio::test]

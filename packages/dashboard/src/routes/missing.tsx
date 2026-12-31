@@ -19,7 +19,7 @@ export function Missing() {
       <p {...stylex.props(styles.text)}>
         Nothing here.{" "}
         <Link to="/" {...stylex.props(styles.link)}>
-          Back to projects
+          Back to the overview
         </Link>
       </p>
     </Page>

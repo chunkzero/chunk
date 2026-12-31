@@ -39,13 +39,13 @@ impl Control {
         let operation = self.operation(&request.operation_id)?;
         // Checked before recovery's JVM calls, and again where the reservation commits.
         if self.draining.load(std::sync::atomic::Ordering::Acquire) {
-            return Err(Error::Invalid("control draining"));
+            return Err(Error::Invalid(crate::DRAINING));
         }
         self.admit()?;
         let unavailable = self.unavailable()?;
         let reserved = self.update(|state| {
             if self.draining.load(std::sync::atomic::Ordering::Acquire) {
-                return Err(Error::Invalid("control draining"));
+                return Err(Error::Invalid(crate::DRAINING));
             }
             reserve(state, &request, approved, &unavailable)
         })?;

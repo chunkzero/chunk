@@ -119,6 +119,9 @@ struct Deployments {
     desired: Option<String>,
     /// The deployment players are routed to.
     serving: Option<String>,
+    /// Whether this core worked out what it serves first. Until then it doesn't say that it serves nothing, since
+    /// management still routes players by what the core it took over from served.
+    settled: bool,
     /// The activation management has not yet accepted, as recorded at `Managed::activation`.
     unacknowledged: Option<Activation>,
     /// The deployment being loaded.
@@ -480,6 +483,7 @@ impl<'a> Managed<'a> {
         let deployment = desired.deployment_id.as_str();
         let unacknowledged = lock(&self.deployments).unacknowledged.as_ref().map(|pending| pending.activated.clone());
         if let Some(active) = unacknowledged.filter(|active| active != deployment) {
+            self.keep_serving().await;
             self.report(&desired, Some(progress(&active, v1::DeploymentState::Active, String::new()))).await?;
         }
         if deployment.is_empty() {
@@ -503,6 +507,7 @@ impl<'a> Managed<'a> {
             (v1::DeploymentState::Active, String::new())
         } else {
             let started = Instant::now();
+            self.keep_serving().await;
             self.report(&desired, Some(progress(deployment, v1::DeploymentState::InProgress, String::new()))).await?;
             match self.deploy(&desired, &cancel).await {
                 Ok(false) => return Ok(()),
@@ -620,6 +625,25 @@ impl<'a> Managed<'a> {
         Ok(true)
     }
 
+    /// Serves control's current deployment while another one loads, if gateways hold players from before this core took
+    /// over, whom management would disconnect once core reported that it serves nothing.
+    async fn keep_serving(&self) {
+        if self.serving() {
+            return;
+        }
+        let Ok(control) = self.core.control() else { return };
+        let (Ok(Some(current)), Ok(false)) =
+            (control.current_release(), control.held_gateways().map(|held| held.is_empty()))
+        else {
+            return;
+        };
+        let (Some(backend), Ok(id)) = (self.core.backend(), chunk_backend::DeploymentId::new(&current)) else { return };
+        if backend.check_deployment(id).await.is_ok() {
+            self.route(&current);
+            tracing::info!(deployment = current, "the current deployment keeps serving its players");
+        }
+    }
+
     /// Serves `deployment`: from now on, status reports say core routes players, so management lists core in its
     /// gateways' routes. Gateways follow core's current deployment themselves.
     fn route(&self, deployment: &str) {
@@ -634,6 +658,7 @@ impl<'a> Managed<'a> {
         desired: &v1::AttachResponse,
         deployment: Option<v1::DeploymentProgress>,
     ) -> Result<(), Interrupted> {
+        lock(&self.deployments).settled = true;
         let active = deployment
             .as_ref()
             .filter(|progress| progress.state() == v1::DeploymentState::Active)
@@ -654,10 +679,14 @@ impl<'a> Managed<'a> {
         Ok(())
     }
 
-    /// What to report periodically under the latest attach's lease, unless core is stopping or was superseded.
+    /// What to report periodically under the latest attach's lease, once core worked out what it serves and unless it
+    /// is stopping or was superseded.
     async fn current(&self) -> Option<status::Observed> {
         let lease = self.held()?;
-        let revision = lock(&self.deployments).revision;
+        let revision = {
+            let deployments = lock(&self.deployments);
+            deployments.settled.then_some(deployments.revision)?
+        };
         Some(self.observe(lease, revision).await)
     }
 

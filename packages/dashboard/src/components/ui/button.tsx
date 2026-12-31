@@ -26,6 +26,7 @@ const styles = stylex.create({
     transitionTimingFunction: "cubic-bezier(0.4, 0, 0.2, 1)",
     outlineStyle: "none",
     boxShadow: { default: null, ":focus-visible": `0 0 0 3px ${ring}` },
+    cursor: "pointer",
     pointerEvents: { default: null, ":disabled": "none" },
     opacity: { default: null, ":disabled": 0.5 },
   },
@@ -75,7 +76,7 @@ const variants = stylex.create({
 });
 
 const sizes = stylex.create({
-  default: { minHeight: "2.75rem", height: "2.475rem", paddingBlock: space.s2, paddingInline: "1rem" },
+  default: { height: "2.25rem", paddingInline: space.s4 },
   xs: {
     height: space.s6,
     gap: space.s1,
@@ -85,6 +86,7 @@ const sizes = stylex.create({
   },
   sm: { height: space.s8, gap: space.s1_5, paddingInline: space.s3 },
   "icon-sm": { width: space.s8, height: space.s8 },
+  "icon-xs": { width: space.s6, height: space.s6 },
 });
 
 // Buttons with an icon and a label sit a little tighter.
@@ -93,6 +95,7 @@ const iconPadding = stylex.create({
   xs: { paddingInline: space.s1_5 },
   sm: { paddingInline: space.s2_5 },
   "icon-sm": {},
+  "icon-xs": {},
 });
 
 export function Button({
