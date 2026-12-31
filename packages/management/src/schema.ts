@@ -126,7 +126,7 @@ export const cells = pgTable(
     cpus: integer().notNull(),
     /** What its cores' state directories may take before sleepers' local stores are evicted. */
     disk_mib: integer().notNull(),
-    /** The environment image it was created with; a cell on another drains. */
+    /** The environment image it was created with; a cell on another is replaced or drained. */
     image: text().notNull(),
     /** `active` takes new cores; `draining` takes none, and is destroyed once empty. */
     state: text().$type<CellStatus>().notNull().default("active"),

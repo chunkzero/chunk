@@ -94,6 +94,27 @@ class PrivateAddressTest {
         }
     }
 
+    @Test
+    void coreChannelConnectsSoonAfterCoreReturns() throws Exception {
+        var loopback = InetAddress.ofLiteral("127.0.0.1");
+        int port;
+        try (var free = new ServerSocket(0, 1, loopback)) {
+            port = free.getLocalPort();
+        }
+        var channel = CoreChannel.open("http://127.0.0.1:" + port);
+        try {
+            channel.getState(true);
+            // By now gRPC's own backoff has grown to seconds.
+            Thread.sleep(3000);
+            try (var core = new ServerSocket(port, 1, loopback)) {
+                core.setSoTimeout(1000);
+                core.accept().close();
+            }
+        } finally {
+            channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
+        }
+    }
+
     /**
      * The IPv4-mapped IPv6 form of {@code address}, which {@link InetAddress#getByName} would
      * unwrap.

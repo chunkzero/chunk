@@ -23,6 +23,8 @@ use tokio_util::sync::CancellationToken;
 const STARTUP: Duration = Duration::from_secs(30);
 /// How long a stopped managed core spends shipping its last log lines and usage.
 const FINAL_SHIPMENT: Duration = Duration::from_secs(5);
+/// The same when the next core waits for this one to exit; at most the last second or so of lines is lost.
+const HAND_OVER_SHIPMENT: Duration = Duration::from_millis(500);
 
 pub struct Config {
     pub core: Box<CoreConfig>,
@@ -95,18 +97,21 @@ fn function_runner() -> io::Result<chunk_backend::Executor> {
 
 /// Runs core until `stop` or until one of its services stops. Core opens its log once management first answers, JVMs run
 /// on machines management provides, and a core that management fences stops.
+///
+/// Stopping releases those machines, unless `handed_over` was cancelled first: then they keep running, and the next
+/// core on the same state directory adopts their JVMs.
 /// # Errors
 /// Reports startup errors, a service that stopped on its own, a fenced core, and shutdown errors, including a replicated
 /// log whose final flush failed. A managed core stopped before management answered reports that too.
-pub async fn run(config: Config, stop: CancellationToken) -> io::Result<()> {
-    run_core(*config.core, config.management, stop, RELEASE_TIMEOUT).await
+pub async fn run(config: Config, stop: CancellationToken, handed_over: CancellationToken) -> io::Result<()> {
+    run_core(*config.core, config.management, (stop, handed_over), RELEASE_TIMEOUT).await
 }
 
 /// Machine stops still unconfirmed `release_bound` into shutdown are left to management.
 async fn run_core(
     config: CoreConfig,
     management: ManagementConfig,
-    stop: CancellationToken,
+    (stop, handed_over): (CancellationToken, CancellationToken),
     release_bound: Duration,
 ) -> io::Result<()> {
     let mut config = config;
@@ -148,10 +153,12 @@ async fn run_core(
             Err(error)
         }
     };
-    // Machines stop while the attach keeps the lease their releases carry current, though it activates nothing more.
-    // Management releases the machines of a core it superseded, so once `release_bound` passes the rest are left to it.
     stopping.cancel();
-    let stopped = {
+    let hands_over = failure.is_ok() && handed_over.is_cancelled();
+    // Machines stop while the attach keeps the lease their releases carry current, though it activates nothing more.
+    // Once `release_bound` passes the rest are left to the next core, which releases each machine it records no launch
+    // for.
+    let stopped = hands_over || {
         let machines = core.stop_machines(release_bound);
         tokio::pin!(machines);
         loop {
@@ -170,8 +177,9 @@ async fn run_core(
     drop(managed);
     // The core attach ended with `managed`, so an attach that takes no lease renews the log store's credentials, and
     // telemetry counts awake time, through the final flush.
-    let result = telemetry.counting(managed::renewing(renewer, core.stop(|| {}))).await;
-    telemetry.finish(FINAL_SHIPMENT).await;
+    let closing = async { if hands_over { core.hand_over().await } else { core.stop(|| {}).await } };
+    let result = telemetry.counting(managed::renewing(renewer, closing)).await;
+    telemetry.finish(if hands_over { HAND_OVER_SHIPMENT } else { FINAL_SHIPMENT }).await;
     failure.and(result)
 }
 

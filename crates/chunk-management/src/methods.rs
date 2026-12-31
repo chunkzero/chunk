@@ -99,6 +99,8 @@ unary! {
     set_wake_alarm: "EnvironmentService" / "SetWakeAlarm" (SetWakeAlarmRequest) -> SetWakeAlarmResponse;
     ensure_capacity: "EnvironmentService" / "EnsureCapacity" (EnsureCapacityRequest) -> EnsureCapacityResponse;
     release_capacity: "EnvironmentService" / "ReleaseCapacity" (ReleaseCapacityRequest) -> ReleaseCapacityResponse;
+    /// Lists the capacity management holds for the environment, which a core that takes over reads.
+    list_capacity: "EnvironmentService" / "ListCapacity" (ListCapacityRequest) -> ListCapacityResponse;
 
     /// Records awake time spans; management drops records whose ID it already holds.
     report_usage: "EnvironmentService" / "ReportUsage" (ReportUsageRequest) -> ReportUsageResponse;

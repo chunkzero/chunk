@@ -213,6 +213,26 @@ impl Control {
         })
     }
 
+    /// Records that the machines of `hosts`, launched before control restarted, are gone: retires each with its sessions
+    /// and has its capacity released, so nobody is placed there once the host confirms the release and admission opens.
+    /// Hosts without a row are left to the caller.
+    /// # Errors
+    /// Reports a stopped store.
+    pub fn release_lost(&self, hosts: &BTreeSet<String>) -> Result<()> {
+        self.update(|state| {
+            for id in hosts {
+                // A restore can lose the commit that admitted a host whose JVM launched.
+                if let Some(host) = state.hosts.get_mut(id) {
+                    host.admitted = true;
+                }
+                crate::capacity::stop(state, id, Some("its machine is gone".into()));
+            }
+            Ok(())
+        })?;
+        self.wake_capacity();
+        Ok(())
+    }
+
     /// Stops the JVM that outlived control on `id` for `reason` by releasing its host, recording a host row a restore
     /// lost as [`Self::retire_orphan`] does. The capacity executor retries the release until the host confirms the JVM
     /// exited, and recovery resolves the host only once the host confirms it.

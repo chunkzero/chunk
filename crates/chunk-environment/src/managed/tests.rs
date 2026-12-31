@@ -519,7 +519,17 @@ impl Harness {
         release_bound: Duration,
     ) -> (CancellationToken, tokio::task::JoinHandle<std::io::Result<()>>) {
         let stop = CancellationToken::new();
-        let running = crate::run_core(self.core(), self.management_config(), stop.clone(), release_bound);
+        let stops = (stop.clone(), CancellationToken::new());
+        let running = crate::run_core(self.core(), self.management_config(), stops, release_bound);
+        (stop, tokio::spawn(running))
+    }
+
+    /// Runs core, whose stop hands its machines over to the next one.
+    fn start_handing_over(&self) -> (CancellationToken, tokio::task::JoinHandle<std::io::Result<()>>) {
+        let (stop, handed_over) = (CancellationToken::new(), CancellationToken::new());
+        handed_over.cancel();
+        let stops = (stop.clone(), handed_over);
+        let running = crate::run_core(self.core(), self.management_config(), stops, crate::RELEASE_TIMEOUT);
         (stop, tokio::spawn(running))
     }
 

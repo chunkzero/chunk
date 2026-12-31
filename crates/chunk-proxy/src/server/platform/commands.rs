@@ -23,7 +23,7 @@ use super::{
 /// How long core may take to admit a command, which queues while the backend is busy.
 const START_TIMEOUT: Duration = Duration::from_secs(45);
 /// How long a start core may not have taken waits before it's sent again.
-const START_RETRY: Duration = Duration::from_millis(250);
+const START_RETRY: Duration = Duration::from_millis(100);
 
 impl Platform {
     /// The commands `player`'s session declares, and the IDs of those they may run.

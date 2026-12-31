@@ -21,6 +21,17 @@ export interface Provider {
    */
   create(spec: MachineSpec): Promise<Machine>;
   /**
+   * Replaces the machine under `spec.name` with one that runs `spec`, keeping its volumes and its addresses, and returns
+   * the new machine running. Does nothing but start a machine that already runs `spec`, and creates a missing one. The
+   * machine is down as briefly as the provider can make it: whatever can fail or takes long, such as fetching the image,
+   * comes before the old one stops. Repeating a call that was cut short anywhere finishes it. The old machine is asked to
+   * exit and has stopped before the new one starts, so the two never use the volumes at once.
+   *
+   * Optional: without it, cells on another image are drained instead, which restarts their cores elsewhere. When a
+   * machine can't keep its IP address, its cores' JVMs are replaced and their players disconnected.
+   */
+  replace?(spec: MachineSpec): Promise<Machine>;
+  /**
    * Starts or resumes the machine; a running machine stays running. IDs are never reused, so a start aimed at a
    * destroyed machine fails and starts nothing.
    */
@@ -52,7 +63,7 @@ export interface Provider {
   list(): Promise<Machine[]>;
   /**
    * Makes sure a function runner built from `spec` is running beside the cell machine named `cell`, in a machine of its
-   * own where the cell's cores reach it, and returns its private endpoint, `http://<host>:<port>`. The provider names,
+   * own where the cell's cores reach it, replacing one built from another spec, and returns its private endpoint, `http://<host>:<port>`. The provider names,
    * places and sizes runners, and may share one among many cells; it keeps each running for as long as it likes, and
    * must keep the endpoint it returns for a cell stable, since cores read it only when they start.
    */

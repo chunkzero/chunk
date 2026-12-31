@@ -22,6 +22,50 @@ async fn an_unreachable_surviving_jvm_keeps_admission_closed_past_the_deadline_u
 }
 
 #[tokio::test]
+async fn a_jvm_whose_machine_is_gone_holds_up_no_login_after_a_restart() {
+    for retired in [false, true] {
+        let fixture = Fixture::new();
+        let control = fixture.control().await;
+        let assignment = control.claim(request("served", &uuid::Uuid::new_v4().to_string())).await.unwrap();
+        fixture.arrive(&control, "served").await;
+        control.activate(assignment.claim.unwrap()).await.unwrap();
+        let state = control.state().unwrap();
+        let host = state.sessions[&state.claims["served"].session].host.clone();
+        // As a release draining for hours leaves it.
+        fixture.detach().await;
+        control
+            .update(|state| {
+                state.hosts.get_mut(&host).unwrap().retired = retired;
+                Ok(())
+            })
+            .unwrap();
+        drop(control);
+        fixture.host.forgotten.store(true, Ordering::Release);
+
+        let control = fixture.control().await;
+        assert!(control.admit().is_err());
+        control.release_lost(&BTreeSet::from([host.clone()])).unwrap();
+        eventually(|| control.admit().is_ok()).await;
+        let state = control.state().unwrap();
+        assert!(state.released(&host) && state.claims["served"].phase == Phase::Released);
+        fixture.close().await;
+    }
+}
+
+#[tokio::test]
+async fn a_control_that_hands_over_stops_no_jvm() {
+    let fixture = Fixture::new();
+    let control = fixture.control().await;
+    control.claim(request("served", &uuid::Uuid::new_v4().to_string())).await.unwrap();
+    control.hand_over();
+    control.shutdown().await.unwrap();
+    let state = control.state().unwrap();
+    let host = &state.sessions[&state.claims["served"].session].host;
+    assert!(!fixture.host.stopped(host) && !state.released(host));
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn restored_reservations_are_neither_prepared_nor_activated_until_survivors_are_fenced() {
     let fixture = Fixture::new();
     let control = fixture.control().await;

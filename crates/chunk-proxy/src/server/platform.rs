@@ -259,7 +259,8 @@ fn endpoint(endpoint: &str) -> io::Result<Endpoint> {
     }
     Ok(Channel::from_shared(endpoint.to_owned())
         .map_err(invalid_data)?
-        .connect_timeout(RPC_TIMEOUT)
+        // Short, since a connection attempted just before core is replaced isn't answered.
+        .connect_timeout(Duration::from_millis(500))
         .timeout(Duration::from_secs(45)))
 }
 

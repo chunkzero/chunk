@@ -73,6 +73,11 @@ gateways' routes while they do. Core retires the versions it no longer needs, st
 their unpacked releases. JVMs run on machines core asks management for (`EnsureCapacity`), each running
 [`chunk-jvm`](../chunk-jvm/README.md). A core that management fences stops.
 
+A core that starts on the store of the one before takes back its JVMs and players, which keep trying to reach it. It
+asks management which JVM machines still run (`ListCapacity`), and at once ends the sessions of those that don't, so no
+login waits for a JVM that is gone. Until its first deployment decision it sends no report that would take it out of the
+gateways' routes.
+
 Core reports its status about every 15 seconds, and at once when whether it serves or may be suspended changes. Under
 management, `CHUNK_PRIVATE_ADDRESS` defaults to the local address of this machine's route towards management, which must
 be private; JVM machines reach core there.
@@ -88,7 +93,8 @@ over.
 
 Use `chunk dev` to run a whole project on one machine.
 
-SIGTERM or SIGINT stops control and its JVMs, then the backend.
+SIGTERM or SIGINT stops control and its JVMs, then the backend. SIGUSR1 stops core for a replacement: it takes no new
+work, flushes and exits, but leaves its JVMs running and their sessions as they are.
 
 ## Container image
 

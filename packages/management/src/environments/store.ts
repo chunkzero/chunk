@@ -9,7 +9,7 @@ import { failedPrecondition, notFound } from "../rpc/validate.ts";
 import { apiTokens, capacityRequests, environments, supersededInstances } from "../schema.ts";
 import { endUsage } from "./reports.ts";
 
-/** The capacity requests a release, or the takeover that supersedes their core instance, releases. */
+/** The capacity requests a release, or a takeover, changes. */
 export const releasable = [CapacityState.PROVISIONING, CapacityState.READY, CapacityState.FAILED];
 /** A released request's state: RELEASED once its machine is torn down, RELEASING until the reconciler removes it. */
 export const releasedState = sql<CapacityState>`case when ${capacityRequests.torn_down} then ${CapacityState.RELEASED}::smallint else ${CapacityState.RELEASING}::smallint end`;
@@ -26,8 +26,12 @@ export async function advanceRevision(db: Db, environmentId: string): Promise<vo
 /**
  * Makes a core instance the environment's owner under a new, higher lease. Refuses instances another core's attach
  * superseded and epochs lower than the environment's. The previous owner, if another instance, is superseded for
- * good: its capacity requests are released as `ReleaseCapacity` would, its stored usage ends at the takeover, and
- * whether it serves and its reported login count are dropped. A new lease starts with no accepted status report.
+ * good: its stored usage ends at the takeover, and its reported login count is dropped. A new lease starts with no
+ * accepted status report.
+ *
+ * A core with its predecessor's epoch opened the same local store, so it knows its JVMs: it takes over the predecessor's
+ * capacity requests, and players are still routed to it if they were before. One with a new epoch restored an earlier
+ * state, so the predecessor's requests are released as `ReleaseCapacity` would, and it serves nobody until it reports so.
  *
  * The takeover is read once the environment's row is locked, and never precedes the current owner's, so ownership
  * windows never invert or overlap however the claims' transactions interleave. `firstClaim` runs in the claim's
@@ -64,6 +68,7 @@ export async function claimLease(
       throw failedPrecondition(`epoch ${epoch} is lower than the environment's epoch ${environment.epoch}`);
     }
     if (environment.epoch === 0n && epoch > 0n) await firstClaim?.(tx);
+    const takesOver = epoch > 0n && epoch === environment.epoch;
     if (environment.owner_instance_id && environment.owner_instance_id !== instanceId) {
       await tx.execute(sql`
         insert into superseded_instances (environment_id, instance_id, owned_since, superseded_time)
@@ -73,7 +78,7 @@ export async function claimLease(
       await endUsage(tx, environmentId, environment.owner_instance_id, takeover);
       await tx
         .update(capacityRequests)
-        .set({ state: releasedState })
+        .set(takesOver ? { owner_instance_id: instanceId } : { state: releasedState })
         .where(
           and(
             eq(capacityRequests.environment_id, environmentId),
@@ -95,7 +100,7 @@ export async function claimLease(
         ready_to_suspend: false,
         resident_deployments_known: false,
         report_logins: sql`case when ${sameOwner} then report_logins else 0 end`,
-        serving: sql`case when ${sameOwner} then serving else false end`,
+        ...(takesOver ? {} : { serving: sql`case when ${sameOwner} then serving else false end` }),
       })
       .where(thisEnvironment)
       .returning({ lease: environments.lease });

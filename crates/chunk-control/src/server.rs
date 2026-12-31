@@ -127,7 +127,8 @@ pub async fn run(config: Config, ready: oneshot::Sender<Ready>, stop: Cancellati
             exited = &mut server => return result.and(exited.map_err(io::Error::other)),
             () = transport.cancelled() => {}
         }
-        result.and(connections.drain("control", server).await.map_err(io::Error::other))
+        let grace = if control.handing_over() { HAND_OVER_WAIT } else { chunk_service::GRACE };
+        result.and(connections.drain("control", server, grace).await.map_err(io::Error::other))
     });
     let serving = async {
         let result = serve.await;
@@ -139,8 +140,12 @@ pub async fn run(config: Config, ready: oneshot::Sender<Ready>, stop: Cancellati
     result.and(stopped).and(control.close().map_err(io::Error::other))
 }
 
+/// How long a control that hands its hosts over waits for accepted operations, such as claims waiting for capacity, and
+/// then for its connections to drain: every player waits meanwhile, and callers repeat what is cut off.
+const HAND_OVER_WAIT: Duration = Duration::from_millis(250);
+
 /// Once `closing` is cancelled, stops admitting operations, awaits accepted ones, stops the capacity executor and
-/// then every host, and only then cancels `transport`.
+/// then every host, unless control is handing them over, and only then cancels `transport`.
 async fn stop_hosts(
     control: &Control,
     operations: &Operations,
@@ -153,7 +158,11 @@ async fn stop_hosts(
     // Otherwise new operations could keep the tracker from ever emptying.
     control.stop_admitting();
     operations.close();
-    operations.wait().await;
+    if control.handing_over() {
+        let _ = tokio::time::timeout(HAND_OVER_WAIT, operations.wait()).await;
+    } else {
+        operations.wait().await;
+    }
     // Accepted operations may wait on capacity, so the executor stops after them and before hosts stop.
     executor.cancel();
     let executed = capacity.await.map_err(io::Error::other);

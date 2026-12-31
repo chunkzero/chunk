@@ -17,7 +17,7 @@ use chunk_proto::{
     sync::v1::{
         AbandonMoveArguments, ActivateResult, ClaimArguments, ClaimAssignment, ClaimPhase, ClaimRefusal, ClaimResult,
         GatewayLogin, PlayerIdentity, PlayerSetup, Position, ReconnectArguments, ReservationResult, SessionDemand,
-        WithdrawArguments, WithdrawResult, claim_result::Outcome,
+        WithdrawArguments, WithdrawResult, claim_result::Outcome, error::Code,
     },
 };
 use chunk_protocol::{
@@ -38,7 +38,7 @@ use super::{
     configuration,
     drain::Handoff,
     gameplay,
-    platform::{Lifecycle, Platform, RPC_TIMEOUT, generation},
+    platform::{Lifecycle, Platform, RPC_TIMEOUT, failure, generation},
     tenants::{Tenant, Tenants},
     transport::{Transport, WRITE_TIMEOUT, invalid_data, timed_out, within},
 };
@@ -148,7 +148,7 @@ impl Assignment {
 }
 
 /// Asks core to place `guard`'s login or queued move. A login whose player an older login still holds is claimed again,
-/// with backoff, until core released the older one; the caller bounds the wait.
+/// with backoff, until core released the older one, and any login until core answers; the caller bounds the wait.
 async fn claim(guard: &ClaimGuard) -> io::Result<Claimed> {
     let arguments = ClaimArguments {
         login: guard.claim.source.is_none().then(|| login(&guard.claim)),
@@ -157,7 +157,15 @@ async fn claim(guard: &ClaimGuard) -> io::Result<Claimed> {
     let operation = &guard.claim.operation_id;
     let mut backoff = Duration::from_millis(100);
     loop {
-        let (result, _): (ClaimResult, _) = guard.platform.call("claim", operation, &arguments, WAIT_TIMEOUT).await?;
+        let (result, _): (ClaimResult, _) =
+            match guard.platform.call("claim", operation, &arguments, WAIT_TIMEOUT).await {
+                // Moves are prepared again as a whole.
+                Err(error) if guard.claim.source.is_none() && restarting(&error) => {
+                    sleep(CLAIM_RETRY).await;
+                    continue;
+                }
+                result => result?,
+            };
         return match result.outcome {
             Some(Outcome::Assignment(assigned)) => {
                 Assignment::new(assigned, &guard.claim).map(|assignment| Claimed::Placed(assignment.into()))
@@ -494,25 +502,34 @@ async fn reroute(mut retired: ClaimGuard, current: &Retarget) -> io::Result<(Cla
 /// and claimed for exactly that session; otherwise it is routed and placed with the current release. A failed routing
 /// through a release that is no longer current, which a reload may have released meanwhile, is routed again, as is a
 /// claim core refuses because its release no longer accepts logins or the session no longer takes the player back. A
-/// claim whose session retired is made again with backoff, since the next session may fail to start too. The caller
-/// bounds the retries.
+/// claim whose session retired is made again with backoff, since the next session may fail to start too. A login that
+/// arrives while core is being replaced waits for the next one. The caller bounds the retries.
 async fn claim_destination(login: &Claim, current: &Retarget) -> io::Result<(ClaimGuard, Assignment)> {
     let mut login = login.clone();
     let mut backoff = CLAIM_RETRY;
     loop {
         let platform = current.platform();
-        let mut guard = match reconnect(&platform, &login).await? {
-            Reconnect::Admitted(guard) => *guard,
-            Reconnect::Declined => {
+        let mut guard = match reconnect(&platform, &login).await {
+            Err(error) if restarting(&error) => {
+                sleep(CLAIM_RETRY).await;
+                continue;
+            }
+            Err(error) => return Err(error),
+            Ok(Reconnect::Admitted(guard)) => *guard,
+            Ok(Reconnect::Declined) => {
                 login.decline_reconnect = true;
                 continue;
             }
-            Reconnect::None => {
+            Ok(Reconnect::None) => {
                 let deployment = &platform.target.deployment;
                 let mut claim = Claim { deployment: deployment.clone(), ..login.clone() };
                 claim.demand = match platform.route_claim(&claim).await {
                     Ok(demand) => demand,
                     Err(_) if current.platform().target.deployment != *deployment => continue,
+                    Err(error) if restarting(&error) => {
+                        sleep(CLAIM_RETRY).await;
+                        continue;
+                    }
                     Err(error) => return Err(error),
                 };
                 // Construct before sending: cancellation must cover a claim whose reply was lost.
@@ -561,12 +578,23 @@ async fn reconnect(platform: &Platform, login: &Claim) -> io::Result<Reconnect> 
     match placed.admit_login(&claim).await {
         Ok(()) => Ok(Reconnect::Admitted(Box::new(ClaimGuard { platform: placed, claim, armed: true, failure: None }))),
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Ok(Reconnect::Declined),
+        Err(error) if restarting(&error) => Err(error),
         // The earlier release may have retired since the lookup; the login then goes to the current one.
         Err(error) => {
             tracing::debug!(%error, "reconnect admission failed; routing the login normally");
             Ok(Reconnect::Declined)
         }
     }
+}
+
+/// Whether `error` says that core stopped or can't be reached, as while an upgrade replaces it. A call that timed out
+/// has waited long enough.
+fn restarting(error: &io::Error) -> bool {
+    let unreachable = |status: &tonic::Status| {
+        matches!(status.code(), tonic::Code::Unavailable | tonic::Code::Unknown | tonic::Code::Cancelled)
+    };
+    moves::rpc_error(error).is_some_and(unreachable)
+        || failure(error).is_some_and(|failure| matches!(failure.code(), Code::Unavailable | Code::Stopped))
 }
 
 fn login_claim(player: PlayerIdentity, connection_id: String) -> Claim {
@@ -595,7 +623,14 @@ async fn open<S>(
 async fn activate(guard: &ClaimGuard) -> io::Result<bool> {
     loop {
         let operation = &guard.claim.operation_id;
-        let (result, _): (ActivateResult, _) = guard.platform.call("activate", operation, &(), RPC_TIMEOUT).await?;
+        let (result, _): (ActivateResult, _) = match guard.platform.call("activate", operation, &(), RPC_TIMEOUT).await
+        {
+            Err(error) if restarting(&error) => {
+                sleep(CLAIM_RETRY).await;
+                continue;
+            }
+            result => result?,
+        };
         if result.retired || !result.waiting {
             return Ok(!result.retired);
         }

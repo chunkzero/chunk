@@ -6,8 +6,8 @@ use crate::{
     managed::{Lease, Managed, ManagementLauncher},
 };
 use chunk_management::v1::{
-    Capacity, CapacityState, EnsureCapacityRequest, EnsureCapacityResponse, ReleaseCapacityRequest,
-    ReleaseCapacityResponse, Workload,
+    Capacity, CapacityState, EnsureCapacityRequest, EnsureCapacityResponse, ListCapacityRequest, ListCapacityResponse,
+    ReleaseCapacityRequest, ReleaseCapacityResponse, Workload,
 };
 
 /// Management's capacity requests, kept by the rules of `packages/management`.
@@ -32,7 +32,7 @@ struct Request {
     torn_down: bool,
 }
 
-/// Answers an `EnsureCapacity` or `ReleaseCapacity` call.
+/// Answers an `EnsureCapacity`, `ListCapacity` or `ReleaseCapacity` call.
 pub(super) async fn serve(management: &Management, path: &str, body: &[u8]) -> hyper::Response<Body> {
     let capacity = if path.ends_with("/EnsureCapacity") {
         let ensure = EnsureCapacityRequest::decode(body).unwrap();
@@ -66,6 +66,18 @@ pub(super) async fn serve(management: &Management, path: &str, body: &[u8]) -> h
             return respond(503, "application/json", UNAVAILABLE.into());
         }
         EnsureCapacityResponse { capacity: Some(capacity) }.encode_to_vec()
+    } else if path.ends_with("/ListCapacity") {
+        if ListCapacityRequest::decode(body).unwrap().lease != *management.lease.borrow() {
+            return respond(400, "application/json", FENCED.into());
+        }
+        let capacities = management.capacity.lock().unwrap();
+        let held = capacities.requests.iter().filter(|(_, request)| request.state != CapacityState::Released);
+        let capacity = held.map(|(id, request)| Capacity {
+            request_id: id.clone(),
+            state: request.state.into(),
+            ..Capacity::default()
+        });
+        ListCapacityResponse { capacity: capacity.collect() }.encode_to_vec()
     } else {
         let release = ReleaseCapacityRequest::decode(body).unwrap();
         let mut capacities = management.capacity.lock().unwrap();
@@ -370,4 +382,42 @@ async fn shutdown_leaves_unconfirmed_releases_to_management_once_bounded_and_act
     };
     let mut reports = std::iter::from_fn(|| harness.reported.try_recv().ok());
     assert!(reports.all(|report| report.deployment.as_ref().is_none_or(loading)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_handover_keeps_machines_and_the_next_core_releases_those_that_are_gone_or_unknown() {
+    let mut harness = Harness::new().await;
+    harness.deploy("dep_a", harness.valid());
+    recorded(&harness, "kept").await;
+    recorded(&harness, "gone").await;
+    for id in ["kept", "gone"] {
+        harness.management.requested(id, true);
+    }
+    let (stop, running) = harness.start_handing_over();
+    harness.expect(1, "dep_a", DeploymentState::InProgress).await;
+    harness.expect(1, "dep_a", DeploymentState::Active).await;
+    let started = std::time::Instant::now();
+    stop.cancel();
+    tokio::time::timeout(Duration::from_secs(30), running).await.unwrap().unwrap().unwrap();
+    assert!(started.elapsed() < Duration::from_secs(5), "the handover took {:?}", started.elapsed());
+    for id in ["kept", "gone"] {
+        assert_eq!(harness.management.state(id), CapacityState::Provisioning);
+    }
+
+    // Meanwhile one machine exited, and one runs that control never recorded.
+    harness.management.provision("gone", CapacityState::Failed, "the machine exited");
+    harness.management.requested("unknown", true);
+    while harness.reported.try_recv().is_ok() {}
+    let (stop, running) = harness.start_handing_over();
+    let report = tokio::time::timeout(Duration::from_secs(30), harness.reported.recv()).await.unwrap().unwrap();
+    assert!(report.serving, "the first report says core serves nothing: {report:?}");
+    let released = async {
+        while ["gone", "unknown"].iter().any(|id| harness.management.state(id) != CapacityState::Released) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), released).await.expect("the lost machines were released");
+    assert_eq!(harness.management.state("kept"), CapacityState::Provisioning);
+    stop.cancel();
+    tokio::time::timeout(Duration::from_secs(30), running).await.unwrap().unwrap().unwrap();
 }

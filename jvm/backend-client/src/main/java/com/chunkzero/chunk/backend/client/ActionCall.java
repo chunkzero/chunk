@@ -29,7 +29,10 @@ final class ActionCall<R> {
     static final Duration LIMIT = Duration.ofSeconds(65);
 
     /** Waits before each repeat; later repeats wait as long as the last. */
-    private static final long[] RETRY_MILLIS = {100, 250, 500, 1000};
+    private static final long[] RETRY_MILLIS = {100};
+
+    /** The waits while core is overloaded, which repeats add to. */
+    private static final long[] OVERLOADED_MILLIS = {100, 250, 500, 1000};
 
     // The call's stages, which only move forward, so close never races the first send.
     private static final int PREPARING = 0;
@@ -162,7 +165,9 @@ final class ActionCall<R> {
     }
 
     private void retry(Runnable next, Throwable failure) {
-        long delay = RETRY_MILLIS[Math.min(retries++, RETRY_MILLIS.length - 1)];
+        var overloaded = Status.fromThrowable(failure).getCode() == Status.Code.RESOURCE_EXHAUSTED;
+        var delays = overloaded ? OVERLOADED_MILLIS : RETRY_MILLIS;
+        long delay = delays[Math.min(retries++, delays.length - 1)];
         if (remaining().toMillis() <= delay) {
             expire(failure);
             return;

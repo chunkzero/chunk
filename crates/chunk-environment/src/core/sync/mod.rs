@@ -142,7 +142,7 @@ impl SyncService {
             return Err(errors::invalid("arguments exceed 1 MiB"));
         }
         if matches!(principal.class, auth::Class::Unadopted { .. }) && request.method != "chunk:register" {
-            return Err(errors::denied("the JVM must register again first"));
+            return Err(errors::unadopted());
         }
         if let Some(method) = request.method.strip_prefix("chunk:").map(str::to_owned) {
             return platform::call(self, principal, &method, request).await;

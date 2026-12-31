@@ -96,6 +96,10 @@ impl Launcher for Machines {
         self.fleet.send_modify(|fleet| _ = fleet.running.remove(id));
         Ok(true)
     }
+
+    async fn running(&self) -> io::Result<Option<BTreeSet<String>>> {
+        Ok(Some(self.fleet.borrow().running.clone()))
+    }
 }
 
 impl Machines {
@@ -276,6 +280,33 @@ async fn a_jvm_launched_before_core_restarted_re_attaches() {
     assert!(restarted.unowned().unwrap().is_empty() && !restarted.unresolved(HOST));
     assert!(matches!(ensure(&restarted).await, Progress::Ready(_)));
     assert!(machines.calls().is_empty());
+    fixture.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn recovery_waits_only_for_jvms_whose_machines_run() {
+    let (fixture, runner, _) = start(READINESS).await;
+    ensure(&runner).await;
+    ensure_host(&runner, OTHER).await;
+    let credential = credential(&fixture);
+    let launch = result::<JvmLaunch>(&fixture.launch(&credential, "boot-1").await);
+    let machines = Arc::new(Machines::default());
+    machines.fleet.send_modify(|fleet| fleet.running = BTreeSet::from([HOST.to_owned(), "unknown".to_owned()]));
+    let restarted = runner_host(&machines, READINESS);
+    let fixture = fixture.restart(restarted.clone()).await;
+    attach(&fixture, &restarted);
+
+    let recovering = tokio::spawn({
+        let restarted = restarted.clone();
+        async move { restarted.recover().await }
+    });
+    machines.wait(|call| *call == Call::Release(OTHER.into())).await;
+    machines.wait(|call| *call == Call::Release("unknown".into())).await;
+    assert!(!recovering.is_finished());
+    assert_eq!(restarted.unowned().unwrap(), BTreeSet::from([HOST.to_owned()]));
+    result::<JvmRegistered>(&fixture.runner_call(&credential, "chunk:register", &jvm(&launch)).await);
+    settled(recovering).await;
+    assert_eq!(machines.calls().len(), 2);
     fixture.stop().await;
 }
 
