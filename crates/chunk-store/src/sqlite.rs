@@ -34,6 +34,9 @@ mod write;
 /// Expired outcomes and retry contexts are removed at most this often.
 const PRUNE_INTERVAL: Duration = Duration::from_secs(60);
 
+/// The write-ahead log is emptied once it is this large. SQLite reuses a log from its start when it can, from about 4 MB.
+const WAL_BYTES: u64 = 16 * 1024 * 1024;
+
 /// Local single-writer adapter. The advisory lock lives beside the canonical
 /// database path and is held for this object's lifetime. Every writer must use
 /// this boundary; editing the database externally is unsupported.
@@ -49,6 +52,8 @@ pub struct SqliteStore {
     max_pages: Option<u64>,
     pruned_at: Option<Instant>,
     readers: Arc<read::Pool>,
+    /// The write-ahead log's path.
+    wal: PathBuf,
     _writer_lock: bootstrap::WriterLock,
 }
 
@@ -187,8 +192,11 @@ impl SqliteStore {
         let schema = Arc::new(schema::load(&connection)?);
         let indexes = Arc::new(indexes::load(&connection)?);
         let epoch = Epoch(log::epoch(&connection)?);
+        let mut wal = path.clone().into_os_string();
+        wal.push("-wal");
         let mut store = Self {
             connection,
+            wal: wal.into(),
             readers: read::Pool::new(path),
             schema,
             indexes,
@@ -202,6 +210,24 @@ impl SqliteStore {
         };
         store.schedule_missing_work()?;
         Ok(store)
+    }
+
+    /// Empties a write-ahead log past [`WAL_BYTES`], once every snapshot in use holds the latest state. SQLite can't
+    /// while any is open, and the backend always keeps one, so the log would otherwise grow with every commit.
+    fn reset_wal(&self) {
+        let large = std::fs::metadata(&self.wal).is_ok_and(|wal| wal.len() >= WAL_BYTES);
+        if large && let Err(error) = self.readers.while_released(self.connection.total_changes(), || self.checkpoint())
+        {
+            tracing::warn!(%error, "write-ahead log not emptied; a later commit retries");
+        }
+    }
+
+    /// Moves the write-ahead log into the database and truncates it, unless another connection is reading.
+    fn checkpoint(&self) -> Result<()> {
+        self.connection.busy_timeout(Duration::ZERO)?;
+        let truncated = self.connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+        self.connection.busy_timeout(bootstrap::BUSY_TIMEOUT)?;
+        Ok(truncated?)
     }
 
     /// Records a build for each index a resident deployment declares that is neither built nor pending, so a
@@ -457,7 +483,7 @@ impl Storage for SqliteStore {
     }
 
     fn snapshot(&mut self) -> Result<Snapshot> {
-        read::snapshot(&self.readers, self.schema.clone(), self.indexes.clone())
+        read::snapshot(&self.readers, self.schema.clone(), self.indexes.clone(), self.connection.total_changes())
     }
 
     fn outcome(&self, operation: &Operation) -> Result<Option<Outcome>> {
@@ -469,6 +495,7 @@ impl Storage for SqliteStore {
     }
 
     fn job_command(&mut self, command: crate::JobCommand) -> Result<crate::Jobs> {
+        self.reset_wal();
         let (retention, limits) = (&self.retention, &self.job_limits);
         log::write(&self.connection, self.log.as_mut(), &[], |transaction| {
             // Pruning changes the wake generation, which would make an acknowledgement stale.
@@ -497,6 +524,7 @@ impl Storage for SqliteStore {
     /// Shares one transaction and fsync. Each request runs in a savepoint, so a
     /// rejection undoes only that request; any other failure undoes the batch.
     fn batch(&mut self, requests: Vec<Request>) -> Vec<Result<Reply>> {
+        self.reset_wal();
         let count = requests.len();
         let now = retention::now();
         let prune = self.pruned_at.is_none_or(|at| at.elapsed() >= PRUNE_INTERVAL);

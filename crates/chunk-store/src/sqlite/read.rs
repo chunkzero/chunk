@@ -3,7 +3,7 @@ use std::{
     collections::BTreeSet,
     path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, TryLockError, Weak,
         atomic::{AtomicI64, Ordering},
     },
     time::Duration,
@@ -27,13 +27,20 @@ pub(super) const IDLE: usize = 8;
 pub(super) struct Pool {
     path: PathBuf,
     idle: Mutex<Vec<Connection>>,
+    /// The connections of snapshots in use.
+    leased: Mutex<Vec<Weak<Mutex<Lease>>>>,
     /// Each connection's page cache in KiB; zero keeps SQLite's default.
     cache_kib: AtomicI64,
 }
 
 impl Pool {
     pub fn new(path: PathBuf) -> Arc<Self> {
-        Arc::new(Self { path, idle: Mutex::new(Vec::new()), cache_kib: AtomicI64::new(0) })
+        Arc::new(Self {
+            path,
+            idle: Mutex::new(Vec::new()),
+            leased: Mutex::new(Vec::new()),
+            cache_kib: AtomicI64::new(0),
+        })
     }
 
     /// Sizes the page cache of connections opened from now on, and drops idle ones opened before.
@@ -67,19 +74,62 @@ impl Pool {
             }
             connection
         };
-        Ok(Lease { connection: Some(connection), pool: self.clone() })
+        Ok(Lease { connection: Some(connection), pool: self.clone(), changes: 0 })
+    }
+
+    /// Runs `work` while no snapshot holds a read transaction, then gives each a new one. Skips `work` unless every
+    /// snapshot was taken after the writer's last of `changes`, so none sees another state afterwards, and none is
+    /// being read. The caller is the only writer.
+    pub fn while_released(&self, changes: u64, work: impl FnOnce() -> Result<()>) -> Result<()> {
+        let in_use: Vec<_> = {
+            let mut leased = self.leased.lock().map_err(|_| Error::Poisoned)?;
+            leased.retain(|lease| lease.strong_count() > 0);
+            leased.iter().filter_map(Weak::upgrade).collect()
+        };
+        let mut leases = Vec::with_capacity(in_use.len());
+        for lease in &in_use {
+            match lease.try_lock() {
+                Ok(lease) if lease.changes == changes && lease.connection.is_some() => leases.push(lease),
+                Ok(_) | Err(TryLockError::WouldBlock) => return Ok(()),
+                Err(TryLockError::Poisoned(_)) => return Err(Error::Poisoned),
+            }
+        }
+        for lease in &leases {
+            // One that keeps its transaction fails to begin another below.
+            let _ = lease.connection()?.execute_batch("ROLLBACK");
+        }
+        let mut result = work();
+        for lease in &mut leases {
+            if let Err(error) = lease.begin() {
+                // Without its transaction the snapshot would follow later commits.
+                lease.connection = None;
+                result = Err(error);
+            }
+        }
+        result
     }
 }
 
 /// A pooled connection that ends its read transaction and returns on drop.
 struct Lease {
+    /// Unset once its read transaction was lost.
     connection: Option<Connection>,
     pool: Arc<Pool>,
+    /// The writer's changes before the read transaction began.
+    changes: u64,
 }
 
 impl Lease {
-    fn connection(&self) -> &Connection {
-        self.connection.as_ref().expect("leased until dropped")
+    fn connection(&self) -> Result<&Connection> {
+        self.connection.as_ref().ok_or(Error::Poisoned)
+    }
+
+    /// Begins the read transaction and returns the revision it reads.
+    fn begin(&self) -> Result<Revision> {
+        let connection = self.connection()?;
+        connection.execute_batch("BEGIN")?;
+        // The first read establishes the WAL snapshot before any writer can advance it.
+        revision::current(connection)
     }
 }
 
@@ -98,7 +148,7 @@ impl Drop for Lease {
 }
 
 struct Reader {
-    connection: Mutex<Lease>,
+    connection: Arc<Mutex<Lease>>,
     schema: Arc<DatabaseSchema>,
     indexes: Arc<BTreeSet<IndexDefinition>>,
 }
@@ -107,12 +157,17 @@ pub(super) fn snapshot(
     pool: &Arc<Pool>,
     schema: Arc<DatabaseSchema>,
     indexes: Arc<BTreeSet<IndexDefinition>>,
+    changes: u64,
 ) -> Result<Snapshot> {
-    let lease = pool.lease()?;
-    lease.connection().execute_batch("BEGIN")?;
-    // The first read establishes the WAL snapshot before any writer can advance it.
-    let revision = revision::current(lease.connection())?;
-    Ok(Snapshot::new(revision, Reader { connection: Mutex::new(lease), schema, indexes }))
+    let mut lease = pool.lease()?;
+    lease.changes = changes;
+    let revision = lease.begin()?;
+    let connection = Arc::new(Mutex::new(lease));
+    let mut leased = pool.leased.lock().map_err(|_| Error::Poisoned)?;
+    leased.retain(|lease| lease.strong_count() > 0);
+    leased.push(Arc::downgrade(&connection));
+    drop(leased);
+    Ok(Snapshot::new(revision, Reader { connection, schema, indexes }))
 }
 
 /// A row copied out of SQLite, decoded once the connection is released.
@@ -151,7 +206,7 @@ impl Reader {
     /// Steps and copies rows while holding the connection; decoding happens after.
     fn rows(&self, table: &TableSchema, sql: &str, params: Vec<SqlValue>, budget: &mut ReadBudget) -> Result<Vec<Raw>> {
         let lease = self.connection.lock().map_err(|_| Error::Poisoned)?;
-        let mut statement = lease.connection().prepare_cached(sql)?;
+        let mut statement = lease.connection()?.prepare_cached(sql)?;
         let mut rows = statement.query(params_from_iter(params))?;
         let mut copied = Vec::new();
         while let Some(row) = rows.next()? {
@@ -177,7 +232,7 @@ impl Reader {
 impl SnapshotReader for Reader {
     fn outcome(&self, operation: &Operation) -> Result<Option<Outcome>> {
         let lease = self.connection.lock().map_err(|_| Error::Poisoned)?;
-        super::write::outcome(lease.connection(), operation)
+        super::write::outcome(lease.connection()?, operation)
     }
 
     fn schema(&self) -> &DatabaseSchema {
