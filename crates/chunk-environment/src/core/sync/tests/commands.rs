@@ -440,7 +440,8 @@ async fn core_queues_a_commands_move_which_the_gateway_sees_on_its_own_topic() {
 async fn core_calls_a_commands_session_method_itself() {
     let arrived = arrived().await;
     assert_eq!(returned(&arrived.gateway.run("say status").await), b"null");
-    assert_eq!(arrived.jvm.methods().0, 1);
+    // The JVM counts the call once core acknowledges its result, which may be after the command returned.
+    until(|| arrived.jvm.methods().0 == 1).await;
     arrived.stop().await;
 }
 
