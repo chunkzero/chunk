@@ -33,6 +33,7 @@ test("reads the apps, profiles and asset declarations chunk build writes", async
     ],
     profiles: { default: { memory_mib: 1024, max_sessions: 16 } },
     assets: { ...assets, packs: { ui: { required: true, prompt: undefined } } },
+    http: {},
   });
 });
 

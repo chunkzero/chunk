@@ -30,6 +30,8 @@ const CLOSE_WAIT: Duration = Duration::from_secs(10);
 const STATUS_FRESH: Duration = Duration::from_secs(5);
 /// HTTP requests the environment answers at once through this gateway.
 const HTTP_REQUESTS: usize = 64;
+/// HTTP requests an environment takes per second through this gateway, with a burst of as many.
+const HTTP_REQUESTS_PER_SECOND: u64 = 100;
 /// Hostnames whose statuses are kept.
 const MAX_STATUSES: usize = 64;
 
@@ -43,6 +45,7 @@ pub(in crate::server) struct Tenant {
     logins: Mutex<Bucket>,
     egress: Arc<Mutex<Bucket>>,
     http: Semaphore,
+    http_rate: Mutex<Bucket>,
     link: Mutex<Option<Arc<Link>>>,
     /// The machines the environment's route lists now.
     machines: watch::Sender<MachineAddresses>,
@@ -64,6 +67,7 @@ impl Tenant {
             logins: Mutex::new(Bucket::new(limits.logins_per_second.into())),
             egress: Bucket::shared(limits.egress_bytes_per_second),
             http: Semaphore::new(HTTP_REQUESTS),
+            http_rate: Mutex::new(Bucket::new(HTTP_REQUESTS_PER_SECOND)),
             link: Mutex::default(),
             machines: watch::Sender::new(route.machines.clone()),
             statuses: tokio::sync::Mutex::default(),
@@ -105,9 +109,10 @@ impl Tenant {
         lock(&self.logins).try_take().then_some(permit)
     }
 
-    /// A place among the environment's HTTP requests, or `None` when it takes no more now.
+    /// A place among the environment's HTTP requests, within their rate, or `None` when it takes no more now.
     pub fn admit_http(&self) -> Option<SemaphorePermit<'_>> {
-        self.http.try_acquire().ok()
+        let permit = self.http.try_acquire().ok()?;
+        lock(&self.http_rate).try_take().then_some(permit)
     }
 
     /// Limits what `stream` sends by the environment's egress rate and a player's.

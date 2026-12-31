@@ -43,7 +43,7 @@ pub struct Config {
 }
 
 impl Config {
-    /// Reads `CHUNK_BIND` (default `0.0.0.0:25565`), `CHUNK_HEALTH_BIND`, `CHUNK_MANAGEMENT_URL`,
+    /// Reads `CHUNK_BIND` (default `0.0.0.0:25565`), `CHUNK_HTTP_BIND`, `CHUNK_HEALTH_BIND`, `CHUNK_MANAGEMENT_URL`,
     /// `CHUNK_GATEWAY_TOKEN`, `CHUNK_GATEWAY_ID` (default `HOSTNAME`), `CHUNK_MAX_CONNECTIONS`,
     /// `CHUNK_CONNECTION_TIMEOUT_SECONDS` (1 to 3600), `CHUNK_TRUSTED_PROXIES` (comma-separated IPs or CIDRs of load
     /// balancers that send PROXY protocol v2 headers), `CHUNK_OFFLINE_LOGINS` (`1` admits unauthenticated players under
@@ -67,6 +67,7 @@ impl Config {
         }
         proxy.offline_logins = optional::<String>("CHUNK_OFFLINE_LOGINS")?.as_deref() == Some("1");
         proxy.share_port = true;
+        proxy.http_bind = optional("CHUNK_HTTP_BIND")?;
         if let Some(seconds) = optional::<u32>("CHUNK_DRAIN_CUTOFF_SECONDS")? {
             proxy.drain_cutoff = Duration::from_secs(seconds.into());
         }
@@ -147,6 +148,13 @@ impl Gateway {
     /// Reports a listener whose address cannot be read.
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
         self.proxy.local_addr()
+    }
+
+    /// The HTTP listener's address, if configured.
+    /// # Errors
+    /// Reports a listener whose address cannot be read.
+    pub fn http_addr(&self) -> io::Result<Option<SocketAddr>> {
+        self.proxy.http_addr()
     }
 
     /// The health listener's address, if configured.

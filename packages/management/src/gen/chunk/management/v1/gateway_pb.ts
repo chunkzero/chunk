@@ -13,7 +13,7 @@ import { file_chunk_management_v1_common } from "./common_pb.ts";
  * Describes the file chunk/management/v1/gateway.proto.
  */
 export const file_chunk_management_v1_gateway: GenFile /*@__PURE__*/ = fileDesc(
-  "CiFjaHVuay9tYW5hZ2VtZW50L3YxL2dhdGV3YXkucHJvdG8SE2NodW5rLm1hbmFnZW1lbnQudjEiKAoSV2F0Y2hSb3V0ZXNSZXF1ZXN0EhIKCmdhdGV3YXlfaWQYASABKAkifQoTV2F0Y2hSb3V0ZXNSZXNwb25zZRIQCghyZXZpc2lvbhgBIAEoBBINCgVyZXNldBgCIAEoCBIqCgZyb3V0ZXMYAyADKAsyGi5jaHVuay5tYW5hZ2VtZW50LnYxLlJvdXRlEhkKEXJlbW92ZWRfaG9zdG5hbWVzGAQgAygJIpMCCgVSb3V0ZRIQCghob3N0bmFtZRgBIAEoCRIWCg5lbnZpcm9ubWVudF9pZBgCIAEoCRIOCgZhc2xlZXAYBCABKAgSPAoNc2xlZXBpbmdfcGluZxgFIAEoDjIlLmNodW5rLm1hbmFnZW1lbnQudjEuU2xlZXBpbmdQaW5nTW9kZRIaChJjYWNoZWRfc3RhdHVzX2pzb24YBiABKAkSFQoNY29yZV9lbmRwb2ludBgHIAEoCRIZChFtYWNoaW5lX2FkZHJlc3NlcxgIIAMoCRISCgpjcmVkZW50aWFsGAkgASgJEjAKBmxpbWl0cxgKIAEoCzIgLmNodW5rLm1hbmFnZW1lbnQudjEuUm91dGVMaW1pdHMingEKC1JvdXRlTGltaXRzEhMKC2Nvbm5lY3Rpb25zGAEgASgNEhYKDmF1dGhlbnRpY2F0aW5nGAIgASgNEhkKEWxvZ2luc19wZXJfc2Vjb25kGAMgASgNEh8KF2VncmVzc19ieXRlc19wZXJfc2Vjb25kGAQgASgEEiYKHnBsYXllcl9lZ3Jlc3NfYnl0ZXNfcGVyX3NlY29uZBgFIAEoBCJWCgtXYWtlUmVxdWVzdBIWCg5lbnZpcm9ubWVudF9pZBgBIAEoCRIvCgZyZWFzb24YAiABKA4yHy5jaHVuay5tYW5hZ2VtZW50LnYxLldha2VSZWFzb24iQQoMV2FrZVJlc3BvbnNlEjEKB291dGNvbWUYASABKA4yIC5jaHVuay5tYW5hZ2VtZW50LnYxLldha2VPdXRjb21lIloKIUdhdGV3YXlTZXJ2aWNlUmVwb3J0U3RhdHVzUmVxdWVzdBI1CghzdGF0dXNlcxgBIAMoCzIjLmNodW5rLm1hbmFnZW1lbnQudjEuSG9zdG5hbWVTdGF0dXMiTwoOSG9zdG5hbWVTdGF0dXMSFgoOZW52aXJvbm1lbnRfaWQYASABKAkSEAoIaG9zdG5hbWUYAiABKAkSEwoLc3RhdHVzX2pzb24YAyABKAkiJAoiR2F0ZXdheVNlcnZpY2VSZXBvcnRTdGF0dXNSZXNwb25zZSpWCgpXYWtlUmVhc29uEhsKF1dBS0VfUkVBU09OX1VOU1BFQ0lGSUVEEAASFQoRV0FLRV9SRUFTT05fTE9HSU4QARIUChBXQUtFX1JFQVNPTl9QSU5HEAIqeAoLV2FrZU91dGNvbWUSHAoYV0FLRV9PVVRDT01FX1VOU1BFQ0lGSUVEEAASFwoTV0FLRV9PVVRDT01FX1dBS0lORxABEhYKEldBS0VfT1VUQ09NRV9BV0FLRRACEhoKFldBS0VfT1VUQ09NRV9USFJPVFRMRUQQBDLCAgoOR2F0ZXdheVNlcnZpY2USYgoLV2F0Y2hSb3V0ZXMSJy5jaHVuay5tYW5hZ2VtZW50LnYxLldhdGNoUm91dGVzUmVxdWVzdBooLmNodW5rLm1hbmFnZW1lbnQudjEuV2F0Y2hSb3V0ZXNSZXNwb25zZTABEksKBFdha2USIC5jaHVuay5tYW5hZ2VtZW50LnYxLldha2VSZXF1ZXN0GiEuY2h1bmsubWFuYWdlbWVudC52MS5XYWtlUmVzcG9uc2USfwoMUmVwb3J0U3RhdHVzEjYuY2h1bmsubWFuYWdlbWVudC52MS5HYXRld2F5U2VydmljZVJlcG9ydFN0YXR1c1JlcXVlc3QaNy5jaHVuay5tYW5hZ2VtZW50LnYxLkdhdGV3YXlTZXJ2aWNlUmVwb3J0U3RhdHVzUmVzcG9uc2ViBnByb3RvMw",
+  "CiFjaHVuay9tYW5hZ2VtZW50L3YxL2dhdGV3YXkucHJvdG8SE2NodW5rLm1hbmFnZW1lbnQudjEiKAoSV2F0Y2hSb3V0ZXNSZXF1ZXN0EhIKCmdhdGV3YXlfaWQYASABKAkifQoTV2F0Y2hSb3V0ZXNSZXNwb25zZRIQCghyZXZpc2lvbhgBIAEoBBINCgVyZXNldBgCIAEoCBIqCgZyb3V0ZXMYAyADKAsyGi5jaHVuay5tYW5hZ2VtZW50LnYxLlJvdXRlEhkKEXJlbW92ZWRfaG9zdG5hbWVzGAQgAygJIsgCCgVSb3V0ZRIQCghob3N0bmFtZRgBIAEoCRIWCg5lbnZpcm9ubWVudF9pZBgCIAEoCRIOCgZhc2xlZXAYBCABKAgSPAoNc2xlZXBpbmdfcGluZxgFIAEoDjIlLmNodW5rLm1hbmFnZW1lbnQudjEuU2xlZXBpbmdQaW5nTW9kZRIaChJjYWNoZWRfc3RhdHVzX2pzb24YBiABKAkSFQoNY29yZV9lbmRwb2ludBgHIAEoCRIZChFtYWNoaW5lX2FkZHJlc3NlcxgIIAMoCRISCgpjcmVkZW50aWFsGAkgASgJEjAKBmxpbWl0cxgKIAEoCzIgLmNodW5rLm1hbmFnZW1lbnQudjEuUm91dGVMaW1pdHMSMwoLaHR0cF9yb3V0ZXMYCyADKAsyHi5jaHVuay5tYW5hZ2VtZW50LnYxLkh0dHBSb3V0ZSI3CglIdHRwUm91dGUSDAoEbmFtZRgBIAEoCRIOCgZtZXRob2QYAiABKAkSDAoEcGF0aBgDIAEoCSKeAQoLUm91dGVMaW1pdHMSEwoLY29ubmVjdGlvbnMYASABKA0SFgoOYXV0aGVudGljYXRpbmcYAiABKA0SGQoRbG9naW5zX3Blcl9zZWNvbmQYAyABKA0SHwoXZWdyZXNzX2J5dGVzX3Blcl9zZWNvbmQYBCABKAQSJgoecGxheWVyX2VncmVzc19ieXRlc19wZXJfc2Vjb25kGAUgASgEIlYKC1dha2VSZXF1ZXN0EhYKDmVudmlyb25tZW50X2lkGAEgASgJEi8KBnJlYXNvbhgCIAEoDjIfLmNodW5rLm1hbmFnZW1lbnQudjEuV2FrZVJlYXNvbiJBCgxXYWtlUmVzcG9uc2USMQoHb3V0Y29tZRgBIAEoDjIgLmNodW5rLm1hbmFnZW1lbnQudjEuV2FrZU91dGNvbWUiWgohR2F0ZXdheVNlcnZpY2VSZXBvcnRTdGF0dXNSZXF1ZXN0EjUKCHN0YXR1c2VzGAEgAygLMiMuY2h1bmsubWFuYWdlbWVudC52MS5Ib3N0bmFtZVN0YXR1cyJPCg5Ib3N0bmFtZVN0YXR1cxIWCg5lbnZpcm9ubWVudF9pZBgBIAEoCRIQCghob3N0bmFtZRgCIAEoCRITCgtzdGF0dXNfanNvbhgDIAEoCSIkCiJHYXRld2F5U2VydmljZVJlcG9ydFN0YXR1c1Jlc3BvbnNlKmwKCldha2VSZWFzb24SGwoXV0FLRV9SRUFTT05fVU5TUEVDSUZJRUQQABIVChFXQUtFX1JFQVNPTl9MT0dJThABEhQKEFdBS0VfUkVBU09OX1BJTkcQAhIUChBXQUtFX1JFQVNPTl9IVFRQEAMqeAoLV2FrZU91dGNvbWUSHAoYV0FLRV9PVVRDT01FX1VOU1BFQ0lGSUVEEAASFwoTV0FLRV9PVVRDT01FX1dBS0lORxABEhYKEldBS0VfT1VUQ09NRV9BV0FLRRACEhoKFldBS0VfT1VUQ09NRV9USFJPVFRMRUQQBDLCAgoOR2F0ZXdheVNlcnZpY2USYgoLV2F0Y2hSb3V0ZXMSJy5jaHVuay5tYW5hZ2VtZW50LnYxLldhdGNoUm91dGVzUmVxdWVzdBooLmNodW5rLm1hbmFnZW1lbnQudjEuV2F0Y2hSb3V0ZXNSZXNwb25zZTABEksKBFdha2USIC5jaHVuay5tYW5hZ2VtZW50LnYxLldha2VSZXF1ZXN0GiEuY2h1bmsubWFuYWdlbWVudC52MS5XYWtlUmVzcG9uc2USfwoMUmVwb3J0U3RhdHVzEjYuY2h1bmsubWFuYWdlbWVudC52MS5HYXRld2F5U2VydmljZVJlcG9ydFN0YXR1c1JlcXVlc3QaNy5jaHVuay5tYW5hZ2VtZW50LnYxLkdhdGV3YXlTZXJ2aWNlUmVwb3J0U3RhdHVzUmVzcG9uc2ViBnByb3RvMw",
   [file_chunk_management_v1_common],
 );
 
@@ -147,6 +147,14 @@ export type Route = Message<"chunk.management.v1.Route"> & {
    * @generated from field: chunk.management.v1.RouteLimits limits = 10;
    */
   limits?: RouteLimits | undefined;
+
+  /**
+   * The HTTP routes of the release the environment should serve. Without core,
+   * gateways wake it only for requests one of these answers.
+   *
+   * @generated from field: repeated chunk.management.v1.HttpRoute http_routes = 11;
+   */
+  httpRoutes: HttpRoute[];
 };
 
 /**
@@ -154,6 +162,36 @@ export type Route = Message<"chunk.management.v1.Route"> & {
  * Use `create(RouteSchema)` to create a new message.
  */
 export const RouteSchema: GenMessage<Route> /*@__PURE__*/ = messageDesc(file_chunk_management_v1_gateway, 2);
+
+/**
+ * @generated from message chunk.management.v1.HttpRoute
+ */
+export type HttpRoute = Message<"chunk.management.v1.HttpRoute"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * An uppercase HTTP method.
+   *
+   * @generated from field: string method = 2;
+   */
+  method: string;
+
+  /**
+   * Segments that begin with `:` match any one segment.
+   *
+   * @generated from field: string path = 3;
+   */
+  path: string;
+};
+
+/**
+ * Describes the message chunk.management.v1.HttpRoute.
+ * Use `create(HttpRouteSchema)` to create a new message.
+ */
+export const HttpRouteSchema: GenMessage<HttpRoute> /*@__PURE__*/ = messageDesc(file_chunk_management_v1_gateway, 3);
 
 /**
  * What one environment may use of a gateway. A zero field uses the gateway's
@@ -202,7 +240,7 @@ export type RouteLimits = Message<"chunk.management.v1.RouteLimits"> & {
  */
 export const RouteLimitsSchema: GenMessage<RouteLimits> /*@__PURE__*/ = messageDesc(
   file_chunk_management_v1_gateway,
-  3,
+  4,
 );
 
 /**
@@ -226,7 +264,7 @@ export type WakeRequest = Message<"chunk.management.v1.WakeRequest"> & {
  */
 export const WakeRequestSchema: GenMessage<WakeRequest> /*@__PURE__*/ = messageDesc(
   file_chunk_management_v1_gateway,
-  4,
+  5,
 );
 
 /**
@@ -245,7 +283,7 @@ export type WakeResponse = Message<"chunk.management.v1.WakeResponse"> & {
  */
 export const WakeResponseSchema: GenMessage<WakeResponse> /*@__PURE__*/ = messageDesc(
   file_chunk_management_v1_gateway,
-  5,
+  6,
 );
 
 /**
@@ -263,7 +301,7 @@ export type GatewayServiceReportStatusRequest = Message<"chunk.management.v1.Gat
  * Use `create(GatewayServiceReportStatusRequestSchema)` to create a new message.
  */
 export const GatewayServiceReportStatusRequestSchema: GenMessage<GatewayServiceReportStatusRequest> /*@__PURE__*/ =
-  messageDesc(file_chunk_management_v1_gateway, 6);
+  messageDesc(file_chunk_management_v1_gateway, 7);
 
 /**
  * @generated from message chunk.management.v1.HostnameStatus
@@ -296,7 +334,7 @@ export type HostnameStatus = Message<"chunk.management.v1.HostnameStatus"> & {
  */
 export const HostnameStatusSchema: GenMessage<HostnameStatus> /*@__PURE__*/ = messageDesc(
   file_chunk_management_v1_gateway,
-  7,
+  8,
 );
 
 /**
@@ -309,7 +347,7 @@ export type GatewayServiceReportStatusResponse = Message<"chunk.management.v1.Ga
  * Use `create(GatewayServiceReportStatusResponseSchema)` to create a new message.
  */
 export const GatewayServiceReportStatusResponseSchema: GenMessage<GatewayServiceReportStatusResponse> /*@__PURE__*/ =
-  messageDesc(file_chunk_management_v1_gateway, 8);
+  messageDesc(file_chunk_management_v1_gateway, 9);
 
 /**
  * @generated from enum chunk.management.v1.WakeReason
@@ -331,6 +369,13 @@ export enum WakeReason {
    * @generated from enum value: WAKE_REASON_PING = 2;
    */
   PING = 2,
+
+  /**
+   * An HTTP request one of the environment's routes answers.
+   *
+   * @generated from enum value: WAKE_REASON_HTTP = 3;
+   */
+  HTTP = 3,
 }
 
 /**
@@ -398,7 +443,8 @@ export const GatewayService: GenService<{
   };
   /**
    * Asks for a sleeping environment to wake for a login the gateway has
-   * authenticated with Mojang, or for a ping when its ping mode is WAKE.
+   * authenticated with Mojang, for an HTTP request one of its routes answers,
+   * or for a ping when its ping mode is WAKE.
    * Concurrent wakes of one environment from any gateway share one provider
    * start, and wakes are rate-limited per environment. An accepted wake
    * (WAKING or AWAKE) advances the environment's desired-state revision,

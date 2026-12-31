@@ -28,6 +28,7 @@ import { deploymentService } from "./deployments/service.ts";
 import type { Deps } from "./deps.ts";
 import { domainService } from "./domains/service.ts";
 import { environmentService } from "./environments/service.ts";
+import { servesHttp } from "./gateway/routes.ts";
 import { gatewayService } from "./gateway/service.ts";
 import { AssetService } from "./gen/chunk/management/v1/assets_pb.ts";
 import { AuthService } from "./gen/chunk/management/v1/auth_pb.ts";
@@ -74,7 +75,8 @@ export interface Server {
 
 /**
  * Serves chunk.management.v1 over Connect, gRPC-Web and gRPC, plus plain HTTP. A request is answered by the first of:
- * the RPC its path names, `/healthz`, the release store's URLs, asset blobs and packs (`/blobs/`, `/packs/`),
+ * the RPC its path names, `/healthz`, `/certificates/check` (whether an HTTPS proxy should obtain a certificate for
+ * the hostname in `domain`), the release store's URLs, asset blobs and packs (`/blobs/`, `/packs/`),
  * `options.routes`, then the dashboard. So an install's routes can't shadow an RPC, a release URL or an asset URL, and
  * every path they don't answer falls through to the dashboard.
  */
@@ -131,7 +133,7 @@ export function createHandler(
   }
 
   return async (request, server) => {
-    const { pathname } = new URL(request.url);
+    const { pathname, searchParams } = new URL(request.url);
     const rpc = rpcs.get(pathname);
     if (rpc) {
       // Bun closes connections idle for 10 seconds, which would cut quiet streams between keepalives.
@@ -139,6 +141,10 @@ export function createHandler(
       return serveRpc(rpc, request);
     }
     if (pathname === "/healthz") return new Response("ok\n");
+    if (pathname === "/certificates/check") {
+      const hostname = searchParams.get("domain")?.toLowerCase() ?? "";
+      return new Response(null, { status: (await servesHttp(deps.db, hostname)) ? 200 : 404 });
+    }
     return (
       (await deps.releases.fetch?.(request)) ??
       (await assets(request)) ??

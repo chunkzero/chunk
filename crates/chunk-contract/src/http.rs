@@ -30,6 +30,14 @@ impl HttpMethod {
             Self::Options => "OPTIONS",
         }
     }
+
+    /// The method `name` names, in uppercase.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        [Self::Get, Self::Post, Self::Put, Self::Patch, Self::Delete, Self::Options]
+            .into_iter()
+            .find(|method| method.as_str() == name)
+    }
 }
 
 /// An HTTP endpoint of the environment. A path segment that begins with `:` matches any one segment and names it.

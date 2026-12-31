@@ -91,6 +91,8 @@ services:
       # Stable across restarts, so cores keep recognizing the gateway that holds their players.
       CHUNK_GATEWAY_ID: gateway-a
       CHUNK_BIND: 0.0.0.0:25565
+      # Environments' HTTP routes, which only the https service publishes.
+      CHUNK_HTTP_BIND: 0.0.0.0:25580
       CHUNK_HEALTH_BIND: 127.0.0.1:8081
     healthcheck:
       test: [CMD, /usr/local/bin/chunk-gateway, ready]
@@ -133,12 +135,48 @@ services:
       - backups:/backups
     networks: [chunk]
 
-  # Serves management at https://CHUNK_DOMAIN with a certificate it obtains and renews itself.
+  # Serves management at https://CHUNK_DOMAIN and environments' HTTP routes at their own hostnames, with certificates it
+  # obtains and renews itself. Management names the hostnames that get one.
   https:
     image: docker.io/library/caddy:2
     profiles: [https]
     restart: unless-stopped
-    command: [caddy, reverse-proxy, --from, "${CHUNK_DOMAIN:-localhost}", --to, "management:8080"]
+    command:
+      - sh
+      - -c
+      - |
+        exec caddy run --adapter caddyfile --config - <<'END'
+        {
+          on_demand_tls {
+            ask http://management:8080/certificates/check
+          }
+          # Requests may carry signatures and personal data.
+          log {
+            format filter {
+              wrap console
+              fields {
+                request>uri delete
+                request>headers delete
+                request>remote_ip delete
+                request>client_ip delete
+              }
+            }
+          }
+        }
+        ${CHUNK_DOMAIN:-localhost} {
+          reverse_proxy management:8080
+        }
+        https:// {
+          tls {
+            on_demand
+          }
+          reverse_proxy player-port:25580 {
+            transport http {
+              keepalive 20s
+            }
+          }
+        }
+        END
     ports:
       - 80:80
       - 443:443

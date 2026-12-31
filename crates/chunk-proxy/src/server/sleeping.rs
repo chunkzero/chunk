@@ -39,7 +39,12 @@ mod tests {
             "players": { "max": 20, "online": 3, "sample": [{ "name": "Alex", "id": "0" }] },
             "description": { "text": "Lobby" },
         });
-        let sleeping = Sleeping { asleep: true, wake_on_ping: false, status: Some(reported.to_string().into()) };
+        let sleeping = Sleeping {
+            asleep: true,
+            wake_on_ping: false,
+            status: Some(reported.to_string().into()),
+            ..Sleeping::default()
+        };
         let shown = answered(&sleeping);
         assert_eq!(shown["players"], json!({ "max": 20, "online": 0 }));
         assert_eq!(shown["description"], reported["description"]);

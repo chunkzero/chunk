@@ -3,6 +3,7 @@
 
 use std::{convert::Infallible, io, sync::Arc, time::Duration};
 
+use chunk_contract::{HttpMatch, match_http};
 use chunk_proto::sync::v1::{HttpArguments, HttpHeader, HttpResult};
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::{
@@ -20,6 +21,7 @@ use tokio::{
 };
 
 use super::{Shared, queued};
+use crate::WakeReason;
 
 /// Connections at once; the others wait to be accepted.
 const MAX_CONNECTIONS: usize = 256;
@@ -29,8 +31,8 @@ const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
 /// The largest request body, as core takes it.
 const BODY_BYTES: usize = 128 * 1024;
 const BODY_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long a request waits for its environment's link to core.
-const LINK_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a request waits for its environment to wake and link to this gateway.
+const WAKE_TIMEOUT: Duration = Duration::from_secs(60);
 /// Headers that frame a response, which are the gateway's to write.
 const FRAMING: [HeaderName; 5] =
     [header::CONNECTION, header::CONTENT_LENGTH, header::TRANSFER_ENCODING, header::TRAILER, header::UPGRADE];
@@ -102,6 +104,14 @@ async fn answer(request: Request<Incoming>, shared: &Shared) -> Result<HttpResul
         None => head.headers.get(header::HOST).and_then(|host| host.to_str().ok()).ok_or(StatusCode::BAD_REQUEST)?,
     };
     let route = shared.tenants.resolve(host).ok_or(StatusCode::NOT_FOUND)?;
+    if route.core.is_none() {
+        // Core would refuse the rest, so they don't wake it.
+        match match_http(&route.sleeping.http, head.method.as_str(), head.uri.path()) {
+            HttpMatch::Route { .. } => {}
+            HttpMatch::Methods(_) => return Err(StatusCode::METHOD_NOT_ALLOWED),
+            HttpMatch::None => return Err(StatusCode::NOT_FOUND),
+        }
+    }
     let body =
         timeout(BODY_TIMEOUT, Limited::new(body, BODY_BYTES).collect())
             .await
@@ -126,7 +136,7 @@ async fn answer(request: Request<Incoming>, shared: &Shared) -> Result<HttpResul
         tracing::debug!(%error, environment = %tenant.environment, "HTTP request failed");
         StatusCode::SERVICE_UNAVAILABLE
     };
-    let current = timeout(LINK_TIMEOUT, tenant.current(tenants, None))
+    let current = timeout(WAKE_TIMEOUT, tenant.current(tenants, Some(WakeReason::Http)))
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
         .map_err(unavailable)?
