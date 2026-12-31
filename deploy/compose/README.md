@@ -18,24 +18,30 @@ each environment's machines itself, through the engine's socket, on the `chunk` 
 
 ## Running
 
-You need Docker or Podman with a compose provider (`podman compose` runs `docker-compose` or `podman-compose` from the
-`PATH`). For rootless Podman, enable its socket: `systemctl --user enable --now podman.socket`.
-
-In this directory, create `.env` and start the stack:
+You need Linux with Docker and its Compose plugin, or Podman with `docker-compose` as its compose provider. For rootless
+Podman, enable its socket: `systemctl --user enable --now podman.socket`. Then
+[install the CLI](../../docs/distribution.md#install) on that machine and run:
 
 ```sh
-cp .env.example .env && chmod 600 .env  # then fill in the version, the secrets and the engine socket
-docker compose up -d                    # or: podman compose up -d
+chunk server install --domain chunk.example.com
 ```
 
-Keep `.env` for the life of the install: `CHUNK_SECRET_KEY` encrypts stored secrets. [`.env.example`](.env.example) also
-lists the optional settings, such as the player port, the gateway domain, and where management is published. The `chunk`
-network has a fixed name, so one engine runs one install.
+Point `chunk.example.com` and `*.chunk.example.com` at the machine: the dashboard and API are served at the domain over
+HTTPS, and environments get their hostnames below it. Without `--domain`, only the machine itself can use the install,
+which is enough to try chunk.
+
+The command writes `compose.yaml` and `.env`, with fresh secrets, to `~/.local/share/chunk/server` or `--directory`,
+downloads the images of the CLI's own version, and starts everything. Keep `.env` for the life of the install:
+`CHUNK_SECRET_KEY` encrypts stored secrets. [`.env.example`](.env.example) describes every setting. Change them there,
+then run `docker compose up -d` in that directory. The `chunk` network has a fixed name, so one engine runs one install.
+
+To manage the files yourself instead, copy this directory, fill in `.env` from `.env.example`, and run
+`docker compose up -d`.
 
 Every [release](https://github.com/chunkzero/chunk/releases), nightlies included, publishes its images for x64 and ARM
 to `ghcr.io/chunkzero` under its version. To run a checkout instead, build them from the repository root with
-`just image && just gateway-image && just management-image && just jvm-image`, and set `CHUNK_IMAGE_REGISTRY=localhost`
-and `CHUNK_VERSION` to the workspace version in `Cargo.toml`.
+`just image && just gateway-image && just management-image && just jvm-image`, then run its own CLI's
+`chunk server install --image-registry localhost`.
 
 Other management settings go in a `compose.override.yaml` next to `compose.yaml`, which Compose reads automatically. For
 example, to let idle environments sleep until a player logs in:
@@ -49,6 +55,26 @@ services:
 
 An S3-compatible bucket for release archives (the `CHUNK_RELEASE_STORE_*` variables) and log storage (the
 `CHUNK_LOG_STORE_*` variables) are added the same way.
+
+## Upgrading
+
+Update the CLI, then run:
+
+```sh
+chunk server upgrade
+```
+
+It downloads the new images, dumps the database to `before-<version>.dump` in the [backups](#backups), and replaces
+management, which migrates the database. Management then replaces the [cell](#cells) and the function runner. Games keep
+running on their JVMs, but their backends pause for a second or two. After management, the command starts the new
+version's gateway beside the old one, on the same port. New players join through the new gateway. The old one keeps its
+players until they next move between sessions, then sends their client to the new one, where they arrive in the session
+they were moving to. After 12 hours it warns whoever is left and sends them over too, then exits.
+
+`chunk server upgrade --now` moves everyone at once. A second upgrade while players are still on the old gateway needs
+it, since only two gateways fit. If an upgrade fails partway, run it again: it continues where it stopped. Upgrades only
+go forward, because the database can't be migrated back. Don't change `CHUNK_VERSION` by hand: `docker compose up -d`
+would then replace the gateway and disconnect its players.
 
 ## Cells
 
@@ -65,13 +91,10 @@ release takes room until its players have left. `docker compose up -d` then rest
 with the new limits.
 
 Without log storage that volume is the only copy of every environment's data, and environments never leave the cell.
-Changing `CHUNK_VERSION` then doesn't replace the cell on its own: once no environment is awake, remove the cell's
-container, but not its volume (`docker rm -f chunk-cell-...`), and management creates it again on the new image with the
-same volume. With log storage, changing the version drains the cell: management creates a cell on the new image,
-sleeping environments move to it at once, awake ones at their next sleep, and an hour later (`CHUNK_CELL_DRAIN_SECONDS`)
-the rest are restarted there; then the old cell and its volume are removed. Its local copies also make room for
-themselves: when the cores' data passes 90% of `CHUNK_CELL_DISK_MIB` (32 GiB), the least recently used sleepers' copies
-are dropped and restored from the bucket at their next wake.
+With log storage, a cell drained on the dashboard moves its environments to another one: sleeping ones at once, awake
+ones at their next sleep, and the rest after an hour (`CHUNK_CELL_DRAIN_SECONDS`), by restarting them. Its local copies
+also make room for themselves: when the cores' data passes 90% of `CHUNK_CELL_DISK_MIB` (32 GiB), the least recently
+used sleepers' copies are dropped and restored from the bucket at their next wake.
 
 The dashboard's Machines page shows the cell, its cores and its CPU, memory and disk over time, and can drain it.
 
@@ -82,10 +105,11 @@ The [`chunk` CLI](../../crates/chunk-cli/README.md) logs in through it. Scripts 
 over Connect JSON with the operator token as a bearer token.
 
 To use chunk from another machine, management needs a public URL: the CLI uploads releases to it, and players download
-resource packs from it. Point a domain at the host, set these in `.env`, and run `docker compose up -d`:
+resource packs from it. `chunk server install --domain` sets one up. To add one later, point it at the host, set these
+in `.env`, and run `docker compose up -d`:
 
 ```sh
-COMPOSE_PROFILES=https
+COMPOSE_PROFILES=gateway-a,https  # keep the gateway it names
 CHUNK_DOMAIN=chunk.example.com
 CHUNK_PUBLIC_URL=https://chunk.example.com
 ```
@@ -170,7 +194,7 @@ Once management reports them gone, stop it so it starts nothing new, remove anyt
 left behind, the cell and the function runner, and take the stack down:
 
 ```sh
-cd deploy/compose  # from the repository root
+cd ~/.local/share/chunk/server  # or the install's --directory
 environments="ENVIRONMENT_ID ..."  # the IDs you noted
 docker compose stop
 for environment in $environments; do
