@@ -491,6 +491,10 @@ impl<'a> Session<'a> {
         let versions = self.live.drain(..).map(|live| live.version).chain(stopping);
         unreleased.extend(versions.map(|version| version.deployment));
         if let Some(backend) = self.shared.backend() {
+            // Scheduled again once the next run makes its first release current.
+            if let Err(error) = backend.schedule_crons(None).await {
+                tracing::warn!(%error, "crons still scheduled");
+            }
             for deployment in unreleased {
                 release_before_exit(&backend, &deployment).await;
             }

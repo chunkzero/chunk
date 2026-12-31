@@ -69,6 +69,9 @@ pub struct Contracts {
     pub env: crate::EnvManifest,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub migrations: Vec<crate::Migration>,
+    /// The environment's crons, by name. Each runs the action at [`crate::cron_function`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub crons: BTreeMap<String, crate::CronSchedule>,
 }
 
 impl Deployment {
@@ -119,6 +122,12 @@ impl Deployment {
                     return Err("function path collides with namespace");
                 }
             }
+        }
+        if contracts.crons.len() > crate::crons::MAX_CRONS {
+            return Err("too many crons");
+        }
+        for (name, schedule) in &contracts.crons {
+            schedule.validate(name, self.functions.get(&crate::cron_function(name)))?;
         }
         if let Some(destinations) = &contracts.destinations {
             destinations.validate()?;

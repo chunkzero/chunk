@@ -235,3 +235,60 @@ fn expired_finished_jobs_free_scheduling_capacity() {
     store.commit_with_jobs(commit("late", expected, vec![]), late()).unwrap();
     assert_eq!(store.jobs().unwrap().records.iter().map(|job| job.id.as_str()).collect::<Vec<_>>(), ["late"]);
 }
+
+#[test]
+fn crons_follow_the_current_deployment_and_become_pending_again_after_every_run() {
+    let deployment = |id: &str, crons: serde_json::Value| {
+        let mut deployment = target();
+        deployment.id = id.into();
+        let mut work = deployment.functions["work"].clone();
+        work.arguments = Schema::Object { fields: [].into() };
+        for name in crons.as_object().unwrap().keys() {
+            let function = chunk_contract::Function { export: format!("cron_{name}"), ..work.clone() };
+            deployment.functions.insert(chunk_contract::cron_function(name), function);
+        }
+        deployment.contracts.crons = serde_json::from_value(crons).unwrap();
+        deployment
+    };
+    let set =
+        |store: &mut SqliteStore, id: &str| store.job_command(JobCommand::SetCrons { deployment: Some(id.into()) });
+    let find = |jobs: &crate::Jobs, id: &str| jobs.records.iter().find(|job| job.id == id).unwrap().clone();
+    let claim = |store: &mut SqliteStore, job: &crate::Job| {
+        let command = JobCommand::Claim { id: job.id.clone(), attempt: job.attempt, now: job.due_at };
+        find(&store.job_command(command).unwrap(), &job.id)
+    };
+    let (directory, mut store) = open();
+    let yearly = json!({"expression":"0 0 1 1 *"});
+    store.retain_deployment(&deployment("v1", json!({"kept": yearly, "changed": yearly, "removed": yearly}))).unwrap();
+    store.retain_deployment(&deployment("v2", json!({"kept": yearly, "changed": {"minutes": 1}}))).unwrap();
+    let first = set(&mut store, "v1").unwrap();
+    assert_eq!(first.records.len(), 3);
+    assert_eq!(first.wake.due_at, Some(find(&first, "cron/kept").due_at));
+    assert_eq!(set(&mut store, "v1").unwrap().wake.generation, first.wake.generation);
+
+    // The new deployment takes over a running cron without starting it again.
+    let running = claim(&mut store, &find(&first, "cron/kept"));
+    let second = set(&mut store, "v2").unwrap();
+    let kept = find(&second, "cron/kept");
+    assert_eq!((kept.state, kept.deployment.as_str(), kept.attempt), (JobState::Running, "v2", 1));
+    assert_eq!(kept.invocation_id(), running.invocation_id());
+    assert!(find(&second, "cron/changed").due_at < find(&first, "cron/changed").due_at);
+    assert_eq!(find(&second, "cron/removed").state, JobState::Cancelled);
+    let finish = JobCommand::Finish { id: "cron/kept".into(), attempt: 1, state: JobState::Failed, result: None };
+    let kept = find(&store.job_command(finish).unwrap(), "cron/kept");
+    assert_eq!((kept.state, kept.attempt), (JobState::Pending, 2));
+
+    // An interrupted run isn't repeated, and a cron that comes back continues its attempts.
+    claim(&mut store, &kept);
+    drop(store);
+    let mut store = SqliteStore::open(directory.path().join("data.db"), "local").unwrap();
+    let kept = find(&store.job_command(JobCommand::Recover).unwrap(), "cron/kept");
+    assert_eq!((kept.state, kept.attempt), (JobState::Pending, 3));
+    let removed = find(&set(&mut store, "v1").unwrap(), "cron/removed");
+    assert_eq!((removed.state, removed.attempt), (JobState::Pending, 2));
+    let cleared = store.job_command(JobCommand::SetCrons { deployment: None }).unwrap();
+    assert!(cleared.records.iter().all(|job| job.state == JobState::Cancelled));
+    assert_eq!(cleared.wake.due_at, None);
+    store.job_command(JobCommand::CancelDeployment { deployment: "v2".into() }).unwrap();
+    assert!(set(&mut store, "v2").is_err());
+}

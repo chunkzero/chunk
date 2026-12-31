@@ -498,3 +498,19 @@ defineMigration("0003_title", {
     back: (): {} | { extra: number } => ({}),
   },
 });
+
+import { cron, defineCrons } from "../src/index.ts";
+
+defineCrons({
+  often: cron.every({ minutes: 5 }, (ctx) => ctx.sleep(1)),
+  hourly: cron.every({ hours: 1 }, () => {}),
+  nightly: cron.daily({ hour: 4, minute: 30 }, (ctx) => {
+    // @ts-expect-error crons reach the database through runQuery and runMutation
+    void ctx.db;
+  }),
+  weekly: cron("0 0 * * 1", () => {}),
+  // @ts-expect-error an interval is either minutes or hours
+  both: cron.every({ minutes: 5, hours: 1 }, () => {}),
+  // @ts-expect-error crons are created with cron()
+  bare: () => {},
+});

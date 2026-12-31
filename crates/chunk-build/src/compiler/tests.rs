@@ -345,3 +345,65 @@ fn check_editor(project: &Path) {
 }
 
 mod authoring;
+
+/// Compiles a project whose backend is `files`, by path under `server/`, into `output`.
+fn compile_files(files: &[(&str, &str)], output: &Path) -> io::Result<()> {
+    let project = tempfile::tempdir().unwrap();
+    let schema = ("schema/index.ts", "import {defineSchema} from '#chunk/schema'; export default defineSchema({});");
+    for (name, source) in files.iter().chain([&schema]) {
+        let path = project.path().join("server").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
+    }
+    compile(project.path(), output)
+}
+
+#[test]
+fn crons_compile_into_scheduled_actions() {
+    let output = tempfile::tempdir().unwrap();
+    let crons = "import {cron,defineCrons} from '#chunk'; import {shared} from './more.ts'; export default defineCrons({ \
+                 ...shared, often: cron.every({minutes:5}, (ctx) => ctx.sleep(7)), \
+                 nightly: cron.daily({hour:4}, () => { throw new Error('nightly broke'); }) });";
+    let more = "import {cron} from '#chunk'; export const shared = { weekly: cron('0 0 * * 1', () => {}) };";
+    compile_files(&[("crons.ts", crons), ("more.ts", more)], output.path()).unwrap();
+    let contract: BackendMetadata =
+        serde_json::from_slice(&fs::read(output.path().join("contract.json")).unwrap()).unwrap();
+    assert_eq!(
+        serde_json::to_value(&contract.contracts.crons).unwrap(),
+        json!({"weekly":{"expression":"0 0 * * 1"},"often":{"minutes":5},"nightly":{"expression":"0 4 * * *"}})
+    );
+    let run = |name: &str| {
+        let export = &contract.functions[&chunk_contract::cron_function(name)].export;
+        guest::invoke(output.path(), export, &json!({}), |op, request| match op {
+            "invocation" => Some(json!("job")),
+            "sleep" => {
+                assert_eq!(request, json!({"milliseconds": 7}));
+                Some(Value::Null)
+            }
+            _ => None,
+        })
+    };
+    assert_eq!(run("often").unwrap(), Value::Null);
+    assert!(format!("{:?}", run("nightly").unwrap_err()).contains("nightly broke"));
+}
+
+#[test]
+fn misplaced_and_invalid_crons_fail_the_build() {
+    let output = tempfile::tempdir().unwrap();
+    let error = |name: &str, body: &str| {
+        let source = format!("import {{cron,defineCrons}} from '#chunk'; {body}");
+        compile_files(&[(name, &source)], output.path()).unwrap_err().to_string()
+    };
+    for (name, body, expected) in [
+        (
+            "crons.ts",
+            "export default defineCrons({ bad: cron('0 0 30 2 *', () => {}) });",
+            "cron expression never runs",
+        ),
+        ("crons.ts", "export const job = cron('0 0 * * *', () => {});", "must default-export defineCrons"),
+        ("jobs.ts", "export default defineCrons({});", "defineCrons belongs in server/crons.ts: shared/jobs"),
+    ] {
+        let error = error(name, body);
+        assert!(error.contains(expected), "{error}");
+    }
+}

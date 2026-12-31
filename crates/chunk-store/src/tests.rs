@@ -70,8 +70,8 @@ pub(crate) fn target() -> Deployment {
     }
 }
 /// A pending job due at 10 that runs `work` for alice.
-pub(crate) fn job(id: &str) -> Job {
-    Job {
+pub(crate) fn job(id: &str) -> Box<Job> {
+    Box::new(Job {
         id: id.into(),
         deployment: "v1".into(),
         function: "work".into(),
@@ -81,7 +81,8 @@ pub(crate) fn job(id: &str) -> Job {
         attempt: 1,
         state: JobState::Pending,
         result: None,
-    }
+        cron: None,
+    })
 }
 
 pub(crate) fn commit(id: &str, revision: u64, writes: Vec<Write>) -> Commit {

@@ -14,6 +14,8 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
+/// The namespace of `server/crons.ts`.
+const CRONS: &str = "shared/crons";
 const ENTRY: &str = "\0chunk-entry";
 /// The SDK's typed ABI module, which scriptc compiles beside the bundle rather than Rolldown inlining it.
 pub(super) const BRIDGE: &str = "./bridge.ts";
@@ -269,6 +271,13 @@ fn entry_source(
     let mut descriptors = super::descriptors::Descriptors::new(sdk, &mut source)?;
     writeln!(
         source,
+        "import {{ isCrons, cronHandlers, cronFunctions, cronSchedules }} from {};",
+        quote(sdk.join("crons.ts").to_string_lossy())
+    )
+    .map_err(error)?;
+    let mut crons = None;
+    writeln!(
+        source,
         "import {{isApp,isScope,appConfigurations,appDestinations}} from {};",
         quote(sdk.join("apps.ts").to_string_lossy())
     )
@@ -297,6 +306,21 @@ fn entry_source(
         }
         let key = entry.path.to_string_lossy();
         let module = modules.get(key.as_ref()).ok_or_else(|| error(format!("missing module exports: {key}")))?;
+        let default = module.iter().any(|exported| exported == "default");
+        if entry.namespace == CRONS {
+            if !default {
+                return Err(error("server/crons.ts must default-export defineCrons({...})"));
+            }
+            writeln!(source, "if(!isCrons(m{index}.default)) throw new Error('server/crons.ts must default-export defineCrons({{...}})');\nObject.assign(functions, cronHandlers(m{index}.default));").map_err(error)?;
+            crons = Some(index);
+        } else if default {
+            writeln!(
+                source,
+                "if(isCrons(m{index}.default)) throw new Error({});",
+                quote(format!("defineCrons belongs in server/crons.ts: {}", entry.namespace))
+            )
+            .map_err(error)?;
+        }
         let mut exports = module.clone();
         exports.sort();
         for exported in exports {
@@ -318,8 +342,11 @@ fn entry_source(
     domains.bindings(&mut source)?;
     let domain_metadata = domains.metadata()?;
     let super::descriptors::Metadata { functions, methods, destinations, configurations } = descriptors.metadata();
+    let (cron_functions, cron_schedules) = crons.map_or_else(Default::default, |index| {
+        (format!("...cronFunctions(m{index}.default),"), format!(",crons:cronSchedules(m{index}.default)"))
+    });
     writeln!(source, "const destinationEntries = [{destinations}];").map_err(error)?;
-    write!(source, "function contract() {{ const methods = [{methods}]; const configurations = [{configurations}]; return {{contract_version:{},tables:schema.contract,functions:Object.fromEntries([{functions}]){domain_metadata},...(destinationEntries.length ? {{destinations:{{version:1,entries:Object.fromEntries(destinationEntries)}}}} : {{}}),...(methods.length ? {{session_methods:{{version:1,methods}}}} : {{}}),...(configurations.length ? {{session_configurations:{{version:1,configurations}}}} : {{}})}}; }}", chunk_contract::CONTRACT_VERSION).map_err(error)?;
+    write!(source, "function contract() {{ const methods = [{methods}]; const configurations = [{configurations}]; return {{contract_version:{},tables:schema.contract,functions:Object.fromEntries([{cron_functions}{functions}]){domain_metadata}{cron_schedules},...(destinationEntries.length ? {{destinations:{{version:1,entries:Object.fromEntries(destinationEntries)}}}} : {{}}),...(methods.length ? {{session_methods:{{version:1,methods}}}} : {{}}),...(configurations.length ? {{session_configurations:{{version:1,configurations}}}} : {{}})}}; }}", chunk_contract::CONTRACT_VERSION).map_err(error)?;
     Ok(source)
 }
 

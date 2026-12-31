@@ -55,6 +55,38 @@ impl Scheduled {
         let caller: serde_json::Value = serde_json::from_str(caller.as_str())?;
         self.snapshot.records.iter().find(|job| job.id == id && job.caller == caller).cloned().ok_or(Error::Unknown)
     }
+
+    /// The command that records an action that ended, with its job and error when a cron's failed: nothing else reports
+    /// that, since the job goes on to its next run.
+    fn finished(&self) -> Option<(JobCommand, Option<(String, String)>)> {
+        let records = &self.snapshot.records;
+        self.active.iter().find_map(|(id, (attempt, handle))| {
+            let ActionStatus::Finished(outcome) = handle.status() else {
+                return None;
+            };
+            let failure = outcome
+                .as_ref()
+                .err()
+                .filter(|_| records.iter().any(|job| &job.id == id && job.cron.is_some()))
+                .map(|error| (id.clone(), error.to_string()));
+            let (state, result) = match outcome {
+                Ok(json) if json.len() <= 64 * 1024 => (JobState::Succeeded, serde_json::from_str(&json).ok()),
+                Ok(_) | Err(Error::Contract | Error::Json(_)) => (JobState::Failed, None),
+                Err(Error::Execution(error))
+                    if matches!(
+                        error.as_ref(),
+                        crate::engine::ExecutionError::Thrown(_)
+                            | crate::engine::ExecutionError::Invalid(_)
+                            | crate::engine::ExecutionError::UnknownDeployment
+                    ) =>
+                {
+                    (JobState::Failed, None)
+                }
+                Err(_) => (JobState::Unknown, None),
+            };
+            Some((JobCommand::Finish { id: id.clone(), attempt: *attempt, state, result }, failure))
+        })
+    }
 }
 
 fn now() -> i64 {
@@ -91,7 +123,7 @@ impl Actor {
                         {
                             return Err(Error::Contract);
                         }
-                        JobIntent::Schedule(Job {
+                        JobIntent::Schedule(Box::new(Job {
                             id: id.ok_or(Error::Invalid("missing job identity"))?,
                             deployment: call.deployment.as_str().into(),
                             function: target.function,
@@ -101,7 +133,8 @@ impl Actor {
                             attempt: 1,
                             state: JobState::Pending,
                             result: None,
-                        })
+                            cron: None,
+                        }))
                     }
                     ScheduleIntent::Cancel { id } => JobIntent::Cancel { id, caller: caller.clone() },
                     ScheduleIntent::Retry { id, at, acknowledge_possible_effects } => {
@@ -180,29 +213,12 @@ impl Actor {
         {
             return;
         }
-        let finished = self.scheduled.active.iter().find_map(|(id, (attempt, handle))| {
-            let ActionStatus::Finished(outcome) = handle.status() else {
-                return None;
-            };
-            let (state, result) = match outcome {
-                Ok(json) if json.len() <= 64 * 1024 => (JobState::Succeeded, serde_json::from_str(&json).ok()),
-                Ok(_) | Err(Error::Contract | Error::Json(_)) => (JobState::Failed, None),
-                Err(Error::Execution(error))
-                    if matches!(
-                        error.as_ref(),
-                        crate::engine::ExecutionError::Thrown(_)
-                            | crate::engine::ExecutionError::Invalid(_)
-                            | crate::engine::ExecutionError::UnknownDeployment
-                    ) =>
-                {
-                    (JobState::Failed, None)
-                }
-                Err(_) => (JobState::Unknown, None),
-            };
-            Some(JobCommand::Finish { id: id.clone(), attempt: *attempt, state, result })
-        });
-        if let Some(command) = finished {
-            self.send_scheduling(command);
+        if let Some((command, failure)) = self.scheduled.finished() {
+            if self.send_scheduling(command)
+                && let Some((job, message)) = failure
+            {
+                console!("error", job, message);
+            }
             return;
         }
         if let Some(job) = self.scheduled.ready.front().cloned() {

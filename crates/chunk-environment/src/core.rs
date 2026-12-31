@@ -88,6 +88,8 @@ pub struct Core {
     runner: Option<Arc<runner::RunnerHost>>,
     /// Settles what an earlier core launched through `runner`.
     recovery: Option<tokio_util::task::AbortOnDropHandle<()>>,
+    /// Keeps the environment's crons those of the current release.
+    crons: Option<tokio_util::task::AbortOnDropHandle<()>>,
     authority: Option<chunk_control::server::Ready>,
     /// What every gateway last reported, and their leases.
     liveness: Arc<sync::Liveness>,
@@ -224,6 +226,10 @@ impl Core {
             let runner = runner.clone();
             let recovery = tokio::spawn(async move { runner.recover().await });
             self.recovery = Some(tokio_util::task::AbortOnDropHandle::new(recovery));
+        }
+        if let Some(backend) = self.backend() {
+            let crons = tokio::spawn(follow_crons(self.control()?, backend));
+            self.crons = Some(tokio_util::task::AbortOnDropHandle::new(crons));
         }
         Ok(())
     }
@@ -568,6 +574,11 @@ impl Core {
     pub async fn stop_control(&mut self, on_wait: impl Fn()) -> io::Result<()> {
         let mut waiting = false;
         self.recovery = None;
+        // Awaited so its handles on the backend and control are gone before either stops.
+        if let Some(crons) = self.crons.take() {
+            crons.abort();
+            let _ = crons.await;
+        }
         self.end_recordings();
         // Kept until remote machines have stopped, since only control's launch records name some of them.
         let control = self.control().ok();
@@ -633,6 +644,34 @@ impl Core {
             result = Err(error);
         }
         result
+    }
+}
+
+/// Hands the backend each release control makes current, whose crons it then runs. Ends when control stops.
+async fn follow_crons(control: Arc<chunk_control::Control>, backend: chunk_backend::Backend) {
+    let mut commits = control.subscribe();
+    let mut scheduled = None;
+    loop {
+        let Ok(current) = control.current_release() else { return };
+        if let Some(release) = current.filter(|release| scheduled.as_ref() != Some(release)) {
+            let result = match chunk_backend::DeploymentId::new(&release) {
+                Ok(id) => backend.schedule_crons(Some(id)).await,
+                Err(error) => Err(error.into()),
+            };
+            match result {
+                Ok(()) => scheduled = Some(release),
+                Err(error) => {
+                    if !matches!(error, chunk_backend::Error::Busy | chunk_backend::Error::Overloaded(_)) {
+                        tracing::warn!(%error, release, "crons not scheduled; retrying");
+                    }
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    continue;
+                }
+            }
+        }
+        if commits.changed().await.is_err() {
+            return;
+        }
     }
 }
 

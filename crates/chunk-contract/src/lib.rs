@@ -18,6 +18,7 @@ pub use commands::{
     Command, CommandArgument, CommandParser, CommandRoute, CommandSuggestions, MAX_COMMAND_INPUT, ParsedCommand,
     Quoted, SuggestionQuery, quoted, unquoted_word, valid_suggestion, visible_commands,
 };
+mod crons;
 mod deployment;
 mod destinations;
 pub use destinations::{Destination, DestinationManifest, DestinationOverflow, DestinationPolicy, SessionCreation};
@@ -49,6 +50,7 @@ pub use session_configurations::{
 pub use session_methods::{SessionMethodDeclaration, SessionMethods};
 
 pub use connections::ControlConnection;
+pub use crons::{CronSchedule, cron_function};
 
 pub use deployment::{
     CONTRACT_VERSION, Contracts, Deployment, Function, FunctionKind, MODULE_BYTES, Visibility, validate_wire_value,

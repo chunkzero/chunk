@@ -18,11 +18,17 @@ export {
   commandArg,
   sessionMethod,
   defineMigration,
+  cron,
+  defineCrons,
 } from "../sdk/index.ts";
 export type {
   SessionMethodDeclaration,
   SessionMethodReference,
   MigrationDefinition,
+  CronDefinition,
+  CronHandler,
+  CronInterval,
+  CronsDefinition,
   AppDefinition,
   AppRuntime,
   ImplementationOptions,

@@ -841,6 +841,17 @@ impl Backend {
         self.submit_sized(bytes, |reply| Command::JobControl { command, reply }).await.map(|_| ())
     }
 
+    /// Makes `deployment`'s crons the environment's, which run on it from now on, or leaves it without any. Calling it
+    /// again changes nothing.
+    /// # Errors
+    /// Reports a busy or unavailable service, and an unknown or retiring deployment.
+    pub async fn schedule_crons(&self, deployment: Option<DeploymentId>) -> Result<()> {
+        let bytes = deployment.as_ref().map_or(0, |id| id.as_str().len());
+        let deployment = deployment.map(|id| id.as_str().to_owned());
+        let command = chunk_store::JobCommand::SetCrons { deployment };
+        self.submit_sized(bytes, |reply| Command::JobControl { command, reply }).await.map(|_| ())
+    }
+
     /// Host-adapter handoff: durably install this exact alarm before acknowledging it.
     /// # Errors
     /// Reports unavailable service.
