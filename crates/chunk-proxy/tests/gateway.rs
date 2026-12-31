@@ -26,7 +26,6 @@ use tokio::{
     net::{TcpListener, TcpStream},
     sync::mpsc,
 };
-use tokio_util::sync::CancellationToken;
 
 /// One `WatchRoutes` response in progress; dropping it ends the stream.
 struct RouteStream(mpsc::Sender<Result<Frame<Bytes>, Infallible>>);
@@ -96,7 +95,7 @@ struct Harness {
     health: SocketAddr,
     management: Arc<Management>,
     streams: mpsc::UnboundedReceiver<RouteStream>,
-    stop: CancellationToken,
+    drain: chunk_proxy::Drain,
     task: tokio::task::JoinHandle<std::io::Result<()>>,
 }
 
@@ -114,9 +113,9 @@ impl Harness {
         };
         let gateway = Gateway::bind(config).await.unwrap();
         let (address, health) = (gateway.local_addr().unwrap(), gateway.health_addr().unwrap().unwrap());
-        let stop = CancellationToken::new();
-        let task = tokio::spawn(gateway.run(stop.clone()));
-        Self { address, health, management, streams: receiver, stop, task }
+        let drain = gateway.drain();
+        let task = tokio::spawn(gateway.run());
+        Self { address, health, management, streams: receiver, drain, task }
     }
 
     async fn stream(&mut self) -> RouteStream {
@@ -190,6 +189,7 @@ async fn routes_by_hostname_answers_sleeping_pings_from_the_reported_status_and_
     let mut harness = Harness::start().await;
     let stream = harness.stream().await;
     assert_eq!(harness.ready().await, 503, "no routes yet");
+    assert!(chunk_proxy::gateway::check(harness.health).await.is_err());
     let reported = json!({ "players": { "max": 20, "online": 3, "sample": [] }, "description": { "text": "Lobby" } });
     stream.send(vec![asleep("play.example.com", SleepingPingMode::Cache, &reported)]).await;
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -199,6 +199,7 @@ async fn routes_by_hostname_answers_sleeping_pings_from_the_reported_status_and_
     })
     .await
     .expect("ready once routes load");
+    chunk_proxy::gateway::check(harness.health).await.unwrap();
     assert_eq!(harness.management.seen.lock().unwrap().watches[0].gateway_id, "gateway-1");
 
     let status = harness.status("Play.Example.com.:25565").await.unwrap();
@@ -207,7 +208,7 @@ async fn routes_by_hostname_answers_sleeping_pings_from_the_reported_status_and_
     assert!(harness.status("unknown.example.com").await.is_none(), "an unknown hostname is closed unanswered");
     assert!(harness.management.seen.lock().unwrap().wakes.is_empty(), "a cached ping wakes nothing");
 
-    harness.stop.cancel();
+    harness.drain.start();
     let stopped = tokio::time::timeout(Duration::from_secs(5), harness.task).await.expect("drained");
     stopped.unwrap().unwrap();
 }
@@ -234,4 +235,44 @@ async fn wakes_a_sleeping_environment_for_an_authenticated_login() {
     let wake = harness.management.seen.lock().unwrap().wakes[0].clone();
     assert_eq!((wake.environment_id.as_str(), wake.reason()), ("env_test", WakeReason::Login));
     harness.task.abort();
+}
+
+/// Runs the real process, since the signals are its interface.
+#[cfg(unix)]
+#[tokio::test]
+async fn sigterm_drains_the_process_which_exits_successfully_once_empty() {
+    let (streams, mut receiver) = mpsc::unbounded_channel();
+    let management = serve(Arc::new(Management { streams, seen: Mutex::default() })).await;
+    let free = || std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let (address, health) = (free(), free());
+    let mut gateway = tokio::process::Command::new(env!("CARGO_BIN_EXE_chunk-gateway"))
+        .env("CHUNK_MANAGEMENT_URL", management)
+        .env("CHUNK_GATEWAY_TOKEN", "gateway-token")
+        .env("CHUNK_GATEWAY_ID", "gateway-1")
+        .env("CHUNK_BIND", address.to_string())
+        .env("CHUNK_HEALTH_BIND", health.to_string())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let stream = tokio::time::timeout(Duration::from_secs(10), receiver.recv()).await.unwrap().unwrap();
+    stream.send(vec![asleep("play.example.com", SleepingPingMode::Cache, &json!({}))]).await;
+    let ready = async { while chunk_proxy::gateway::check(health).await.is_err() {} };
+    tokio::time::timeout(Duration::from_secs(10), ready).await.unwrap();
+
+    // A login that has yet to finish keeps the process up, with nothing listening for players.
+    let mut player = TcpStream::connect(address).await.unwrap();
+    player.write_all(&[1]).await.unwrap();
+    let terminate = || {
+        let pid = gateway.id().unwrap().to_string();
+        assert!(std::process::Command::new("kill").args(["-TERM", &pid]).status().unwrap().success());
+    };
+    terminate();
+    let closed = async { while TcpStream::connect(address).await.is_ok() {} };
+    tokio::time::timeout(Duration::from_secs(5), closed).await.unwrap();
+    assert!(chunk_proxy::gateway::check(health).await.is_err());
+    // A second one doesn't end the process at once either.
+    terminate();
+    drop(player);
+    let status = tokio::time::timeout(Duration::from_secs(15), gateway.wait()).await.unwrap().unwrap();
+    assert_eq!(status.code(), Some(0));
 }

@@ -35,7 +35,7 @@ mod state;
 mod sync;
 pub use assets::DeploymentAssets;
 pub use callers::{ArrivedClaim, Reservation, SessionScope, StoredClaim};
-pub use draining::{DrainPolicy, RECONNECT_GRACE};
+pub use draining::{DESTINATION_HOLD, DrainPolicy, RECONNECT_GRACE};
 pub use nodes::NodeStatus;
 pub use session_methods::{CapturedSession, MethodOutcome, PreparedSessionMethod};
 

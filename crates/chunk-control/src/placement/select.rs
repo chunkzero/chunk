@@ -5,7 +5,7 @@ use chunk_proto::control::v1::SessionDemand;
 
 use crate::{
     Error, Release, Result,
-    state::{HostState, Phase, SessionState, State},
+    state::{HostState, SessionState, State},
 };
 
 /// Refuses a move to `demand` that release `name` doesn't declare, or whose destination admits one session, which is full.
@@ -124,8 +124,7 @@ fn reuse_session(
                     .hosts
                     .get(&session.host)
                     .is_some_and(|host| host.release == name && host.profile == creation.profile)
-                && state.claims.values().filter(|c| c.session == **id && c.phase != Phase::Released).count() + slots
-                    <= session.capacity as usize
+                && crate::draining::occupied(state, id, None) + slots <= session.capacity as usize
         })
         .map(|(id, _)| id.clone())
 }

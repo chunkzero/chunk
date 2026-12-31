@@ -177,7 +177,7 @@ async fn a_player_handed_off_returns_to_their_session_within_the_grace() {
     let first = arrived(&fixture, &control, "gateway-1", "first", &handed).await;
     let other = arrived(&fixture, &control, "gateway-1", "other", &left).await;
     let session = control.state().unwrap().claims["first"].session.clone();
-    control.hand_off(first).await.unwrap();
+    control.hand_off(first, None).await.unwrap();
     control.cancel(other).await.unwrap();
 
     // Only the player handed off returns, though the release isn't draining.

@@ -1,6 +1,12 @@
 //! The readiness endpoint: plain HTTP/1.1 on its own address, for a load balancer's or operator's check.
 
-use std::{convert::Infallible, sync::Arc, time::Duration};
+use std::{
+    convert::Infallible,
+    io,
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
+    sync::Arc,
+    time::Duration,
+};
 
 use http_body_util::Full;
 use hyper::{Method, Request, Response, StatusCode, body::Bytes, service::service_fn};
@@ -41,6 +47,18 @@ pub(super) async fn serve(listener: TcpListener, ready: Ready) -> Infallible {
             }
         }
     }
+}
+
+/// Asks the gateway whose health listener is bound to `address`, on this host, whether it is ready.
+/// # Errors
+/// Reports a gateway that isn't ready or doesn't answer.
+pub async fn check(mut address: SocketAddr) -> io::Result<()> {
+    if address.ip().is_unspecified() {
+        address.set_ip(if address.is_ipv4() { Ipv4Addr::LOCALHOST.into() } else { Ipv6Addr::LOCALHOST.into() });
+    }
+    let client = reqwest::Client::builder().no_proxy().timeout(CONNECTION_TIMEOUT).build().map_err(io::Error::other)?;
+    let response = client.get(format!("http://{address}/ready")).send().await.map_err(io::Error::other)?;
+    response.error_for_status().map(drop).map_err(io::Error::other)
 }
 
 fn respond<B>(request: &Request<B>, ready: bool) -> Response<Full<Bytes>> {

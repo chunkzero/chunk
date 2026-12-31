@@ -1,7 +1,8 @@
 //! Releases another one replaced. Such a release places no new sessions, while its existing sessions keep running. A
 //! draining one retires once none of its sessions has players, or once its deadline passes. Within the reconnect
 //! grace, a player who left one of its sessions logs in to that session again, unless its session type opted out, as
-//! does a player whose gateway handed them off to another gateway, from a session of any release.
+//! does a player whose gateway handed them off to another gateway, from a session of any release. One handed off while
+//! moving logs in to the move's destination instead.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -16,6 +17,9 @@ use crate::{
 /// How long after leaving a session of a draining release, or being handed off from any session, a player who logs in
 /// again returns to it.
 pub const RECONNECT_GRACE: Duration = Duration::from_secs(120);
+
+/// How long a move's destination keeps its place for a player whose gateway handed them off instead of moving them.
+pub const DESTINATION_HOLD: Duration = Duration::from_secs(30);
 
 /// How long a draining release stays without players before it retires, so players on their way in arrive first.
 const SETTLE_MS: u64 = 10_000;
@@ -154,18 +158,45 @@ impl Control {
     }
 }
 
-/// The session that `player`, logging in, returns to: the one their latest activated claim left within the reconnect grace,
-/// as [`returns`] allows, while it still runs, takes reconnects and has room.
+/// Whether `claim` still holds its place for its player, handed off while moving to it, who has yet to log in again.
+pub(crate) fn holds_place(state: &State, claim: &Claim, now: u64) -> bool {
+    claim.handed_destination()
+        && claim.phase == Phase::Released
+        && left_within(claim, DESTINATION_HOLD, now)
+        && !state.players.contains_key(&claim.player)
+}
+
+/// How many places of `session` are taken: by its open claims, and by those holding a place for a player other than
+/// `returning`.
+pub(crate) fn occupied(state: &State, session: &str, returning: Option<&str>) -> usize {
+    let now = crate::now_ms();
+    let taken = |claim: &&Claim| {
+        claim.phase != Phase::Released || (Some(claim.player.as_str()) != returning && holds_place(state, claim, now))
+    };
+    state.claims.values().filter(|claim| claim.session == session).filter(taken).count()
+}
+
+fn left_within(claim: &Claim, limit: Duration, now: u64) -> bool {
+    let limit = u64::try_from(limit.as_millis()).unwrap_or(u64::MAX);
+    claim.released_at_ms.is_some_and(|at| now.saturating_sub(at) < limit)
+}
+
+/// Whether `claim`'s session is one its player was in, or was moving to when their gateway handed them off.
+fn returnable(claim: &Claim) -> bool {
+    claim.activated || claim.handed_destination()
+}
+
+/// The session that `player`, logging in, returns to: that of their latest [`returnable`] claim, as [`returns`] allows,
+/// while it has room.
 pub(crate) fn rejoin(state: &State, player: &str, unavailable: &BTreeSet<String>) -> Option<String> {
     let (operation, _) = state
         .claims
         .iter()
-        .filter(|(_, claim)| claim.player == player && claim.activated)
+        .filter(|(_, claim)| claim.player == player && returnable(claim))
         .max_by_key(|(_, claim)| claim.generation)?;
     let latest = BTreeMap::from([(player, operation.as_str())]);
     let session = returns(state, &latest, operation, crate::now_ms())?;
-    let room = state.claims.values().filter(|claim| claim.session == session && claim.phase != Phase::Released).count()
-        < state.sessions[session].capacity as usize;
+    let room = occupied(state, session, Some(player)) < state.sessions[session].capacity as usize;
     (room && !unavailable.contains(&state.sessions[session].host)).then(|| session.to_owned())
 }
 
@@ -175,21 +206,26 @@ pub(crate) fn reconnectable(state: &State, now: u64) -> BTreeSet<String> {
     state.claims.keys().filter_map(|operation| returns(state, &latest, operation, now)).map(str::to_owned).collect()
 }
 
-/// The session a player may still return to from the claim `operation`: their latest activated claim, released within the
-/// reconnect grace from a running session whose session type takes reconnects, of a draining release before its maximum
-/// age, or of any release when its gateway handed the player off.
+/// The session a player may still return to from the claim `operation`: their latest [`returnable`] claim, released within
+/// the reconnect grace from a running session whose session type takes reconnects, of a draining release before its
+/// maximum age, or of any release when its gateway handed the player off. A move's destination takes them for
+/// [`DESTINATION_HOLD`] whatever its session type and release allow, since they never left it.
 fn returns<'a>(state: &'a State, latest: &BTreeMap<&str, &str>, operation: &str, now: u64) -> Option<&'a str> {
     let claim = state.claims.get(operation)?;
-    let grace = u64::try_from(RECONNECT_GRACE.as_millis()).unwrap_or(u64::MAX);
+    let destination = claim.handed_destination();
+    let grace = if destination { DESTINATION_HOLD } else { RECONNECT_GRACE };
     if claim.phase != Phase::Released
         || latest.get(claim.player.as_str()) != Some(&operation)
-        || claim.released_at_ms.is_none_or(|at| now.saturating_sub(at) >= grace)
+        || !left_within(claim, grace, now)
     {
         return None;
     }
     let session = state.sessions.get(&claim.session).filter(|session| !session.finished && !session.retired)?;
     let host = state.hosts.get(&session.host).filter(|host| !host.retired && host.capacity == Capacity::Ready)?;
     let release = state.releases.get(&host.release).filter(|release| !release.retired)?;
+    if destination {
+        return Some(claim.session.as_str());
+    }
     let open = match release.drain.as_ref().filter(|_| state.current.as_ref() != Some(&host.release)) {
         Some(drain) => drain.reconnects_until.is_none_or(|at| now < at),
         None => claim.withdrawal == Some(Withdrawal::Handoff),
@@ -199,10 +235,10 @@ fn returns<'a>(state: &'a State, latest: &BTreeMap<&str, &str>, operation: &str,
     (open && reconnect).then_some(claim.session.as_str())
 }
 
-/// Each player's latest activated claim, by generation.
+/// Each player's latest [`returnable`] claim, by generation.
 fn latest_claims(state: &State) -> BTreeMap<&str, &str> {
     let mut latest: BTreeMap<&str, (Generation, &str)> = BTreeMap::new();
-    for (operation, claim) in state.claims.iter().filter(|(_, claim)| claim.activated) {
+    for (operation, claim) in state.claims.iter().filter(|(_, claim)| returnable(claim)) {
         let entry = latest.entry(claim.player.as_str()).or_insert((claim.generation, operation));
         if claim.generation > entry.0 {
             *entry = (claim.generation, operation);

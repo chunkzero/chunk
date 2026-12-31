@@ -5,7 +5,8 @@
 //! then activates all of them in one commit. Before admission, a member's claim ending (cancellation, expiry or
 //! disconnect) or [`Control::cancel_roster`] fails the roster: remaining members' moves fail and reconciliation
 //! withdraws their claims. Members that already left their source then have no destination, as with any failed move.
-//! After admission, members are ordinary single players.
+//! After admission, members are ordinary single players. A member whose gateway hands them off instead counts as having
+//! asked to activate, and goes to the session by logging in again.
 
 use std::collections::BTreeSet;
 
@@ -155,12 +156,11 @@ pub(crate) fn ready(state: &mut State, roster: &str, member: &str, now_ms: u64) 
     if entry.admitted {
         return Ok(vec![member.into()]);
     }
-    let complete =
-        entry.members.iter().all(|member| {
-            state.claims.get(member).is_some_and(|claim| {
-                !matches!(claim.phase, Phase::Withdrawing | Phase::Released) && !claim.expired(now_ms)
-            }) && state.moves.get(member).is_some_and(|intent| !intent.canceled && intent.failure.is_none())
-        });
+    let complete = entry.members.iter().all(|member| {
+        state.claims.get(member).is_some_and(|claim| {
+            claim.handed_destination() || (claim.phase < Phase::Withdrawing && !claim.expired(now_ms))
+        }) && state.moves.get(member).is_some_and(|intent| !intent.canceled && intent.failure.is_none())
+    });
     if !complete {
         return Err(Error::Invalid("roster incomplete"));
     }

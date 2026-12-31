@@ -22,6 +22,7 @@ use chunk_proto::{
 };
 use chunk_protocol::{
     BoundedArray, McString, VarInt,
+    commands::{PlainText, SystemMessage},
     versions::v26_4::{PLAY_DISCONNECT_ID, PlayTransfer},
 };
 use prost::Message;
@@ -82,7 +83,7 @@ impl Drop for ClaimGuard {
         self.platform.cleanup.spawn(async move {
             // A claim still reserving is unknown to core until its reservation commits.
             for attempt in 0..2 {
-                match guard.cancel(false).await {
+                match guard.cancel(&WithdrawArguments::default()).await {
                     Ok((result, _)) if result.unknown && attempt == 0 => sleep(Duration::from_millis(100)).await,
                     _ => return,
                 }
@@ -92,15 +93,15 @@ impl Drop for ClaimGuard {
 }
 
 impl ClaimGuard {
-    /// Withdraws the claim, as a `handoff` to another gateway when set, or with a `failure`, abandons its move.
-    async fn cancel(&self, handoff: bool) -> io::Result<(WithdrawResult, Option<Position>)> {
+    /// Withdraws the claim as `arguments` say, or with a `failure`, abandons its move.
+    async fn cancel(&self, arguments: &WithdrawArguments) -> io::Result<(WithdrawResult, Option<Position>)> {
         let operation = &self.claim.operation_id;
         match &self.failure {
             Some(reason) => {
                 let arguments = AbandonMoveArguments { reason: reason.clone() };
                 self.platform.call("abandon_move", operation, &arguments, RPC_TIMEOUT).await
             }
-            None => self.platform.call("withdraw", operation, &WithdrawArguments { handoff }, RPC_TIMEOUT).await,
+            None => self.platform.call("withdraw", operation, arguments, RPC_TIMEOUT).await,
         }
     }
 }
@@ -198,10 +199,12 @@ fn login(claim: &Claim) -> GatewayLogin {
     }
 }
 
-/// Where a login joined: the hostname and port a drain sends its player back to, and its place in that drain.
+/// Where a login joined: the hostname and port a drain sends its player back to, whether another server transferred it
+/// here, and its place in that drain.
 pub(super) struct Joined {
     pub host: String,
     pub port: u16,
+    pub transferred: bool,
     pub handoff: Handoff,
 }
 
@@ -209,7 +212,7 @@ pub(super) struct Joined {
 impl Joined {
     /// A login at `localhost:25565`, in a drain of its own.
     pub fn local() -> Self {
-        Self { host: "localhost".into(), port: 25565, handoff: super::Drain::default().register() }
+        Self { host: "localhost".into(), port: 25565, transferred: false, handoff: super::Drain::default().register() }
     }
 }
 
@@ -223,11 +226,12 @@ pub(super) async fn current(tenant: &Arc<Tenant>, tenants: &Arc<Tenants>) -> io:
 
 /// Serves a login, holding it in configuration until `current` gives the platform at its environment's current
 /// release, then routed and claimed through that release, routing it again whenever that release becomes obsolete
-/// before control reserves it. A drain hands the player off to where they `joined`.
+/// before control reserves it. A drain hands the player off to where they `joined`, at their next move or once it signals
+/// them.
 pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     authenticated: Authenticated<S>,
     current: impl Future<Output = io::Result<Retarget>>,
-    joined: Joined,
+    mut joined: Joined,
     deadline: Duration,
 ) -> io::Result<()> {
     let player = gameplay::identity(&authenticated.profile);
@@ -244,7 +248,7 @@ pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     let mut platform = guard.platform.clone();
     let mut lifecycle = Lifecycle::new(platform.clone());
     let mut commands = commands::Commands::new(&platform).await?;
-    let mut packs = packs::Packs::default();
+    let mut packs = packs::Packs::new(joined.transferred);
     let mut rerouted = false;
     loop {
         if guard.platform.target.deployment != platform.target.deployment {
@@ -304,11 +308,12 @@ pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             &mut settings,
             Some(&mut commands),
             (&guard, &identity, authenticated.protocol_version),
-            (current, &platform, &joined.handoff),
+            (current, &platform, &mut joined.handoff),
         )
         .await?;
-        let Some(next) = next else {
-            return hand_off(&mut authenticated.transport, &mut guard, &joined.host, joined.port).await;
+        let next = match next {
+            Some(next) if !joined.handoff.draining() => next,
+            next => return hand_off(&mut authenticated.transport, guard, next.map(|next| next.0), &joined).await,
         };
         commands.configuration();
         timeout(
@@ -324,7 +329,7 @@ pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             return Err(error);
         }
         // The client's acknowledgment fences all remaining source PLAY input.
-        let withdrawn = withdraw(&guard, false).await;
+        let withdrawn = withdraw(&guard, &WithdrawArguments::default()).await;
         or_disconnect(&mut authenticated.transport, 0x02, "Session move unavailable", withdrawn).await?;
         lifecycle.cutover(&next.0.claim);
         guard.armed = false;
@@ -370,12 +375,12 @@ enum Next {
     Move(Box<(ClaimGuard, Assignment)>),
     /// A newer login of the player took them over.
     Displaced,
-    /// This gateway drains, and hands the player off.
+    /// This gateway drains, and hands the player off without waiting for a move.
     HandOff,
 }
 
 /// Waits for a move from `source` whose claim core still holds, relaying the delivery meanwhile, or `None` once the
-/// drain hands the player off. A move that ended after it was prepared, as when its destination retired, is abandoned
+/// drain hands the player off, whose notices the player gets in chat. A move that ended after it was prepared, as when its destination retired, is abandoned
 /// and the player stays in play.
 async fn live_move<S, I>(
     public: &mut Transport<S>,
@@ -383,21 +388,37 @@ async fn live_move<S, I>(
     settings: &mut chunk_protocol::versions::v26_4::ConfigurationClientInformation,
     mut commands: Option<&mut commands::Commands>,
     (source, identity, protocol): (&ClaimGuard, &ClaimIdentity, i32),
-    (current, platform, handoff): (&Retarget, &Platform, &Handoff),
+    (current, platform, handoff): (&Retarget, &Platform, &mut Handoff),
 ) -> io::Result<Option<(ClaimGuard, Assignment)>>
 where
     S: AsyncRead + AsyncWrite + Unpin,
     I: AsyncRead + AsyncWrite + Unpin,
 {
     loop {
-        let ready = Box::pin(async {
+        let signaled = handoff.signaled();
+        let mut ready = Box::pin(async {
             tokio::select! {
                 next = next_move(source, identity, protocol, current) => next.map(|next| Next::Move(Box::new(next))),
                 displaced = displaced(source, identity) => displaced.map(|()| Next::Displaced),
-                () = handoff.signaled() => Ok(Next::HandOff),
+                () = signaled => Ok(Next::HandOff),
             }
         });
-        let mut next = match relay::until(public, internal, settings, ready, true, commands.as_deref_mut()).await?? {
+        let next = loop {
+            let event = Box::pin(async {
+                tokio::select! {
+                    next = &mut ready => Ok(next),
+                    notice = handoff.notice() => Err(notice),
+                }
+            });
+            match relay::until(public, internal, settings, event, true, commands.as_deref_mut()).await? {
+                Ok(next) => break next?,
+                Err(notice) => {
+                    let text = PlainText::new(notice.to_owned()).map_err(invalid_data)?;
+                    within(WRITE_TIMEOUT, public.write_packet(&SystemMessage { text, overlay: false })).await?;
+                }
+            }
+        };
+        let mut next = match next {
             Next::Move(next) => *next,
             Next::Displaced => {
                 let _ = configuration::disconnect(public, PLAY_DISCONNECT_ID, DISPLACED).await;
@@ -410,31 +431,38 @@ where
         }
         tracing::warn!(operation = %next.0.claim.operation_id, "move ended before configuration; source remains active");
         next.0.failure = Some("move ended before configuration".into());
-        if next.0.cancel(false).await.is_ok() {
+        if next.0.cancel(&WithdrawArguments::default()).await.is_ok() {
             next.0.armed = false;
         }
     }
 }
 
-/// Withdraws `guard`'s claim as a handoff, then sends its player, who is in play, to `host` and `port` again, where
-/// another gateway takes them.
+/// Withdraws `guard`'s claim as a handoff, then sends its player, who is in play, to where they `joined` again, where
+/// another gateway takes them: into the session `destination`, the move they were about to make, reserved, or back to
+/// the one they are in.
 async fn hand_off<S: AsyncRead + AsyncWrite + Unpin>(
     public: &mut Transport<S>,
-    guard: &mut ClaimGuard,
-    host: &str,
-    port: u16,
+    mut guard: ClaimGuard,
+    destination: Option<ClaimGuard>,
+    joined: &Joined,
 ) -> io::Result<()> {
-    if let Err(error) = withdraw(guard, true).await {
+    let operation = destination.as_ref().map(|destination| destination.claim.operation_id.clone());
+    let arguments = WithdrawArguments { handoff: true, destination: operation.unwrap_or_default() };
+    if let Err(error) = withdraw(&guard, &arguments).await {
         let _ =
             configuration::disconnect(public, PLAY_DISCONNECT_ID, "This server is restarting. Reconnect in a moment.")
                 .await;
         return Err(error);
     }
     guard.armed = false;
-    tracing::info!(operation = %guard.claim.operation_id, player = %guard.claim.player.player_id, "handing player off");
+    if let Some(mut destination) = destination {
+        destination.armed = false;
+    }
+    let (operation, player) = (&guard.claim.operation_id, &guard.claim.player.player_id);
+    tracing::info!(%operation, %player, destination = arguments.destination, "handing player off");
     let transfer = PlayTransfer {
-        host: McString::new(crate::normalize(host)).map_err(invalid_data)?,
-        port: VarInt(i32::from(port)),
+        host: McString::new(crate::normalize(&joined.host)).map_err(invalid_data)?,
+        port: VarInt(i32::from(joined.port)),
         properties: BoundedArray::new(Vec::new()).map_err(invalid_data)?,
     };
     within(WRITE_TIMEOUT, public.write_packet(&transfer)).await?;
@@ -449,12 +477,12 @@ async fn reroute(mut retired: ClaimGuard, current: &Retarget) -> io::Result<(Cla
     tracing::warn!(%operation, player = %retired.claim.player.player_id, "session retired before activation; routing its player again");
     if retired.claim.source.is_some() {
         retired.failure = Some("destination session retired".into());
-        if let Err(error) = retired.cancel(false).await {
+        if let Err(error) = retired.cancel(&WithdrawArguments::default()).await {
             tracing::debug!(%error, %operation, "retired move's failure unrecorded");
         }
         retired.failure = None;
     }
-    withdraw(&retired, false).await?;
+    withdraw(&retired, &WithdrawArguments::default()).await?;
     retired.armed = false;
     let Claim { connection_id, player, .. } = retired.claim.clone();
     let login = Claim { operation_id: uuid::Uuid::new_v4().to_string(), connection_id, player, ..Claim::default() };
@@ -575,10 +603,10 @@ async fn activate(guard: &ClaimGuard) -> io::Result<bool> {
     }
 }
 
-async fn withdraw(source: &ClaimGuard, handoff: bool) -> io::Result<()> {
+async fn withdraw(source: &ClaimGuard, arguments: &WithdrawArguments) -> io::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline {
-        match source.cancel(handoff).await {
+        match source.cancel(arguments).await {
             Ok((result, _)) if !result.unknown => return Ok(()),
             Ok(_) => return Err(invalid_data("source claim unknown")),
             Err(error)

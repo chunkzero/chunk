@@ -44,13 +44,7 @@ impl Control {
                 Some(roster) => crate::roster::ready(state, &roster, &identity.operation_id, now)?,
                 None => vec![identity.operation_id.clone()],
             };
-            for member in &members {
-                let claim = state.claims.get_mut(member).ok_or(Error::Invalid("unknown claim"))?;
-                claim.activated = true;
-                if claim.phase == Phase::Reserved {
-                    set_phase(claim, Phase::Activating)?;
-                }
-            }
+            admit(state, &members)?;
             Ok(!members.is_empty())
         })?;
         if !admitted {
@@ -69,10 +63,17 @@ impl Control {
 
     /// Withdraws this exact operation as [`Self::cancel`] does, for its gateway handing the player off to another
     /// gateway: within the reconnect grace, the player's next login returns to the claim's session if its session type
-    /// takes reconnects.
+    /// takes reconnects. When `destination` names a claim moving the player from this one, both are withdrawn, and their
+    /// next login goes to the destination's session, which keeps their place for [`crate::DESTINATION_HOLD`] once this
+    /// returns. A destination that can't take them anymore is ignored.
     /// # Errors
-    /// As [`Self::cancel`].
-    pub async fn hand_off(&self, request: ClaimRequest) -> Result<ClaimIdentity> {
+    /// As [`Self::cancel`], and rejects a destination that isn't moving the player from this claim.
+    pub async fn hand_off(&self, request: ClaimRequest, destination: Option<&str>) -> Result<ClaimIdentity> {
+        if let Some(destination) = destination
+            && let Some(held) = self.update(|state| hand_off_move(state, &request, destination))?
+        {
+            self.cancel(held).await?;
+        }
         self.cancel_with_failure(request, None, Some(Withdrawal::Handoff)).await
     }
 
@@ -270,6 +271,52 @@ pub(crate) fn retired(state: &State, claim: &Claim) -> bool {
     !claim.activated && !claim.canceled && state.sessions.get(&claim.session).is_none_or(|session| session.retired)
 }
 
+/// Withdraws `source` and the claim `destination` that moves its player from it, both for a handoff, and returns the
+/// destination's request. Returns `None`, changing nothing, when the destination can't take the player anymore.
+fn hand_off_move(state: &mut State, source: &ClaimRequest, destination: &str) -> Result<Option<ClaimRequest>> {
+    let from = &source.operation_id;
+    state.claims.get(from).ok_or(Error::Invalid("unknown claim"))?.matches(source)?;
+    let Some(claim) = state.claims.get(destination) else { return Ok(None) };
+    let request = ClaimRequest::decode(claim.request.as_slice())?;
+    if request.source.as_ref().map(|source| &source.operation_id) != Some(from) {
+        return Err(Error::Invalid("the destination moves another claim"));
+    }
+    if claim.handed_destination() {
+        return Ok(Some(request));
+    }
+    let now = crate::now_ms();
+    let abandoned = state.moves.get(destination).is_none_or(|intent| intent.canceled || intent.failure.is_some());
+    if abandoned || claim.phase >= Phase::Withdrawing || claim.expired(now) || retired(state, claim) {
+        return Ok(None);
+    }
+    if let Some(roster) = claim.roster.clone() {
+        let members = crate::roster::ready(state, &roster, destination, now)?;
+        admit(state, &members.into_iter().filter(|member| member != destination).collect::<Vec<_>>())?;
+    }
+    withdraw(state, destination, Some(Withdrawal::Handoff))?;
+    // The source's session may have ended it already.
+    if state.claims[from].phase < Phase::Withdrawing {
+        withdraw(state, from, Some(Withdrawal::Handoff))?;
+    }
+    Ok(Some(request))
+}
+
+/// Records that the gateways of `members` may bring their players in, except those handed off to another gateway, who
+/// log in again instead.
+fn admit(state: &mut State, members: &[String]) -> Result<()> {
+    for member in members {
+        let claim = state.claims.get_mut(member).ok_or(Error::Invalid("unknown claim"))?;
+        if claim.handed_destination() {
+            continue;
+        }
+        claim.activated = true;
+        if claim.phase == Phase::Reserved {
+            set_phase(claim, Phase::Activating)?;
+        }
+    }
+    Ok(())
+}
+
 /// Begins withdrawing open claim `operation`, for `withdrawal` unless it was withdrawing already. A claim its JVM already
 /// withdraws, or whose session retired, ends for that reason instead of being canceled.
 pub(crate) fn withdraw(state: &mut State, operation: &str, withdrawal: Option<Withdrawal>) -> Result<()> {
@@ -289,7 +336,9 @@ pub(crate) fn release(state: &mut State, operation: &str) -> Result<()> {
     set_phase(claim, Phase::Released)?;
     claim.released_at_ms.get_or_insert(crate::now_ms());
     let session_id = claim.session.clone();
-    let (player, roster) = (claim.player.clone(), claim.roster.clone());
+    // A member handed off while moving still goes there, by logging in again.
+    let roster = claim.roster.clone().filter(|_| !claim.handed_destination());
+    let player = claim.player.clone();
     state.disown(&player, operation);
     if let Some(roster) = roster {
         crate::roster::fail(state, &roster, "roster member left");
