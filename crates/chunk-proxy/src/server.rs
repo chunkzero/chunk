@@ -5,6 +5,7 @@ mod configuration;
 mod connection;
 mod drain;
 mod gameplay;
+mod http;
 mod limits;
 mod managed;
 mod platform;
@@ -111,6 +112,7 @@ struct Shared {
 
 pub struct Proxy {
     listener: TcpListener,
+    http: Option<TcpListener>,
     shared: Arc<Shared>,
 }
 
@@ -169,16 +171,27 @@ impl Proxy {
         let tenants = Tenants::new(config.routes.clone(), config.limits, reports.clone());
         let listener = listen(address, config.share_port).await?;
         tracing::info!(address = %listener.local_addr()?, "Minecraft listener ready");
+        let http = match config.http_bind {
+            Some(address) => Some(listen(address, config.share_port).await?),
+            None => None,
+        };
         let drain = Drain::default();
         let admission = Admission::new(UNAUTHENTICATED_PER_CLIENT);
         let shared = Shared { config, admission, unsupported_version, authentication, tenants, drain, reports };
-        Ok(Self { listener, shared: Arc::new(shared) })
+        Ok(Self { listener, http, shared: Arc::new(shared) })
     }
 
     /// # Errors
     /// Returns the underlying socket error if its address cannot be read.
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
         self.listener.local_addr()
+    }
+
+    /// The HTTP listener's address, if configured.
+    /// # Errors
+    /// Returns the underlying socket error if its address cannot be read.
+    pub fn http_addr(&self) -> io::Result<Option<SocketAddr>> {
+        self.http.as_ref().map(TcpListener::local_addr).transpose()
     }
 
     /// A handle that starts this gateway's drain and tells whether it accepts connections.
@@ -208,7 +221,7 @@ impl Proxy {
     /// Returns shutdown-signal errors. Accept errors are retried with backoff. Client failures are logged and do not
     /// stop the listener.
     pub async fn run(self, shutdown: impl Future<Output = io::Result<()>>) -> io::Result<()> {
-        let Self { listener, shared } = self;
+        let Self { listener, http, shared } = self;
         tokio::pin!(shutdown);
         let maintain = shared.tenants.maintain();
         let draining = shared.drain.run(shared.config.drain_cutoff);
@@ -219,6 +232,9 @@ impl Proxy {
         tokio::pin!(maintain, draining, drain_deadline);
         let mut listener = Some(listener);
         let mut connections = JoinSet::new();
+        if let Some(http) = http {
+            connections.spawn(http::serve(http, shared.clone()));
+        }
         let mut accept_after = Instant::now();
         let result = loop {
             if listener.is_none() && connections.is_empty() {

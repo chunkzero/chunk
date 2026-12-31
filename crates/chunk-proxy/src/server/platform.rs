@@ -1,7 +1,7 @@
 use std::{io, sync::Arc, time::Duration};
 
 use chunk_contract::DomainManifest;
-use chunk_proto::sync::v1::{ActiveArguments, CallRequest, Caller, Position, PrepareResult};
+use chunk_proto::sync::v1::{ActiveArguments, CallRequest, Caller, HttpArguments, HttpResult, Position, PrepareResult};
 use prost::Message;
 use serde::Deserialize;
 use serde_json::Value;
@@ -24,6 +24,8 @@ pub(in crate::server) use native::Lifecycle;
 pub(in crate::server) use sync::failure;
 
 pub(super) const RPC_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a route has to answer an HTTP request: an action's longest run and its wait for a place.
+const HTTP_TIMEOUT: Duration = Duration::from_secs(40);
 /// The most a tenant's domain manifest or command catalog may take.
 pub(super) const TENANT_DATA_BYTES: usize = 4 * 1024 * 1024;
 
@@ -182,6 +184,14 @@ impl Platform {
             ..CallRequest::default()
         };
         self.sync.fenced(message, RPC_TIMEOUT).await.map(drop)
+    }
+
+    /// The answer of the environment's current release to an HTTP request.
+    pub async fn http(&self, request: &HttpArguments) -> io::Result<HttpResult> {
+        let message =
+            CallRequest { method: "chunk:http".into(), arguments: request.encode_to_vec(), ..CallRequest::default() };
+        let result = self.sync.unfenced_within(message, HTTP_TIMEOUT).await?;
+        HttpResult::decode(result.as_slice()).map_err(invalid_data)
     }
 
     /// Whether this gateway's live claims view holds a claim.

@@ -20,16 +20,21 @@ struct Proxy {
 }
 
 impl Proxy {
-    async fn start(settings: &Settings, route: chunk_proxy::Route) -> io::Result<Self> {
+    async fn start(settings: &Settings, route: chunk_proxy::Route, reporter: &Reporter) -> io::Result<Self> {
         let defaults = chunk_proxy::Config::default();
         let routes = chunk_proxy::StaticRoutes::new(chunk_proxy::RouteTable::any(route));
         let config = chunk_proxy::Config {
             routes: Arc::new(routes),
+            http_bind: Some(settings.http_bind),
             offline_logins: settings.offline_logins,
             connection_timeout: settings.connection_timeout.unwrap_or(defaults.connection_timeout),
             ..defaults
         };
         let proxy = chunk_proxy::Proxy::bind(settings.bind, config).await?;
+        reporter.done("Proxy", settings.bind);
+        if let Some(address) = proxy.http_addr()? {
+            reporter.done("HTTP", format!("http://{address}"));
+        }
         let stop = CancellationToken::new();
         let shutdown = stop.clone();
         let task = tokio::spawn(proxy.run(async move {
@@ -180,14 +185,13 @@ pub(super) async fn start(settings: &Settings, staged: Staged, reporter: &Report
     }
     reporter.running("Proxy", settings.bind);
     let proxy = match shared.core.route() {
-        Ok(route) => Proxy::start(settings, route).await,
+        Ok(route) => Proxy::start(settings, route, reporter).await,
         Err(error) => Err(error),
     };
     match proxy {
         Ok(proxy) => shared.proxy = Some(proxy),
         Err(error) => return Err(abandon(error, shared, reporter).await),
     }
-    reporter.done("Proxy", settings.bind);
     Ok((shared, version))
 }
 

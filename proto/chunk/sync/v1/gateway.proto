@@ -287,3 +287,31 @@ message ManifestResult {
   // The deployment's domain manifest as JSON, with its scopes, apps, hooks and commands. Empty when it declares none.
   bytes manifest_json = 2;
 }
+
+// The arguments of `chunk:http`: an HTTP request for the environment, which core answers with the route of its current
+// release that matches. Only a gateway may call it, outside its stream and without an operation ID, deployment or
+// caller. A route that started runs to its end even if the call is dropped.
+message HttpArguments {
+  string method = 1;
+  // As sent, percent escapes included.
+  string path = 2;
+  // Without the leading `?`.
+  string query = 3;
+  // At most one per name, repeated ones joined.
+  repeated HttpHeader headers = 4;
+  // At most 128 KiB.
+  bytes body = 5;
+}
+
+message HttpHeader {
+  // Lowercase.
+  string name = 1;
+  string value = 2;
+}
+
+// What to answer the client, whether a route or core itself decided it.
+message HttpResult {
+  uint32 status = 1;
+  repeated HttpHeader headers = 2;
+  bytes body = 3;
+}

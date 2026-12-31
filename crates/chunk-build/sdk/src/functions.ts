@@ -161,7 +161,8 @@ function builder<K extends FunctionKind, C extends object>(
   );
 }
 
-function extendContext<C extends object, E extends object>(ctx: C, extra: E): Readonly<C & E> {
+/** Adds `extra` to a context, keeping its `caller` lazy. */
+export function extendContext<C extends object, E extends object>(ctx: C, extra: E): Readonly<C & E> {
   if (
     extra === null ||
     typeof extra !== "object" ||
@@ -172,7 +173,6 @@ function extendContext<C extends object, E extends object>(ctx: C, extra: E): Re
   for (const key of Reflect.ownKeys(extra)) {
     if (Object.hasOwn(ctx, key)) throw new Error(`Context field already exists: ${String(key)}`);
   }
-  // Copying descriptors keeps `caller` lazy.
   const extended = Object.defineProperties({}, Object.getOwnPropertyDescriptors(ctx)) as C;
   return Object.freeze(Object.assign(extended, extra));
 }

@@ -27,7 +27,7 @@ pub use routes::{
 };
 pub use trusted_proxies::TrustedProxies;
 
-use std::{num::NonZeroUsize, sync::Arc, time::Duration};
+use std::{net::SocketAddr, num::NonZeroUsize, sync::Arc, time::Duration};
 
 /// The longest login deadline, in seconds; a larger one could overflow the deadline's `Instant`.
 pub const MAX_CONNECTION_TIMEOUT_SECONDS: u64 = 3600;
@@ -37,6 +37,8 @@ pub const MAX_CONNECTION_TIMEOUT_SECONDS: u64 = 3600;
 pub struct Config {
     /// The environments this gateway serves. The default routes none.
     pub routes: Arc<dyn RouteSource>,
+    /// Where to serve the environments' HTTP routes, as plain HTTP/1.1; not served when unset.
+    pub http_bind: Option<SocketAddr>,
     /// Open connections across every environment.
     pub max_connections: NonZeroUsize,
     /// What each environment may use, unless its route says otherwise.
@@ -63,6 +65,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             routes: Arc::new(StaticRoutes::new(RouteTable::default())),
+            http_bind: None,
             max_connections: NonZeroUsize::new(1024).unwrap(),
             limits: Limits::default(),
             connection_timeout: Duration::from_secs(10),

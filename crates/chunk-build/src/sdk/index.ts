@@ -20,6 +20,11 @@ export {
   defineMigration,
   cron,
   defineCrons,
+  http,
+  defineHttp,
+  sha256,
+  hmacSha256,
+  timingSafeEqual,
 } from "../sdk/index.ts";
 export type {
   SessionMethodDeclaration,
@@ -29,6 +34,11 @@ export type {
   CronHandler,
   CronInterval,
   CronsDefinition,
+  HttpContext,
+  HttpDefinition,
+  HttpRequest,
+  HttpResponse,
+  HttpRoute,
   AppDefinition,
   AppRuntime,
   ImplementationOptions,

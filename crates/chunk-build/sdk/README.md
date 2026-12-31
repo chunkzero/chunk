@@ -30,6 +30,7 @@ A project's backend sources are:
 | --------------------------- | ----------------------------------------------------------------- | ------------------------------------ |
 | `server/schema/index.ts`    | `export default defineSchema({...})`                              |                                      |
 | `server/crons.ts`           | `export default defineCrons({...})`                               | `crons/<name>`                       |
+| `server/http.ts`            | `export default defineHttp({...})`                                | `http/<name>`                        |
 | `server/**/*.ts`            | Shared functions and helpers, except `server/migrations/`         | `shared/<file path>/<export>`        |
 | `apps/**/app.ts`            | An app: `export default defineApp({...})`                         |                                      |
 | `apps/**/scope.ts`          | Hooks and commands for the apps below it; `apps/scope.ts` is root |                                      |
@@ -361,6 +362,50 @@ release becomes current. A run already going when a release replaces it finishes
 itself: times that pass while it runs are skipped. One that fell due while the environment was down runs once when it is
 back, but a run that failed or was interrupted isn't retried before its next time. Under management, a suspended
 environment wakes for its crons, so one that runs every few minutes keeps it from sleeping for long.
+
+### HTTP
+
+`server/http.ts` declares the environment's HTTP endpoints, for webhooks and for anything else outside Minecraft that
+sends it data or asks for some:
+
+```ts
+import { defineHttp, hmacSha256, http, timingSafeEqual, v } from "#chunk";
+import { recordVote, topScores } from "./references.ts"; // Function references, as above.
+
+export default defineHttp({
+  scores: http.get("/scores/:mode", {
+    args: { mode: v.string(), limit: v.optional(v.integer()) },
+    returns: v.array(v.object({ name: v.string(), score: v.integer() })),
+    handler: (ctx, { mode, limit }) => ctx.runQuery(topScores, { mode, limit: limit ?? 10 }),
+  }),
+  vote: http.post("/webhooks/vote", {
+    handler: (ctx) => {
+      const { body, headers } = ctx.request;
+      const signature = hmacSha256(ctx.env.VOTE_SECRET, body);
+      if (!timingSafeEqual(signature, headers["x-signature"] ?? "")) return ctx.respond(401);
+      ctx.runMutation(recordVote, readVote(ctx.request.json()));
+      return ctx.respond(204);
+    },
+  }),
+});
+```
+
+`http.get`, `post`, `put`, `patch`, `delete` and `options` take a path, in which `:name` matches any one segment, and a
+handler with an action's context and its 30 seconds. A route with `args` and `returns` checks both. Its arguments come
+from the path, and then from the query string of a GET or DELETE, or the JSON object other methods send; one that is
+missing or wrong gets status 400. Its result is sent as JSON. A route without them reads `ctx.request` itself and
+answers with `ctx.respond(status, body?, headers?)`, which any route may return: a string is sent as text and any other
+value as JSON.
+
+Anyone can send a request, so `caller` is always `{ kind: "http" }`, and a route that isn't public must check a
+signature or token itself. `sha256`, `hmacSha256` and `timingSafeEqual` are there for that; compute a signature over
+`ctx.request.body`, which is exactly what was sent. Senders retry webhooks, so record an event by its ID rather than
+twice.
+
+Bodies are UTF-8 and at most 128 KiB. When paths overlap, the one with a literal segment earliest wins, and a GET route
+answers HEAD too. A route that throws is logged under its name, and the client gets only status 500. Requests are never
+logged. Like crons, routes belong to the environment and always run on its current release. An environment has at most
+128; spread maps from other files to split a large one. `chunk dev` serves them on `127.0.0.1:25580`.
 
 ## Apps and scopes
 

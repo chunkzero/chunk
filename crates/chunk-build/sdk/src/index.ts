@@ -67,6 +67,9 @@ export type { MigrationDefinition, Migrations } from "./migrations.ts";
 
 export { cron, defineCrons } from "./crons.ts";
 export type { CronDefinition, CronHandler, CronInterval, CronsDefinition } from "./crons.ts";
+export { http, defineHttp } from "./http.ts";
+export type { HttpContext, HttpDefinition, HttpRequest, HttpResponse, HttpRoute } from "./http.ts";
+export { sha256, hmacSha256, timingSafeEqual } from "./crypto.ts";
 export type { JobId, Scheduler } from "./jobs.ts";
 export type { CommandEffectReceipt, CommandPlayer, CommandSession, CommandRouting } from "./command-effects.ts";
 export type { ActionRouting, MoveRefusal, MoveResult } from "./routing.ts";

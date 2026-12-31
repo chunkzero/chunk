@@ -79,8 +79,10 @@ generation use the same CLI. It then publishes the release directory and its arc
 `chunk dev` builds a development release, then runs the environment on this machine: core (the backend and control) and
 the gateway in one process, and each app's JVMs as child processes. Players join at `--bind` (default
 `127.0.0.1:25565`); control listens on `--control-bind` (default `127.0.0.1:25567`). Both must be fixed loopback
-addresses. The project's `chunk.toml` needs a `[local]` section, which sets the environment name, profiles and process
-limits (see [`chunk-build`](../chunk-build/README.md#project-manifest)).
+addresses. The project's [HTTP routes](../chunk-build/sdk/README.md#http) are served at `--http-bind`, by default
+`127.0.0.1:25580` or, when that is taken, an ephemeral port that `chunk dev` prints. The project's `chunk.toml` needs a
+`[local]` section, which sets the environment name, profiles and process limits (see
+[`chunk-build`](../chunk-build/README.md#project-manifest)).
 
 State lives in `PROJECT/.chunk/local`, or `--state DIR`: the backend's data, published releases, JVM logs under
 `control/nodes/`, and `control.json`, which `chunk players` and `chunk nodes` read to reach control. One `chunk dev`

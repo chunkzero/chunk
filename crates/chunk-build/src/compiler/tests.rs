@@ -407,3 +407,94 @@ fn misplaced_and_invalid_crons_fail_the_build() {
         assert!(error.contains(expected), "{error}");
     }
 }
+
+#[test]
+fn http_routes_compile_into_actions_that_answer_requests() {
+    let output = tempfile::tempdir().unwrap();
+    let source = "import {defineHttp,hmacSha256,http,timingSafeEqual,v} from '#chunk'; export default defineHttp({ \
+        find: http.get('/players/:id/items', { args: {id:v.integer(), kind:v.optional(v.string())}, returns: v.string(), \
+            handler: (ctx, {id, kind}) => `${(ctx.caller as {kind: string}).kind} ${id + 1} ${kind}` }), \
+        add: http.post('/items', { args: {count:v.integer()}, returns: v.object({count:v.integer()}), \
+            handler: (ctx, {count}) => count === 0 ? ctx.respond(204) : {count} }), \
+        hook: http.post('/hook', { handler: (ctx) => { \
+            const signature = hmacSha256('key', ctx.request.body); \
+            if (!timingSafeEqual(signature, ctx.request.headers['x-signature'])) return ctx.respond(401); \
+            return ctx.respond(200, (ctx.request.json() as {text: string}).text, {'X-Seen': ctx.request.query.q}); } }) });";
+    compile_files(&[("http.ts", source)], output.path()).unwrap();
+    let contract: BackendMetadata =
+        serde_json::from_slice(&fs::read(output.path().join("contract.json")).unwrap()).unwrap();
+    assert_eq!(
+        serde_json::to_value(&contract.contracts.http).unwrap(),
+        json!({"find":{"method":"GET","path":"/players/:id/items"},"add":{"method":"POST","path":"/items"},
+            "hook":{"method":"POST","path":"/hook"}})
+    );
+    let pairs = |pairs: &[(&str, &str)]| -> Value {
+        pairs.iter().map(|(name, value)| json!({"name": name, "value": value})).collect()
+    };
+    let run = |name: &str, params: &[(&str, &str)], query: &[(&str, &str)], signature: &str, body: &str| {
+        let export = &contract.functions[&chunk_contract::http_function(name)].export;
+        let request = json!({"method": "", "path": "", "params": pairs(params), "query": pairs(query),
+            "headers": pairs(&[("x-signature", signature)]), "body": body});
+        let answer = guest::invoke(output.path(), export, &request, |op, _| match op {
+            "invocation" => Some(json!("request")),
+            "caller" => Some(json!({"kind": "http"})),
+            _ => None,
+        });
+        let answer = answer.unwrap();
+        (answer["status"].as_u64().unwrap(), answer["headers"].clone(), answer["body"].as_str().unwrap().to_owned())
+    };
+    let typed = pairs(&[("content-type", "application/json")]);
+    let find = |id: &str, query: &[(&str, &str)]| run("find", &[("id", id)], query, "", "");
+    assert_eq!(find("4", &[("other", "x")]), (200, typed.clone(), r#""http 5 undefined""#.into()));
+    assert_eq!(find("4", &[("kind", "7")]).2, r#""http 5 7""#);
+    let invalid = |field: &str| (400, typed.clone(), format!(r#"{{"error":"Invalid value for field: {field}"}}"#));
+    assert_eq!(find("four", &[]), invalid("id"));
+
+    let add = |body: &str| run("add", &[], &[], "", body);
+    assert_eq!(add(r#"{"count":2}"#), (200, typed.clone(), r#"{"count":2}"#.into()));
+    assert_eq!(add(r#"{"count":0}"#), (204, json!([]), String::new()));
+    assert_eq!(add(r#"{"count":"2"}"#), invalid("count"));
+    for (body, error) in [
+        ("", "Missing field: count"),
+        (r#"{"count":1,"x":1}"#, "Unknown field: x"),
+        ("[]", "The request body must be a JSON object"),
+        ("{", "The request body must be JSON"),
+    ] {
+        assert_eq!(add(body), (400, typed.clone(), json!({"error": error}).to_string()));
+    }
+
+    // From `printf '{"text":"hi"}' | openssl dgst -sha256 -hmac key`.
+    let signature = "4991614ca6c44269ceb8b70b29c9f2f01e282054edd8c25ef406431d3cb6e36c";
+    let seen = pairs(&[("content-type", "text/plain; charset=utf-8"), ("x-seen", "y")]);
+    assert_eq!(run("hook", &[], &[("q", "y")], signature, r#"{"text":"hi"}"#), (200, seen, "hi".into()));
+    assert_eq!(run("hook", &[], &[], signature, r#"{"text":"ho"}"#), (401, json!([]), String::new()));
+}
+
+#[test]
+fn misplaced_and_invalid_http_routes_fail_the_build() {
+    let output = tempfile::tempdir().unwrap();
+    for (name, body, expected) in [
+        (
+            "http.ts",
+            "export const route = http.get('/', {handler: ctx => ctx.respond(200)});",
+            "must default-export defineHttp",
+        ),
+        ("routes.ts", "export default defineHttp({});", "defineHttp belongs in server/http.ts: shared/routes"),
+        (
+            "http.ts",
+            "export default defineHttp({ a: http.get('/x/:a', {handler: ctx => ctx.respond(200)}), \
+                b: http.get('/x/:b', {handler: ctx => ctx.respond(200)}) });",
+            "HTTP routes a and b both answer GET /x/:b",
+        ),
+        (
+            "http.ts",
+            "export default defineHttp({ a: http.get('/', {args: {list: v.array(v.string())}, returns: v.null(), \
+                handler: () => null}) });",
+            "can't read list from its URL",
+        ),
+    ] {
+        let source = format!("import {{defineHttp,http,v}} from '#chunk'; {body}");
+        let error = compile_files(&[(name, &source)], output.path()).unwrap_err().to_string();
+        assert!(error.contains(expected), "{error}");
+    }
+}

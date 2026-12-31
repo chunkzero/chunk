@@ -1,6 +1,7 @@
 //! Platform methods, named `chunk:<name>`, whose arguments and results are protobuf messages.
 
 mod claims;
+mod http;
 mod jvm;
 mod operator;
 mod runner;
@@ -35,6 +36,7 @@ pub(super) async fn call(
         "manifest" => return Ok((None, manifest(service, principal, request).await?.encode_to_vec())),
         "watch" => return watches::watch(service, principal, request).await.map(|()| (None, Vec::new())),
         "unwatch" => return watches::unwatch(service, principal, request).map(|()| (None, Vec::new())),
+        "http" => return Ok((None, http::call(service, principal, request).await?.encode_to_vec())),
         "active" => return active(service, principal, request).map(|()| (None, Vec::new())),
         _ => {}
     }
