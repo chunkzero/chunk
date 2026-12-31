@@ -1,4 +1,6 @@
-use chunk_contract::{Deployment, FunctionKind, validate_wire_value};
+use std::collections::BTreeMap;
+
+use chunk_contract::{Deployment, FunctionKind, cron_function, validate_wire_value};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{Error, Job, JobCommand, JobIntent, JobState, Jobs, Result, WakeHandoff};
@@ -54,16 +56,19 @@ fn save(connection: &Connection, job: &Job) -> Result<()> {
     if payload.len() > 256 * 1024 {
         return Err(Error::Capacity);
     }
-    connection.execute("INSERT INTO _chunk_jobs (id,deployment,state,due_at,payload,updated_at) VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT(id) DO UPDATE SET state=excluded.state,due_at=excluded.due_at,payload=excluded.payload,updated_at=excluded.updated_at",params![job.id,job.deployment,state(job.state),job.due_at,payload,super::retention::now()])?;
+    connection.execute("INSERT INTO _chunk_jobs (id,deployment,state,due_at,payload,updated_at) VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT(id) DO UPDATE SET deployment=excluded.deployment,state=excluded.state,due_at=excluded.due_at,payload=excluded.payload,updated_at=excluded.updated_at",params![job.id,job.deployment,state(job.state),job.due_at,payload,super::retention::now()])?;
     Ok(())
 }
 
-fn target(connection: &Connection, job: &Job) -> Result<()> {
+fn retained(connection: &Connection, deployment: &str) -> Result<Deployment> {
     let encoded: Option<String> = connection
-        .query_row("SELECT contract FROM _chunk_deployments WHERE id=?1", [&job.deployment], |row| row.get(0))
+        .query_row("SELECT contract FROM _chunk_deployments WHERE id=?1", [deployment], |row| row.get(0))
         .optional()?;
-    let deployment: Deployment =
-        serde_json::from_str(&encoded.ok_or(Error::Invalid("job deployment is not retained"))?)?;
+    Ok(serde_json::from_str(&encoded.ok_or(Error::Invalid("job deployment is not retained"))?)?)
+}
+
+fn target(connection: &Connection, job: &Job) -> Result<()> {
+    let deployment = retained(connection, &job.deployment)?;
     let function = deployment.functions.get(&job.function).ok_or(Error::Invalid("unknown job function"))?;
     if function.kind != FunctionKind::Action || !function.arguments.accepts(&job.arguments) {
         return Err(Error::Invalid("job action contract"));
@@ -106,6 +111,74 @@ fn retiring(connection: &Connection, deployment: &str) -> Result<bool> {
     )?)
 }
 
+/// Makes a cron's job pending until its next time.
+fn rearm(job: &mut Job) -> Result<()> {
+    let schedule = job.cron.as_ref().ok_or(Error::Invalid("job is not a cron"))?;
+    job.due_at = schedule.next(super::retention::now()).map_err(Error::Invalid)?;
+    job.attempt = job.attempt.checked_add(1).ok_or(Error::Capacity)?;
+    job.state = JobState::Pending;
+    job.result = None;
+    Ok(())
+}
+
+fn set_crons(connection: &Connection, deployment: Option<&str>) -> Result<()> {
+    let (deployment, crons) = match deployment {
+        Some(deployment) if retiring(connection, deployment)? => {
+            return Err(Error::Invalid("deployment is retiring"));
+        }
+        Some(deployment) => (deployment, retained(connection, deployment)?.contracts.crons),
+        None => ("", BTreeMap::new()),
+    };
+    let mut records: BTreeMap<_, _> = load(connection)?.records.into_iter().map(|job| (job.id.clone(), job)).collect();
+    let mut wrote = false;
+    for (name, schedule) in crons {
+        let id = format!("cron/{name}");
+        let job = match records.remove(&id) {
+            Some(job)
+                if !job.state.terminal() && job.deployment == deployment && job.cron.as_ref() == Some(&schedule) =>
+            {
+                continue;
+            }
+            Some(mut job) => {
+                let unchanged = job.cron.as_ref() == Some(&schedule);
+                job.deployment = deployment.into();
+                job.cron = Some(schedule);
+                // One that is running takes its next time from the new schedule when it finishes.
+                if job.state.terminal() || (job.state == JobState::Pending && !unchanged) {
+                    rearm(&mut job)?;
+                }
+                job
+            }
+            None => Job {
+                due_at: schedule.next(super::retention::now()).map_err(Error::Invalid)?,
+                id,
+                deployment: deployment.into(),
+                function: cron_function(&name),
+                arguments: serde_json::json!({}),
+                caller: serde_json::json!({"kind": "cron"}),
+                attempt: 1,
+                state: JobState::Pending,
+                result: None,
+                cron: Some(schedule),
+            },
+        };
+        save(connection, &job)?;
+        wrote = true;
+    }
+    for mut job in records.into_values().filter(|job| job.cron.is_some()) {
+        job.cron = None;
+        if job.state == JobState::Pending {
+            job.state = JobState::Cancelled;
+        }
+        save(connection, &job)?;
+        wrote = true;
+    }
+    if wrote {
+        changed(connection)?;
+    }
+    Ok(())
+}
+
 pub(super) fn apply(connection: &Connection, intents: &[JobIntent], limits: &JobLimits) -> Result<()> {
     if intents.len() > 16 {
         return Err(Error::Capacity);
@@ -136,7 +209,7 @@ pub(super) fn apply(connection: &Connection, intents: &[JobIntent], limits: &Job
                 if exists {
                     return Err(Error::Invalid("scheduled job ID reused"));
                 }
-                let mut job = job.clone();
+                let mut job = Job::clone(job);
                 if retiring(connection, &job.deployment)? {
                     job.state = JobState::Cancelled;
                 }
@@ -144,7 +217,7 @@ pub(super) fn apply(connection: &Connection, intents: &[JobIntent], limits: &Job
             }
             JobIntent::Cancel { id, caller } => {
                 let mut job = get(connection, id)?;
-                if &job.caller != caller {
+                if &job.caller != caller || job.cron.is_some() {
                     return Err(Error::Invalid("job caller mismatch"));
                 }
                 match job.state {
@@ -157,6 +230,7 @@ pub(super) fn apply(connection: &Connection, intents: &[JobIntent], limits: &Job
             JobIntent::Retry { id, caller, due_at, acknowledge_possible_effects } => {
                 let mut job = get(connection, id)?;
                 if &job.caller != caller
+                    || job.cron.is_some()
                     || !acknowledge_possible_effects
                     || !matches!(job.state, JobState::Failed | JobState::Unknown | JobState::Cancelled)
                 {
@@ -194,7 +268,11 @@ pub(super) fn command(transaction: &Connection, command: JobCommand, limits: &Jo
             let mut recovered = false;
             for mut job in jobs.records {
                 if job.state == JobState::Running {
-                    job.state = JobState::Unknown;
+                    if job.cron.is_some() {
+                        rearm(&mut job)?;
+                    } else {
+                        job.state = JobState::Unknown;
+                    }
                     save(transaction, &job)?;
                     recovered = true;
                 }
@@ -218,7 +296,13 @@ pub(super) fn command(transaction: &Connection, command: JobCommand, limits: &Jo
                 return Err(Error::Invalid("job completion state"));
             }
             let mut job = get(transaction, &id)?;
-            if job.state == JobState::Running && job.attempt == attempt {
+            if job.state != JobState::Running || job.attempt != attempt {
+                return load(transaction);
+            }
+            if job.cron.is_some() {
+                rearm(&mut job)?;
+                save(transaction, &job)?;
+            } else {
                 let previous = charge(&job)?;
                 if let Some(value) = &result {
                     validate_wire_value(value).map_err(Error::Invalid)?;
@@ -231,9 +315,10 @@ pub(super) fn command(transaction: &Connection, command: JobCommand, limits: &Jo
                     job.result = None;
                 }
                 save(transaction, &job)?;
-                changed(transaction)?;
             }
+            changed(transaction)?;
         }
+        JobCommand::SetCrons { deployment } => set_crons(transaction, deployment.as_deref())?,
         JobCommand::CancelDeployment { deployment } => {
             super::deployments::retire(transaction, &deployment)?;
             let mut cancelled = false;

@@ -65,6 +65,44 @@ fn core_config(directory: &Path) -> CoreConfig {
     }
 }
 
+/// Core runs the crons of the release control makes current, and moves on with it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn crons_follow_the_current_release() {
+    let directory = tempfile::tempdir().unwrap();
+    let core = Core::start(core_config(directory.path()), || {}).await.unwrap();
+    let backend = core.backend().unwrap();
+    for (id, minutes) in [("first", 600), ("second", 1200)] {
+        let mut deployment = bundle(id, "Crons");
+        let function = serde_json::json!({
+            "kind": "action", "visibility": "internal", "export": "cron_tick",
+            "arguments": {"type": "object", "fields": {}}, "result": {"type": "null"}
+        });
+        deployment.functions.insert("crons/tick".into(), serde_json::from_value(function).unwrap());
+        deployment.contracts.crons = [("tick".into(), chunk_contract::CronSchedule::Minutes(minutes))].into();
+        core.deploy(deployment).await.unwrap();
+        let release = serde_json::json!({
+            "apps": {"lobby": {"id": "lobby", "jar": "lobby.jar", "sha256": "digest", "java_version": 25,
+                "sessions": {"default": {"machine_profile": "small", "capacity": 8}}}},
+            "deployment": {"environment": "test", "deployment": id}, "release_id": id,
+            "profiles": {"small": {"memory_mib": 512, "max_sessions": 2}},
+            "session_types": {"lobby/default": {"app": "lobby", "machine_profile": "small", "capacity": 8}},
+            "max_processes": 1, "idle_node_timeout_seconds": 0
+        });
+        core.activate(serde_json::from_value(release).unwrap(), chunk_control::DrainPolicy::default()).unwrap();
+        tokio::time::timeout(Duration::from_secs(20), async {
+            let caller = || serde_json::json!({"kind": "cron"}).into();
+            while backend.job("cron/tick".into(), caller()).await.map_or(true, |job| job.deployment != id) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(backend.wake_handoff().await.unwrap().due_at.is_some());
+    }
+    drop(backend);
+    core.stop(|| {}).await.unwrap();
+}
+
 /// A gateway on a loopback port that sends every player on `route`, as `chunk dev` runs one.
 pub(crate) struct LocalGateway {
     pub address: SocketAddr,

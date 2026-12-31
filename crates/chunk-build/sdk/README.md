@@ -29,6 +29,7 @@ A project's backend sources are:
 | Path                        | Contents                                                          | Function paths                       |
 | --------------------------- | ----------------------------------------------------------------- | ------------------------------------ |
 | `server/schema/index.ts`    | `export default defineSchema({...})`                              |                                      |
+| `server/crons.ts`           | `export default defineCrons({...})`                               | `crons/<name>`                       |
 | `server/**/*.ts`            | Shared functions and helpers, except `server/migrations/`         | `shared/<file path>/<export>`        |
 | `apps/**/app.ts`            | An app: `export default defineApp({...})`                         |                                      |
 | `apps/**/scope.ts`          | Hooks and commands for the apps below it; `apps/scope.ts` is root |                                      |
@@ -332,6 +333,34 @@ rejected mutation schedules nothing. `scheduler.cancel(id)` cancels pending work
 interrupted mid-run becomes unknown and is never retried automatically; retry a failed, unknown or cancelled job with
 `scheduler.retry(id, at, { acknowledgePossibleEffects: true })`. Under management, a suspended environment wakes for its
 next due job.
+
+### Crons
+
+`server/crons.ts` declares the environment's recurring jobs:
+
+```ts
+import { cron, defineCrons } from "#chunk";
+import { refreshLeaderboard, resetSeason } from "./references.ts"; // Function references, as above.
+
+export default defineCrons({
+  leaderboard: cron.every({ minutes: 5 }, (ctx) => ctx.runMutation(refreshLeaderboard, {})),
+  reconcile: cron.daily({ hour: 4 }, (ctx) => {
+    // ...
+  }),
+  weeklyReset: cron("0 0 * * 1", (ctx) => ctx.runMutation(resetSeason, {})),
+});
+```
+
+A handler gets an action's context and its 30 seconds, with `{ kind: "cron" }` as its `caller`, and what it returns is
+ignored. Its key names it in logs. Times are UTC: `every` runs at each multiple of its interval, a whole number of
+minutes or hours, and `cron` takes a five-field cron expression. An invalid schedule fails the build. An environment has
+at most 64 crons; spread maps from other files to split a large one.
+
+Crons belong to the environment, not to an app or scope, and always run on its current release, starting when that
+release becomes current. A run already going when a release replaces it finishes on the old one. A cron never overlaps
+itself: times that pass while it runs are skipped. One that fell due while the environment was down runs once when it is
+back, but a run that failed or was interrupted isn't retried before its next time. Under management, a suspended
+environment wakes for its crons, so one that runs every few minutes keeps it from sleeping for long.
 
 ## Apps and scopes
 

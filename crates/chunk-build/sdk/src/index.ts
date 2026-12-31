@@ -65,6 +65,8 @@ export type { SessionMethodDeclaration, SessionMethodReference } from "./session
 export { defineMigration } from "./migrations.ts";
 export type { MigrationDefinition, Migrations } from "./migrations.ts";
 
+export { cron, defineCrons } from "./crons.ts";
+export type { CronDefinition, CronHandler, CronInterval, CronsDefinition } from "./crons.ts";
 export type { JobId, Scheduler } from "./jobs.ts";
 export type { CommandEffectReceipt, CommandPlayer, CommandSession, CommandRouting } from "./command-effects.ts";
 export type { ActionRouting, MoveRefusal, MoveResult } from "./routing.ts";

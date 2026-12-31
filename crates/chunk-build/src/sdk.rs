@@ -11,6 +11,7 @@ use crate::{migrations::Journal, project::Inventory, quote};
 pub(crate) const SOURCES: &[(&str, &str)] = &[
     ("apps.ts", include_str!("../sdk/src/apps.ts")),
     ("bridge.ts", include_str!("../sdk/src/bridge.ts")),
+    ("crons.ts", include_str!("../sdk/src/crons.ts")),
     ("console.ts", include_str!("../sdk/src/console.ts")),
     ("runtime.ts", include_str!("../sdk/src/runtime.ts")),
     ("index.ts", include_str!("../sdk/src/index.ts")),

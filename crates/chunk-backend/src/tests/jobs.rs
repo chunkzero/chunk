@@ -341,11 +341,12 @@ async fn a_restart_after_the_retirement_committed_completes_it_and_cancels_a_lat
         attempt: 1,
         state: JobState::Pending,
         result: None,
+        cron: None,
     };
     let operation = chunk_store::Operation { id: "late".into(), fingerprint: [0; 32] };
     let expected = store.snapshot().unwrap().revision;
     let commit = chunk_store::Commit { expected, operation, writes: vec![], result: json!(null) };
-    store.commit_with_jobs(commit, vec![chunk_store::JobIntent::Schedule(late)]).unwrap();
+    store.commit_with_jobs(commit, vec![chunk_store::JobIntent::Schedule(Box::new(late))]).unwrap();
     drop(store);
     let restarted = backend(&directory);
     for _ in 0..100 {
@@ -356,4 +357,72 @@ async fn a_restart_after_the_retirement_committed_completes_it_and_cancels_a_lat
     }
     assert!(restarted.deployments().await.unwrap().is_empty());
     assert_eq!(job(&restarted, "late").await.state, JobState::Cancelled);
+}
+
+#[tokio::test]
+async fn a_cron_runs_as_the_environment_and_becomes_pending_again() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut crons = deployment("old", 1);
+    crons.module = crate::tests::module(
+        "export function read(ctx) { return ctx.db.get('counts','cron')?.value ?? 0; }
+export function record(ctx) { ctx.db.put('counts',ctx.caller.kind,{value:read(ctx)+1}); return null; }
+export function tick(ctx) { ctx.runMutation('record',null); return null; }",
+    );
+    crons.functions.retain(|name, _| name == "read");
+    let action = Function {
+        kind: FunctionKind::Action,
+        visibility: Visibility::Internal,
+        export: "tick".into(),
+        arguments: Schema::Object { fields: [].into() },
+        result: Schema::Null,
+    };
+    let record =
+        Function { kind: FunctionKind::Mutation, export: "record".into(), arguments: Schema::Null, ..action.clone() };
+    crons.functions.extend([("record".into(), record), ("crons/tick".into(), action)]);
+    let schedule = chunk_contract::CronSchedule::Expression("0 0 1 1 *".into());
+    crons.contracts.crons = [("tick".into(), schedule.clone())].into();
+    let first = backend(&directory);
+    first.deploy(crons).await.unwrap();
+    drop(first);
+    // One that fell due while the environment was down.
+    let due = Job {
+        id: "cron/tick".into(),
+        deployment: "old".into(),
+        function: "crons/tick".into(),
+        arguments: json!({}),
+        caller: json!({"kind":"cron"}),
+        due_at: now() - 60_000,
+        attempt: 1,
+        state: JobState::Pending,
+        result: None,
+        cron: Some(schedule),
+    };
+    let mut store = SqliteStore::open(directory.path().join("jobs.db"), "jobs").unwrap();
+    let operation = chunk_store::Operation { id: "due".into(), fingerprint: [0; 32] };
+    let expected = store.snapshot().unwrap().revision;
+    let commit = chunk_store::Commit { expected, operation, writes: vec![], result: json!(null) };
+    store.commit_with_jobs(commit, vec![chunk_store::JobIntent::Schedule(Box::new(due))]).unwrap();
+    drop(store);
+
+    let backend = backend(&directory);
+    backend.schedule_crons(Some(DeploymentId::new("old").unwrap())).await.unwrap();
+    let job = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let job = backend.job("cron/tick".into(), json!({"kind":"cron"}).into()).await.unwrap();
+            if job.attempt == 2 {
+                return job;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(job.state, JobState::Pending);
+    assert!(job.due_at > now());
+    assert_eq!(count(&backend, "anyone").await, 1);
+
+    let deployment = DeploymentId::new("old").unwrap();
+    assert!(matches!(backend.release(deployment.clone()).await, Err(Error::Busy)));
+    backend.schedule_crons(None).await.unwrap();
+    assert!(backend.release(deployment).await.unwrap());
 }
