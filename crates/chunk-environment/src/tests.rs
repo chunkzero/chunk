@@ -80,15 +80,7 @@ async fn crons_follow_the_current_release() {
         deployment.functions.insert("crons/tick".into(), serde_json::from_value(function).unwrap());
         deployment.contracts.crons = [("tick".into(), chunk_contract::CronSchedule::Minutes(minutes))].into();
         core.deploy(deployment).await.unwrap();
-        let release = serde_json::json!({
-            "apps": {"lobby": {"id": "lobby", "jar": "lobby.jar", "sha256": "digest", "java_version": 25,
-                "sessions": {"default": {"machine_profile": "small", "capacity": 8}}}},
-            "deployment": {"environment": "test", "deployment": id}, "release_id": id,
-            "profiles": {"small": {"memory_mib": 512, "max_sessions": 2}},
-            "session_types": {"lobby/default": {"app": "lobby", "machine_profile": "small", "capacity": 8}},
-            "max_processes": 1, "idle_node_timeout_seconds": 0
-        });
-        core.activate(serde_json::from_value(release).unwrap(), chunk_control::DrainPolicy::default()).unwrap();
+        core.activate(release(id), chunk_control::DrainPolicy::default()).unwrap();
         tokio::time::timeout(Duration::from_secs(20), async {
             let caller = || serde_json::json!({"kind": "cron"}).into();
             while backend.job("cron/tick".into(), caller()).await.map_or(true, |job| job.deployment != id) {
@@ -103,9 +95,77 @@ async fn crons_follow_the_current_release() {
     core.stop(|| {}).await.unwrap();
 }
 
+/// Release `id` of the test environment.
+fn release(id: &str) -> chunk_control::Release {
+    serde_json::from_value(serde_json::json!({
+        "apps": {"lobby": {"id": "lobby", "jar": "lobby.jar", "sha256": "digest", "java_version": 25,
+            "sessions": {"default": {"machine_profile": "small", "capacity": 8}}}},
+        "deployment": {"environment": "test", "deployment": id}, "release_id": id,
+        "profiles": {"small": {"memory_mib": 512, "max_sessions": 2}},
+        "session_types": {"lobby/default": {"app": "lobby", "machine_profile": "small", "capacity": 8}},
+        "max_processes": 1, "idle_node_timeout_seconds": 0
+    }))
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_gateway_answers_http_with_the_current_releases_routes() {
+    let directory = tempfile::tempdir().unwrap();
+    let core = Core::start(core_config(directory.path()), || {}).await.unwrap();
+    let string = serde_json::json!({"schema": {"type": "string"}});
+    let pairs = serde_json::json!({"schema": {"type": "array", "items":
+        {"type": "object", "fields": {"name": string, "value": string}}}});
+    let deploy = async |id: &str| {
+        let mut deployment = bundle(id, "HTTP");
+        let function = serde_json::json!({
+            "kind": "action", "visibility": "internal", "export": "http_echo",
+            "arguments": {"type": "object", "fields": {
+                "method": string, "path": string, "params": pairs, "query": pairs, "headers": pairs, "body": string}},
+            "result": {"type": "object", "fields": {
+                "status": {"schema": {"type": "integer"}}, "headers": pairs, "body": string}},
+        });
+        deployment.functions.insert("http/echo".into(), serde_json::from_value(function).unwrap());
+        let route = serde_json::json!({"echo": {"method": "POST", "path": "/echo/:name"}});
+        deployment.contracts.http = serde_json::from_value(route).unwrap();
+        deployment.module = module(&format!(
+            "export function http_echo(ctx, request) {{
+                if (request.body === 'throw') throw new Error('secret detail');
+                const custom = request.headers.find((header) => header.name === 'x-custom').value;
+                const headers = [{{name: 'x-release', value: {id:?}}}, {{name: 'content-length', value: '1'}}];
+                const body = [ctx.caller.kind, request.params[0].value, request.query[0].value, custom, request.body];
+                return {{status: 201, headers, body: body.join('|')}};
+            }}"
+        ));
+        core.deploy(deployment).await.unwrap();
+        core.activate(release(id), chunk_control::DrainPolicy::default()).unwrap();
+    };
+    deploy("first").await;
+    let gateway = LocalGateway::start(core.route().unwrap()).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let url = |path: &str| format!("http://{}{path}", gateway.http);
+    let echo = async |body: String| {
+        let request = client.post(url("/echo/a%20b?q=c%26d")).header("x-custom", "1").header("x-custom", "2");
+        let response = request.body(body).send().await.unwrap();
+        let release = response.headers().get("x-release").map(|release| release.to_str().unwrap().to_owned());
+        (response.status().as_u16(), release, response.text().await.unwrap())
+    };
+    assert_eq!(echo("hé".into()).await, (201, Some("first".into()), "http|a b|c&d|1, 2|hé".into()));
+    deploy("second").await;
+    assert_eq!(echo("x".into()).await.1.as_deref(), Some("second"));
+
+    assert_eq!(echo("throw".into()).await, (500, None, r#"{"error":"Internal error"}"#.into()));
+    assert_eq!(echo("x".repeat(128 * 1024 + 1)).await.0, 413);
+    assert_eq!(client.get(url("/other")).send().await.unwrap().status(), 404);
+    let refused = client.get(url("/echo/a")).send().await.unwrap();
+    assert_eq!((refused.status().as_u16(), &refused.headers()["allow"]), (405, &"POST".parse().unwrap()));
+    gateway.stop().await;
+    core.stop(|| {}).await.unwrap();
+}
+
 /// A gateway on a loopback port that sends every player on `route`, as `chunk dev` runs one.
 pub(crate) struct LocalGateway {
     pub address: SocketAddr,
+    pub http: SocketAddr,
     stop: CancellationToken,
     task: JoinHandle<io::Result<()>>,
 }
@@ -113,16 +173,22 @@ pub(crate) struct LocalGateway {
 impl LocalGateway {
     pub(crate) async fn start(route: chunk_proxy::Route) -> Self {
         let routes = chunk_proxy::StaticRoutes::new(chunk_proxy::RouteTable::any(route));
-        let config = chunk_proxy::Config { routes: std::sync::Arc::new(routes), ..Default::default() };
-        let proxy = chunk_proxy::Proxy::bind("127.0.0.1:0".parse().unwrap(), config).await.unwrap();
+        let loopback = "127.0.0.1:0".parse().unwrap();
+        let config = chunk_proxy::Config {
+            routes: std::sync::Arc::new(routes),
+            http_bind: Some(loopback),
+            ..Default::default()
+        };
+        let proxy = chunk_proxy::Proxy::bind(loopback, config).await.unwrap();
         let address = proxy.local_addr().unwrap();
+        let http = proxy.http_addr().unwrap().unwrap();
         let stop = CancellationToken::new();
         let shutdown = stop.clone();
         let task = tokio::spawn(proxy.run(async move {
             shutdown.cancelled().await;
             Ok(())
         }));
-        Self { address, stop, task }
+        Self { address, http, stop, task }
     }
 
     pub(crate) async fn stop(self) {

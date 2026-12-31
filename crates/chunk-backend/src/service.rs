@@ -152,6 +152,10 @@ pub(crate) enum Command {
         id: DeploymentId,
         reply: Request<BTreeMap<String, FunctionKind>>,
     },
+    Contract {
+        id: DeploymentId,
+        reply: Request<Arc<Deployment>>,
+    },
     JobStatus {
         id: String,
         caller: Json,
@@ -240,6 +244,7 @@ impl Command {
             Self::DomainManifest { reply, .. } => reply.finish(Err(error)),
             Self::Functions { reply, .. } => reply.finish(Err(error)),
 
+            Self::Contract { reply, .. } => reply.finish(Err(error)),
             Self::JobStatus { reply, .. } => reply.finish(Err(error)),
             Self::WakeHandoff { reply } => reply.finish(Err(error)),
             Self::JobControl { reply, .. } => reply.finish(Err(error)),
@@ -341,6 +346,8 @@ struct Owner {
     queue: Arc<EngineQueue>,
     lane: Arc<crate::system::Lane>,
     activity: chunk_service::Activity,
+    /// The HTTP requests running at once: half of the live actions, leaving the rest to players.
+    http: Semaphore,
     stopped: Arc<AtomicBool>,
     thread: std::sync::Mutex<Option<JoinHandle<()>>>,
     retirements: Retirements,
@@ -414,6 +421,7 @@ impl Backend {
             queue: Arc::default(),
             lane: Arc::new(crate::system::Lane::new(budgets.system)),
             activity: chunk_service::Activity::default(),
+            http: Semaphore::new(1),
             stopped: Arc::default(),
             thread: std::sync::Mutex::new(None),
             retirements: Retirements::start().expect("retirement thread"),
@@ -479,6 +487,7 @@ impl Backend {
         }
         let moves = effects.moves.clone();
         let secrets = effects.secrets.clone();
+        let http = (crate::actor::action_limit(&effects.executor, &budgets) / 2).max(1);
         let (events, incoming) = queue::channel(EVENTS);
         let engine_queue = Arc::new(EngineQueue::default());
         let dequeued = engine_queue.clone();
@@ -519,6 +528,7 @@ impl Backend {
             queue: engine_queue,
             lane,
             activity,
+            http: Semaphore::new(http),
             stopped,
             thread: std::sync::Mutex::new(Some(thread)),
             retirements,
@@ -797,6 +807,29 @@ impl Backend {
     /// Rejects unknown or releasing deployments.
     pub async fn functions(&self, id: DeploymentId) -> Result<BTreeMap<String, FunctionKind>> {
         self.submit(|reply| Command::Functions { id, reply }).await
+    }
+
+    /// The contract of the exact retained deployment.
+    pub(crate) async fn contract(&self, id: DeploymentId) -> Result<Arc<Deployment>> {
+        self.submit(|reply| Command::Contract { id, reply }).await
+    }
+
+    /// Waits for a place among the HTTP requests running at once.
+    pub(crate) async fn http_permit(&self) -> Result<tokio::sync::SemaphorePermit<'_>> {
+        self.0.http.acquire().await.map_err(|_| Error::Closed)
+    }
+
+    /// Starts the action of an HTTP route, as [`Self::start_action`] does.
+    pub(crate) async fn start_http(&self, id: ActionId, call: Call) -> Result<ActionHandle> {
+        call.validate_limit(512)?;
+        let bytes = id.incarnation.len() + call.bytes();
+        self.submit_sized(bytes, |reply| Command::StartAction {
+            purpose: crate::commands::Purpose::Http,
+            id,
+            call,
+            reply,
+        })
+        .await
     }
 
     /// Starts the hook `call` names under an identity from [`Self::allocate_action_id`], as

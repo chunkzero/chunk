@@ -514,3 +514,20 @@ defineCrons({
   // @ts-expect-error crons are created with cron()
   bare: () => {},
 });
+
+import { defineHttp, http } from "../src/index.ts";
+
+defineHttp({
+  item: http.get("/items/:id", {
+    args: { id: v.integer() },
+    returns: v.object({ name: v.string() }),
+    handler: (ctx, { id }) => (id > 0 ? { name: id.toFixed() } : ctx.respond(404)),
+  }),
+  hook: http.post("/hook", { handler: (ctx) => ctx.respond(200, ctx.request.body) }),
+  // @ts-expect-error the handler must return what `returns` says
+  wrong: http.post("/wrong", { args: {}, returns: v.string(), handler: () => 1 }),
+  // @ts-expect-error without `returns`, a handler answers with ctx.respond
+  bare: http.post("/bare", { handler: () => "text" }),
+  // @ts-expect-error routes are created with http.get() and the others
+  plain: () => {},
+});

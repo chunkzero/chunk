@@ -7,7 +7,7 @@ use std::{
 
 use chunk_service::{Activity, Busy};
 use tokio::{
-    sync::{Notify, OwnedSemaphorePermit, Semaphore, watch},
+    sync::{Notify, OwnedSemaphorePermit, Semaphore, SemaphorePermit, watch},
     time::{Instant, sleep, timeout, timeout_at},
 };
 use tokio_util::sync::{CancellationToken, WaitForCancellationFuture};
@@ -28,6 +28,8 @@ const ACTIVE_EVERY: Duration = Duration::from_secs(1);
 const CLOSE_WAIT: Duration = Duration::from_secs(10);
 /// How long a status from the environment's hooks answers pings for its hostname, so ping floods don't reach core.
 const STATUS_FRESH: Duration = Duration::from_secs(5);
+/// HTTP requests the environment answers at once through this gateway.
+const HTTP_REQUESTS: usize = 64;
 /// Hostnames whose statuses are kept.
 const MAX_STATUSES: usize = 64;
 
@@ -40,6 +42,7 @@ pub(in crate::server) struct Tenant {
     authenticating: Arc<Semaphore>,
     logins: Mutex<Bucket>,
     egress: Arc<Mutex<Bucket>>,
+    http: Semaphore,
     link: Mutex<Option<Arc<Link>>>,
     /// The machines the environment's route lists now.
     machines: watch::Sender<MachineAddresses>,
@@ -60,6 +63,7 @@ impl Tenant {
             authenticating: Arc::new(Semaphore::new(limits.authenticating.get())),
             logins: Mutex::new(Bucket::new(limits.logins_per_second.into())),
             egress: Bucket::shared(limits.egress_bytes_per_second),
+            http: Semaphore::new(HTTP_REQUESTS),
             link: Mutex::default(),
             machines: watch::Sender::new(route.machines.clone()),
             statuses: tokio::sync::Mutex::default(),
@@ -99,6 +103,11 @@ impl Tenant {
     pub fn admit_login(&self) -> Option<OwnedSemaphorePermit> {
         let permit = self.authenticating.clone().try_acquire_owned().ok()?;
         lock(&self.logins).try_take().then_some(permit)
+    }
+
+    /// A place among the environment's HTTP requests, or `None` when it takes no more now.
+    pub fn admit_http(&self) -> Option<SemaphorePermit<'_>> {
+        self.http.try_acquire().ok()
     }
 
     /// Limits what `stream` sends by the environment's egress rate and a player's.

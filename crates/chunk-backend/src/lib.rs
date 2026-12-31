@@ -23,6 +23,7 @@ mod effects;
 mod engine;
 mod evaluate;
 mod hooks;
+mod http;
 mod limits;
 mod migrations;
 mod moves;
@@ -41,6 +42,7 @@ pub use commands::{
 };
 pub use effects::{ActionEffects, Secrets};
 pub use engine::{DeploymentId, ExecutionError, Executor, Json};
+pub use http::{HttpRequest, HttpResponse, MAX_HTTP_BODY};
 pub use limits::{ACTION_HEAP_BYTES, Budgets, Limit};
 pub use moves::PlayerMoves;
 pub use send::{SendBudget, SendCharge};

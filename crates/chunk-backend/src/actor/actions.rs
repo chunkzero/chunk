@@ -80,7 +80,7 @@ pub(super) struct Actions {
 
 /// How many live actions [`Budgets::actions`] holds, at least one, each reserving its engine's heap in process or
 /// [`REMOTE_ACTION_BYTES`] on a runner.
-pub(super) fn limit(executor: &crate::Executor, budgets: &Budgets) -> usize {
+pub(crate) fn limit(executor: &crate::Executor, budgets: &Budgets) -> usize {
     let reservation = match executor {
         crate::Executor::InProcess => Limits::default().heap_bytes,
         crate::Executor::Remote { .. } => REMOTE_ACTION_BYTES,
@@ -165,7 +165,8 @@ impl Actions {
             events: self.events.clone(),
             slots: self.slots.clone(),
             cancellation: cancellation.clone(),
-            moves: matches!(purpose, crate::commands::Purpose::Function).then(|| self.effects.moves.clone()),
+            moves: matches!(purpose, crate::commands::Purpose::Function | crate::commands::Purpose::Http)
+                .then(|| self.effects.moves.clone()),
             secrets: if hook { Arc::default() } else { self.effects.secrets() },
         }
     }
@@ -505,15 +506,15 @@ impl Actor {
         trusted: bool,
         cancellation: &Cancellation,
     ) -> Result<(Arc<Deployment>, Function, bool)> {
-        if matches!(purpose, crate::commands::Purpose::Function) {
-            self.normalize_scoped_call(call, trusted)?;
-        } else {
-            self.check_deployment(&call.deployment)?;
+        match purpose {
+            crate::commands::Purpose::Function => self.normalize_scoped_call(call, trusted)?,
+            crate::commands::Purpose::Http => self.normalize_scoped_call(call, true)?,
+            _ => self.check_deployment(&call.deployment)?,
         }
         let deployment = self.versions.get(&call.deployment).and_then(Option::as_ref).ok_or(Error::Contract)?.clone();
         let (function, writable) = match purpose {
             crate::commands::Purpose::Hook => crate::hooks::resolve(&deployment, call)?,
-            crate::commands::Purpose::Function => {
+            crate::commands::Purpose::Function | crate::commands::Purpose::Http => {
                 (deployment.functions.get(&call.function).ok_or(Error::Unknown)?.clone(), true)
             }
             crate::commands::Purpose::Command(binding) => {

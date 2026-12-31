@@ -25,6 +25,7 @@ pub use destinations::{Destination, DestinationManifest, DestinationOverflow, De
 mod domains;
 mod effects;
 mod env;
+mod http;
 pub use domains::{
     DOMAIN_MANIFEST_VERSION, DomainManifest, DomainScope, FAVICON_PREFIX, Hook, HookEvent, MAX_ICON_BYTES, domain_path,
 };
@@ -51,6 +52,7 @@ pub use session_methods::{SessionMethodDeclaration, SessionMethods};
 
 pub use connections::ControlConnection;
 pub use crons::{CronSchedule, cron_function};
+pub use http::{HttpMatch, HttpMethod, HttpRoute, http_function, match_http};
 
 pub use deployment::{
     CONTRACT_VERSION, Contracts, Deployment, Function, FunctionKind, MODULE_BYTES, Visibility, validate_wire_value,

@@ -1,7 +1,7 @@
 use std::{
     fs,
     io::{self, IsTerminal},
-    net::SocketAddr,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -39,6 +39,9 @@ pub(crate) struct Options {
     /// Control address, shared by every release.
     #[arg(long, default_value = "127.0.0.1:25567")]
     control_bind: SocketAddr,
+    /// Where the project's HTTP routes are served (defaults to 127.0.0.1:25580, or an ephemeral port when it's taken).
+    #[arg(long)]
+    http_bind: Option<SocketAddr>,
     /// Where the resource pack server listens (defaults to an ephemeral loopback port).
     #[arg(long, default_value = "127.0.0.1:0")]
     pack_bind: SocketAddr,
@@ -66,6 +69,8 @@ pub(crate) struct Options {
     environment: Option<String>,
 }
 
+const DEFAULT_HTTP_BIND: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 25580);
+
 struct Settings {
     state: PathBuf,
     /// The asset store every version's revision is built into, which JVMs read from.
@@ -79,6 +84,7 @@ struct Settings {
     java: PathBuf,
     bind: SocketAddr,
     control_bind: SocketAddr,
+    http_bind: SocketAddr,
     offline_logins: bool,
     connection_timeout: Option<Duration>,
     /// Selects the `[env.<name>.vars]` deployments read.
@@ -162,6 +168,10 @@ async fn serve(
         tokio::spawn(logs::follow_jvms(state.join("control").join("nodes"), reporter.clone(), stop.clone()));
     }
     available_addresses(options.bind, options.control_bind)?;
+    let http_bind = options.http_bind.unwrap_or_else(|| {
+        let free = std::net::TcpListener::bind(DEFAULT_HTTP_BIND).is_ok();
+        if free { DEFAULT_HTTP_BIND } else { SocketAddr::new(DEFAULT_HTTP_BIND.ip(), 0) }
+    });
     reporter.running("Build", "Compiling the backend and apps");
     let started = Instant::now();
     let built = building::execute(&project, building::BuildMode::Dev, stop.clone(), reporter.build_progress()).await?;
@@ -186,6 +196,7 @@ async fn serve(
         java: staged.java.clone(),
         bind: options.bind,
         control_bind: options.control_bind,
+        http_bind,
         offline_logins: options.offline_logins,
         connection_timeout: options.connection_timeout_seconds.map(Duration::from_secs),
         environment_name: options.environment.clone(),

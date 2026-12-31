@@ -40,7 +40,7 @@ enum Command {
     Create(creation::Options),
     /// Run the local dev server.
     #[command(visible_alias = "local")]
-    Dev(local::Options),
+    Dev(Box<local::Options>),
     /// Build the backend and apps into one portable release archive.
     Build(building::Options),
     /// Delete build output and local dev state, keeping local backend data unless --data is set.
@@ -93,7 +93,7 @@ async fn main() -> ExitCode {
 async fn run(cli: Cli) -> io::Result<()> {
     match cli.command {
         Command::Create(options) => creation::run(&options),
-        Command::Dev(options) => local::run(options).await,
+        Command::Dev(options) => local::run(*options).await,
         Command::Build(options) => building::run(options).await,
         Command::Clean(options) => cleaning::run(&options),
         Command::Gen(options) => {

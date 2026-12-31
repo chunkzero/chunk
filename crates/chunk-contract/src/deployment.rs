@@ -72,6 +72,9 @@ pub struct Contracts {
     /// The environment's crons, by name. Each runs the action at [`crate::cron_function`].
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub crons: BTreeMap<String, crate::CronSchedule>,
+    /// The environment's HTTP routes, by name. Each runs the action at [`crate::http_function`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub http: BTreeMap<String, crate::HttpRoute>,
 }
 
 impl Deployment {
@@ -129,6 +132,7 @@ impl Deployment {
         for (name, schedule) in &contracts.crons {
             schedule.validate(name, self.functions.get(&crate::cron_function(name)))?;
         }
+        crate::http::validate(&contracts.http, &self.functions)?;
         if let Some(destinations) = &contracts.destinations {
             destinations.validate()?;
             destinations.validate_configurations(contracts.session_configurations.as_ref())?;

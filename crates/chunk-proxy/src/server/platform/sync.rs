@@ -88,7 +88,12 @@ impl Connection {
 
     /// Runs `message`, which names no stream, returning its result.
     pub async fn unfenced(&self, message: CallRequest) -> io::Result<Vec<u8>> {
-        let outcome = self.send(message, RPC_TIMEOUT).await?;
+        self.unfenced_within(message, RPC_TIMEOUT).await
+    }
+
+    /// [`Self::unfenced`], waiting for up to `timeout`.
+    pub async fn unfenced_within(&self, message: CallRequest, timeout: Duration) -> io::Result<Vec<u8>> {
+        let outcome = self.send(message, timeout).await?;
         outcome.map(|(result, _)| result).map_err(|error| io::Error::other(Failure(error)))
     }
 

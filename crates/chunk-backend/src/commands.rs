@@ -19,6 +19,7 @@ const PENDING_EFFECTS: usize = 8;
 pub(crate) enum Purpose {
     Function,
     Hook,
+    Http,
     Command(Arc<CommandBinding>),
 }
 
@@ -27,6 +28,7 @@ impl Purpose {
         match self {
             Self::Function => "function",
             Self::Hook => "hook",
+            Self::Http => "http",
             Self::Command(_) => "command",
         }
     }

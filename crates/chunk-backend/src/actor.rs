@@ -37,6 +37,8 @@ mod subscriptions;
 mod watches;
 mod workers;
 
+pub(crate) use actions::limit as action_limit;
+
 pub(crate) use workers::{Computed, Evaluated};
 
 /// How many deployments the backend holds at once.
@@ -379,6 +381,10 @@ impl Actor {
                     .map(|(name, function)| (name.clone(), function.kind))
                     .collect()
             })),
+            Command::Contract { id, reply } => reply.finish(
+                self.check_deployment(&id)
+                    .and_then(|()| self.versions.get(&id).and_then(Option::clone).ok_or(Error::Unknown)),
+            ),
             Command::PrepareAction { reply } => reply.finish(self.actions.prepare()),
             Command::ActionIdentity { id, reply } => reply.finish(self.actions.identity(&id)),
             Command::OwnedIdentity { id, owner, request, reply } => {
