@@ -62,7 +62,7 @@ pub(crate) struct Work {
     /// Session methods by operation ID, within the JVM's method budget. The topic carries those still awaiting their
     /// result.
     methods: BTreeMap<String, Method>,
-    /// The sequences of the methods whose results' retention ended, so a retry of one is unknown instead of asking
+    /// The sequences of the methods whose results were released or outlived their retention, so a retry of one is unknown instead of asking
     /// the JVM again.
     retired: BTreeSet<u64>,
     /// Every sequence at or below this was retired too, once `retired` overflowed.
@@ -75,6 +75,8 @@ struct Method {
     call: sync::JvmMethodCall,
     /// The result the JVM sent, and when.
     result: Option<(Instant, sync::JvmMethodResult)>,
+    /// Whether its caller is done with it, so its result isn't kept.
+    released: bool,
 }
 
 struct Stream {

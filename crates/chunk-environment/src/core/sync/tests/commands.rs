@@ -446,6 +446,18 @@ async fn core_calls_a_commands_session_method_itself() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn finished_commands_leave_their_jvms_method_budget() {
+    let arrived = arrived().await;
+    // More than the 256 methods control holds for one JVM.
+    for ran in 0..300 {
+        let outcome = arrived.gateway.run("say status").await;
+        assert!(matches!(outcome.outcome, Some(command_outcome::Outcome::ResultJson(_))), "command {ran}: {outcome:?}");
+    }
+    until(|| arrived.jvm.methods().0 == 300).await;
+    arrived.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn another_spelling_of_a_live_commands_operation_id_is_invalid() {
     let arrived = arrived().await;
     let gateway = &arrived.gateway;

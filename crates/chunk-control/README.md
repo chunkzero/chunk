@@ -88,9 +88,11 @@ A command can call a method on the session it started in. `Control::capture_sess
 `prepare_session_method` checks the method against the release's declared session methods and freezes its target,
 arguments, deadline and a new operation ID, and `call_session_method` puts it on the JVM's topic and waits for the
 result. Retries must reuse the same prepared operation. Arguments and results are JSON of at most 48 KiB, and deadlines
-range from 1 ms to 30 seconds. Control keeps each result for five minutes, at most 256 methods and 8 MiB per JVM, and
-remembers 65,536 finished operation IDs per JVM so none runs twice. An outcome is completed, cancelled (gameplay did not
-start), failed (gameplay threw or returned an invalid result) or unknown; neither failure nor unknown implies rollback.
+range from 1 ms to 30 seconds. Control holds at most 256 methods and 8 MiB per JVM, and keeps each result for five
+minutes. `run_session_method`, which commands use, retries a prepared operation itself and releases its result once it
+returns, so only commands in flight count. Control remembers 65,536 finished operation IDs per JVM, and treats older
+ones as finished too, so none runs twice. An outcome is completed, cancelled (gameplay did not start), failed (gameplay
+threw or returned an invalid result) or unknown; neither failure nor unknown implies rollback.
 
 ## Testing
 
