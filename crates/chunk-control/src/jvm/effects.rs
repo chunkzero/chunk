@@ -16,7 +16,7 @@ use crate::{Control, Error, Generation, Result, RuntimeConnection, session_metho
 /// How long control waits for a JVM to report a delivery prepared or closed.
 const DELIVERY: Duration = Duration::from_secs(10);
 
-/// How long control keeps a method's result for a retry of its call.
+/// How long control keeps a method's result for a retry of its call, unless its caller releases it first.
 const RESULT_RETENTION: Duration = Duration::from_secs(300);
 
 /// How many session methods control holds for one JVM, pending or answered.
@@ -51,11 +51,11 @@ impl MethodCall {
 }
 
 impl Work {
-    /// Drops the results kept past their retention, retiring their methods.
+    /// Drops the results released or kept past their retention, retiring their methods.
     pub(super) fn prune(&mut self) {
         let mut expired = Vec::new();
         self.methods.retain(|_, method| {
-            let kept = method.result.as_ref().is_none_or(|(at, _)| at.elapsed() < RESULT_RETENTION);
+            let kept = method.result.as_ref().is_none_or(|(at, _)| !method.released && at.elapsed() < RESULT_RETENTION);
             if !kept {
                 expired.push(method.sequence);
             }
@@ -63,6 +63,25 @@ impl Work {
         });
         for sequence in expired {
             self.retire(sequence);
+        }
+    }
+
+    /// Records `operation`'s first result, returning whether it did.
+    fn answer(&mut self, operation: &str, result: sync::JvmMethodResult) -> bool {
+        let Some(method) = self.methods.get_mut(operation).filter(|method| method.result.is_none()) else {
+            return false;
+        };
+        method.call.arguments_json = Vec::new();
+        method.result = Some((Instant::now(), result));
+        self.prune();
+        true
+    }
+
+    /// Retires `operation` as soon as it has a result, since its caller won't ask for one again.
+    fn release(&mut self, operation: &str) {
+        if let Some(method) = self.methods.get_mut(operation) {
+            method.released = true;
+            self.prune();
         }
     }
 
@@ -109,9 +128,9 @@ impl Method {
 
 impl Jvms {
     /// Puts session method `operation`, numbered `sequence`, on `host`'s topic unless it is already there, as for a
-    /// retry. `None` for a host whose JVM has not registered, and for a method retired once its result's
-    /// retention ended: its outcome is unknown, and the JVM is never asked about it again. The method counts against
-    /// the JVM's method budget until the JVM answers it and its result's retention ends, or the JVM stops.
+    /// retry. `None` for a host whose JVM has not registered, and for a method retired once its result was
+    /// released or its retention ended: its outcome is unknown, and the JVM is never asked about it again. The method
+    /// counts against the JVM's method budget until the JVM answers it and it retires, or the JVM stops.
     /// # Errors
     /// Reports a full budget as over capacity.
     pub fn call(
@@ -135,11 +154,25 @@ impl Jvms {
                 held = Ok(false);
                 return false;
             }
-            let method = Method { sequence, call, result: None };
+            let method = Method { sequence, call, result: None, released: false };
             held = work.admit(method.bytes()).map(|()| true);
             held.is_ok() && work.methods.insert(operation.into(), method).is_none()
         });
         Ok(held?.then(|| MethodCall { work: jvm.work.subscribe(), operation: operation.into() }))
+    }
+
+    /// Frees the result of session method `operation` once `host`'s JVM sent it, for a caller that won't call the
+    /// method again. A later call of it is unknown and never runs it again.
+    pub fn release(&self, host: &str, operation: &str) {
+        if let Ok(jvms) = self.lock()
+            && let Some(jvm) = jvms.get(host)
+        {
+            // Only answered methods leave, which the JVM's topic already left out.
+            jvm.work.send_if_modified(|work| {
+                work.release(operation);
+                false
+            });
+        }
     }
 
     /// Asks `host`'s JVM not to start session method `operation`.
@@ -182,17 +215,7 @@ impl Control {
         if jvm.stream.as_ref().is_none_or(|current| current.id != stream) {
             return Err(Error::Stopped);
         }
-        jvm.work.send_if_modified(|work| {
-            work.prune();
-            match work.methods.get_mut(operation) {
-                Some(method) if method.result.is_none() => {
-                    method.call.arguments_json = Vec::new();
-                    method.result = Some((Instant::now(), result));
-                    true
-                }
-                _ => false,
-            }
-        });
+        jvm.work.send_if_modified(|work| work.answer(operation, result));
         Ok(())
     }
 
@@ -346,6 +369,40 @@ mod tests {
         complete(&jvms, 1, Instant::now());
         assert_eq!(first.result().unwrap().phase(), sync::JvmMethodPhase::Completed);
         assert!(call(&jvms, 2).is_none());
+    }
+
+    #[test]
+    fn a_released_method_leaves_once_answered_and_never_runs_again() {
+        let jvms = jvms();
+        let work = jvms.lock().unwrap()["host"].work.subscribe();
+        // Released after its answer, or before one that comes late.
+        assert!(call(&jvms, 1).is_some() && call(&jvms, 2).is_some());
+        complete(&jvms, 1, Instant::now());
+        jvms.release("host", "jvm/1");
+        jvms.release("host", "jvm/2");
+        assert_eq!(work.borrow().methods.keys().collect::<Vec<_>>(), ["jvm/2"]);
+        jvms.lock().unwrap()["host"].work.send_modify(|work| {
+            assert!(work.answer("jvm/2", sync::JvmMethodResult::default()));
+        });
+        assert!(call(&jvms, 1).is_none() && call(&jvms, 2).is_none());
+        assert!(work.borrow().methods.is_empty());
+    }
+
+    #[test]
+    fn released_methods_keep_memory_bounded_and_never_fill_the_budget() {
+        let jvms = jvms();
+        let work = jvms.lock().unwrap()["host"].work.subscribe();
+        let calls = MAX_RETIRED as u64 + 1000;
+        for sequence in 1..=calls {
+            assert!(call(&jvms, sequence).is_some());
+            complete(&jvms, sequence, Instant::now());
+            jvms.release("host", &format!("jvm/{sequence}"));
+        }
+        assert!(work.borrow().methods.is_empty());
+        assert_eq!(work.borrow().retired.len(), MAX_RETIRED);
+        for sequence in [1, 1000, 1001, calls] {
+            assert!(call(&jvms, sequence).is_none());
+        }
     }
 
     #[test]

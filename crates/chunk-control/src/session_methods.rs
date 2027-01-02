@@ -156,7 +156,8 @@ impl Control {
     /// Puts the operation on its JVM's topic, unless it is already there, and waits for the JVM's result. A cancelled
     /// or expired call asks the JVM not to start it, and without an answer in time its outcome is unknown; the entry
     /// stays until the JVM answers, so a retry never runs the method again. A call already cancelled or expired goes
-    /// on the topic cancelled. A retry after its result's retention ended, or once the JVM is gone, is unknown.
+    /// on the topic cancelled. A retry after its result was released or its
+    /// retention ended, or once the JVM is gone, is unknown.
     /// # Errors
     /// Rejects malformed results, and a new method once its JVM's method budget is full.
     pub async fn call_session_method(
@@ -198,23 +199,26 @@ impl Control {
     }
 
     /// Calls `operation` until it finishes, calling the same frozen operation again while its outcome is unknown,
-    /// until its deadline passes or `stop` fires, which cancels it through `cancellation`.
+    /// until its deadline passes or `stop` fires, which cancels it through `cancellation`. Then it releases the
+    /// operation's result: calling it again is unknown and never runs the method again.
     pub async fn run_session_method(
         &self,
         operation: &PreparedSessionMethod,
         cancellation: &CancellationToken,
         stop: &CancellationToken,
     ) -> MethodOutcome {
-        loop {
+        let response = loop {
             let response = self.call_session_method(operation, cancellation).await.unwrap_or(MethodOutcome::UNKNOWN);
             if response.phase.is_some() || crate::now_ms() >= operation.deadline_ms() || stop.is_cancelled() {
-                return response;
+                break response;
             }
             tokio::select! {
                 () = tokio::time::sleep(Duration::from_millis(100)) => {},
                 () = stop.cancelled() => cancellation.cancel(),
             }
-        }
+        };
+        self.jvms.release(&operation.target.identity.host, &operation.operation_id);
+        response
     }
 
     pub(crate) fn method_runtime(&self, target: &CapturedSession) -> Result<RuntimeConnection> {

@@ -48,6 +48,29 @@ async fn session_methods_run_and_cancel_through_the_topic() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_retry_after_its_method_was_run_to_its_end_never_runs_it_again() {
+    let launches = Launches::default();
+    let fixture = Fixture::with_host(Arc::new(launches.clone())).await;
+    let (jvm, assignment) = arrive(&fixture, &launches).await;
+    let control = fixture.control.clone();
+    let captured = control.capture_session(assignment.claim.as_ref().unwrap()).unwrap();
+    let timeout = Duration::from_secs(10);
+    let score = control.prepare_session_method(&captured, "score", serde_json::json!({}), timeout).unwrap();
+    let live = CancellationToken::new();
+    let result = control.run_session_method(&score, &live, &live).await;
+    assert_eq!((result.phase, result.result_json.as_str()), (Some(JvmMethodPhase::Completed), "7"));
+    assert!(jvm.runnable(score.operation_id()));
+
+    jvm.forget_runnable();
+    assert_eq!(control.call_session_method(&score, &live).await.unwrap().phase, None);
+    // A later method reaches the topic without the retried one.
+    let later = control.prepare_session_method(&captured, "score", serde_json::json!({}), timeout).unwrap();
+    assert_eq!(control.run_session_method(&later, &live, &live).await.phase, Some(JvmMethodPhase::Completed));
+    assert!(jvm.runnable(later.operation_id()) && !jvm.runnable(score.operation_id()));
+    fixture.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_jvms_method_budget_rejects_new_calls_and_keeps_charging_unanswered_ones() {
     let launches = Launches::default();
     let fixture = Fixture::with_host(Arc::new(launches.clone())).await;
